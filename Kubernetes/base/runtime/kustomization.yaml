@@ -3,5 +3,4 @@ kind: Kustomization
 
 resources:
   - sftp-runtime.yaml
-  - sftp-runtime-retention-cronjob.yaml
   - runtime-backend.yaml

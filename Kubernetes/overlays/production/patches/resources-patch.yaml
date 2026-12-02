@@ -131,18 +131,6 @@ spec:
       nodeSelector:
         environment: production
 ---
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: sftp-runtime-processed-cleanup
-spec:
-  jobTemplate:
-    spec:
-      template:
-        spec:
-          nodeSelector:
-            environment: production
----
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:

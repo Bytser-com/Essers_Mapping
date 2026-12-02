@@ -14,10 +14,10 @@ This Kustomize overlay adapts the PoC base manifests for **H.Essers' enterprise 
 2. **External Secrets & Pinned SSH Host Keys:**
    - Replace `base/common/secrets.yaml` placeholders using External Secrets Operator / HashiCorp Vault / SealedSecrets.
    - Mount pre-generated SSH host keys into `sftp-runtime` / `sftp-shared` (eliminating first-boot key generation races) and mount a `known_hosts` ConfigMap into `runtime-backend` with `SFTP_KNOWN_HOSTS=file:/etc/ssh/known_hosts` (`SFTP_ALLOW_UNKNOWN_KEYS=false` is already enforced in this overlay).
-3. **Stuck-File Crash Recovery vs. Archive Cleanup:**
-   - **Stuck files in `processing/`** (when a pod crashes or gets OOMKilled mid-conversion) are recovered **automatically** back to `incoming/` by `InterfacePoller.recoverStaleClaims()` — NOT by the CronJob.
+3. **Stuck-File Crash Recovery & Processed File Retention:**
+   - **Stuck files in `processing/`** (when a pod crashes or gets OOMKilled mid-conversion) are recovered **automatically** back to `incoming/` by `InterfacePoller.recoverStaleClaims()`.
    - Default stale timeout is `RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS=300000` (5 minutes). Set it to `3600000` if you prefer a 1-hour recovery threshold.
-   - **Already-processed files** use `SFTP_RUNTIME_PROCESSED_MODE=DELETE` in this overlay to avoid inode/disk exhaustion at 1M files/day. If SFTP-side audit archives are needed, switch to `DATE_PARTITIONED` and `sftp-runtime-processed-cleanup` will bulk-delete expired `processed/YYYY-MM-DD/` folders daily.
+   - **Already-processed files** are **never deleted** — they remain archived in daily UTC folders (`processed/YYYY-MM-DD/`, via `SFTP_RUNTIME_PROCESSED_MODE=DATE_PARTITIONED`). For sustained 1,000,000 files/day long-term retention, back SFTPGo with S3/MinIO or an enterprise NAS/object archive so inode and disk capacity scale without deleting historical files.
 4. **SFTPGo Dynamic User Accounts (Optional):**
    - If customer SFTP users are managed dynamically via SFTPGo's Admin UI/API instead of static `loaddata.json`, switch `SFTPGO_DATA_PROVIDER__DRIVER` from `memory` to managed **PostgreSQL** (never SQLite on RWX).
 5. **KEDA & Monitoring Prerequisites:**

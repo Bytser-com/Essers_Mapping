@@ -305,7 +305,7 @@ spec:
           annotations:
             summary: "PVC {{ $labels.persistentvolumeclaim }} gebruikt > 75% inodes"
             description: "Volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} gebruikt {{ $value | printf \"%.1f\" }}% van de beschikbare inodes (risico op ENOSPC bij grote aantallen kleine XML-bestanden)."
-            runbook: "Controleer of de sftp-runtime processed/ retentie-CronJob actief is en ruim oude verwerkte bestanden op."
+            runbook: "Controleer het aantal bestanden op sftp-runtime-pvc; vergroot het volume of verplaats oudere processed/YYYY-MM-DD/ mappen naar archiefopslag (zoals S3/MinIO)."
             dashboard_uid: "essers-k8s-cluster-overview"
 
         - alert: NodeNotReady

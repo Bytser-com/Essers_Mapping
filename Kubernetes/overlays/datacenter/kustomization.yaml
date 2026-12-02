@@ -55,10 +55,9 @@ configMapGenerator:
       # Recover files stuck in processing/ (e.g. after a pod crash) after 5 min (or set 3600000 for 1h)
       - RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS=300000
       - RUNTIME_POLLER_SHUTDOWN_AWAIT_SECONDS=25
-      # Delete processed files after confirmed delivery to eliminate inode/disk exhaustion at 1M/day
-      # (Switch to DATE_PARTITIONED if short-term SFTP-side audit archives are required)
-      - SFTP_RUNTIME_PROCESSED_MODE=DELETE
-      - SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=false
+      # Keep all processed files archived in UTC daily folders (`processed/YYYY-MM-DD/`)
+      - SFTP_RUNTIME_PROCESSED_MODE=DATE_PARTITIONED
+      - SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true
       # Enforce SSH host key verification in enterprise datacenter (mount known_hosts Secret/ConfigMap)
       - SFTP_ALLOW_UNKNOWN_KEYS=false
 
