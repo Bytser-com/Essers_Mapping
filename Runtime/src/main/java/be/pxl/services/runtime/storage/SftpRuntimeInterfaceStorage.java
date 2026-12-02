@@ -7,6 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -68,6 +70,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     private static final Duration MISSING_ROOT_WARN_INTERVAL = Duration.ofSeconds(60);
     private static final Duration VERIFIED_DIR_TTL = Duration.ofMinutes(5);
     private static final int MAX_VERIFIED_DIRECTORIES = 1_024;
+    private static final DateTimeFormatter UTC_DATE_PARTITION =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
     private static final Comparator<IncomingInterface> OLDEST_FIRST = Comparator
             .comparing(IncomingInterface::lastModified)
             .thenComparing(IncomingInterface::remotePath);
@@ -76,6 +80,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     private final String clientsRoot;
     private final long maxFileSizeBytes;
     private final int maxScanEntries;
+    private final boolean partitionProcessedByDate;
     private final Clock clock;
     private final AtomicInteger customerCursor = new AtomicInteger(0);
     private final AtomicReference<Instant> lastMissingRootWarnAt = new AtomicReference<>();
@@ -89,7 +94,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             Clock clock
     ) {
         this(sftpTemplate, sftpProperties.remoteDir(), sftpProperties.maxFileSizeBytes(),
-                pollerProperties.maxScanEntries(), clock);
+                pollerProperties.maxScanEntries(), sftpProperties.partitionProcessedByDate(), clock);
     }
 
     public SftpRuntimeInterfaceStorage(
@@ -98,7 +103,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             Clock clock
     ) {
         this(sftpTemplate, sftpProperties.remoteDir(), sftpProperties.maxFileSizeBytes(),
-                RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES, clock);
+                RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES, sftpProperties.partitionProcessedByDate(), clock);
     }
 
     SftpRuntimeInterfaceStorage(
@@ -107,7 +112,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             long maxFileSizeBytes,
             Clock clock
     ) {
-        this(sftpTemplate, clientsRoot, maxFileSizeBytes, RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES, clock);
+        this(sftpTemplate, clientsRoot, maxFileSizeBytes,
+                RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES, false, clock);
     }
 
     SftpRuntimeInterfaceStorage(
@@ -115,6 +121,17 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             String clientsRoot,
             long maxFileSizeBytes,
             int maxScanEntries,
+            Clock clock
+    ) {
+        this(sftpTemplate, clientsRoot, maxFileSizeBytes, maxScanEntries, false, clock);
+    }
+
+    SftpRuntimeInterfaceStorage(
+            SftpRemoteFileTemplate sftpTemplate,
+            String clientsRoot,
+            long maxFileSizeBytes,
+            int maxScanEntries,
+            boolean partitionProcessedByDate,
             Clock clock
     ) {
         this.sftpTemplate = sftpTemplate;
@@ -125,6 +142,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         this.maxScanEntries = maxScanEntries > 0
                 ? maxScanEntries
                 : RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES;
+        this.partitionProcessedByDate = partitionProcessedByDate;
         this.clock = clock;
     }
 
@@ -186,10 +204,16 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     @Override
     public void moveToProcessed(ClaimedInterface claimed) {
         Objects.requireNonNull(claimed, CLAIMED_REQUIRED_MESSAGE);
-        String processedDir = joinPath(claimed.baseDir(), PROCESSED_DIR);
+        String processedRoot = joinPath(claimed.baseDir(), PROCESSED_DIR);
+        String targetDir = partitionProcessedByDate
+                ? joinPath(processedRoot, UTC_DATE_PARTITION.format(clock.instant()))
+                : processedRoot;
         try {
             SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
-                renameIntoEnsuredDirectory(session, claimed.claimedPath(), processedDir, claimed.filename());
+                if (partitionProcessedByDate) {
+                    ensureDirectoryExists(session, processedRoot);
+                }
+                renameIntoEnsuredDirectory(session, claimed.claimedPath(), targetDir, claimed.filename());
                 return null;
             });
         } catch (Exception ex) {

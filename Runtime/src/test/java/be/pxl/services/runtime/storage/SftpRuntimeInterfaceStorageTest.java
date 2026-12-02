@@ -428,6 +428,23 @@ class SftpRuntimeInterfaceStorageTest {
         assertEquals(2L, betaCount);
     }
 
+    @Test
+    @DisplayName("moveToProcessed partitions files into processed/YYYY-MM-DD when partitionProcessedByDate is enabled")
+    void moveToProcessedPartitionsByUtcDateWhenEnabled() throws Exception {
+        SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 500, true, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        ClaimedInterface claimed = sampleClaimed();
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/processed/2026-11-27")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/processed/2026-11-27/order_1.xml")).thenReturn(false);
+
+        partitionedStorage.moveToProcessed(claimed);
+
+        verify(session).mkdir("/Clients/nouryon/outbound/processed");
+        verify(session).mkdir("/Clients/nouryon/outbound/processed/2026-11-27");
+        verify(session).rename(claimed.claimedPath(), "/Clients/nouryon/outbound/processed/2026-11-27/order_1.xml");
+    }
+
     private IncomingInterface sampleIncoming() {
         return new IncomingInterface(
                 "nouryon",

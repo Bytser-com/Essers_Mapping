@@ -3,6 +3,7 @@ package be.pxl.services.runtime.config;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
  * Configuration properties for connecting to the {@code sftp-runtime} server.
@@ -22,7 +23,8 @@ public record RuntimeSftpProperties(
         boolean allowUnknownKeys,
         long sessionWaitTimeoutMs,
         int connectTimeoutMs,
-        long maxFileSizeBytes
+        long maxFileSizeBytes,
+        boolean partitionProcessedByDate
 ) {
     private static final Logger LOGGER = LoggerFactory.getLogger(RuntimeSftpProperties.class);
 
@@ -35,6 +37,7 @@ public record RuntimeSftpProperties(
     public static final int DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
     public static final long DEFAULT_MAX_FILE_SIZE_BYTES = 26_214_400L; // 25 MiB
 
+    @ConstructorBinding
     public RuntimeSftpProperties {
         if (host == null || host.isBlank()) {
             host = DEFAULT_HOST;
@@ -70,6 +73,24 @@ public record RuntimeSftpProperties(
         }
     }
 
+    public RuntimeSftpProperties(
+            String host,
+            int port,
+            String user,
+            String password,
+            String privateKey,
+            String privateKeyPassphrase,
+            String knownHosts,
+            String remoteDir,
+            boolean allowUnknownKeys,
+            long sessionWaitTimeoutMs,
+            int connectTimeoutMs,
+            long maxFileSizeBytes
+    ) {
+        this(host, port, user, password, privateKey, privateKeyPassphrase, knownHosts,
+                remoteDir, allowUnknownKeys, sessionWaitTimeoutMs, connectTimeoutMs, maxFileSizeBytes, false);
+    }
+
     @Override
     public String toString() {
         return "RuntimeSftpProperties[host=" + host
@@ -84,6 +105,7 @@ public record RuntimeSftpProperties(
                 + ", sessionWaitTimeoutMs=" + sessionWaitTimeoutMs
                 + ", connectTimeoutMs=" + connectTimeoutMs
                 + ", maxFileSizeBytes=" + maxFileSizeBytes
+                + ", partitionProcessedByDate=" + partitionProcessedByDate
                 + "]";
     }
 }
