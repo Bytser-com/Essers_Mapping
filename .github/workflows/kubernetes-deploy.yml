@@ -155,7 +155,7 @@ jobs:
           fi
 
           # 2. Build overlays and addons offline to catch structural/patch errors early
-          for env_dir in testing production; do
+          for env_dir in testing production datacenter; do
             if [ -f "overlays/${env_dir}/kustomization.yaml" ]; then
               echo "Validating Kustomize build for overlay: ${env_dir}..."
               kubectl kustomize "overlays/${env_dir}" > "$RUNNER_TEMP/rendered-${env_dir}.yaml"

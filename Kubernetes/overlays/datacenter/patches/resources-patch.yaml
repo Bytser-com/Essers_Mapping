@@ -1,0 +1,164 @@
+# ==============================================================================
+# ENTERPRISE DATACENTER: RESOURCE, QUOTA, MULTI-ZONE HA & STORAGE SIZING PATCHES
+# Designed for H.Essers multi-node / multi-AZ datacenter Kubernetes clusters
+# supporting 200 to 1,000,000+ customer XML files per day.
+# ==============================================================================
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: essers-mapping-quota
+spec:
+  hard:
+    requests.cpu: "40"
+    requests.memory: 64Gi
+    limits.cpu: "100"
+    limits.memory: 128Gi
+    pods: "150"
+    persistentvolumeclaims: "20"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runtime-backend
+spec:
+  template:
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: runtime-backend
+              essers.io/zone: runtime
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: runtime-backend
+              essers.io/zone: runtime
+      containers:
+        - name: runtime-backend
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: 2000m
+              memory: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sftp-runtime
+spec:
+  template:
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: sftp-runtime
+              essers.io/zone: runtime
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: sftp-runtime
+              essers.io/zone: runtime
+      containers:
+        - name: sftpgo
+          env:
+            # Remove per-host connection cap for high-replica multi-node clusters
+            - name: SFTPGO_COMMON__MAX_PER_HOST_CONNECTIONS
+              value: "0"
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 2000m
+              memory: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sftp-shared
+spec:
+  template:
+    spec:
+      containers:
+        - name: sftpgo
+          env:
+            - name: SFTPGO_COMMON__MAX_PER_HOST_CONNECTIONS
+              value: "0"
+          resources:
+            requests:
+              cpu: 150m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sftp-runtime-processed-cleanup
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: cleanup
+              env:
+                # Keep at most 1 day of archived processed/ folders if DATE_PARTITIONED mode is used
+                - name: PROCESSED_RETENTION_DAYS
+                  value: "1"
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: runtime-backend-pdb
+spec:
+  minAvailable: 2
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: sftp-runtime-pdb
+spec:
+  minAvailable: 2
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: sftp-shared-pdb
+spec:
+  minAvailable: 2
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sftp-shared-pvc
+spec:
+  # Replace with H.Essers enterprise RWX StorageClass (e.g. ceph-filesystem, trident-nas, azurefile-csi)
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sftp-runtime-pvc
+spec:
+  # Replace with H.Essers enterprise RWX StorageClass (or configure SFTPGo S3/MinIO backend for 1M+/day)
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 250Gi
