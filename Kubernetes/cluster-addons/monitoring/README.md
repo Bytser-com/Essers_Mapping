@@ -56,12 +56,12 @@ Prometheus scrapes the following targets with `cluster="testing"` or `cluster="p
 * **Kubernetes & Pods:** `kubelet` (`/metrics` & `/metrics/cadvisor`), `kube-state-metrics`, `kube-apiserver`, `coredns`.
 * **Host / MiniPC VMs:** `node-exporter` pushed via Grafana Alloy (`remote_write`) with `cluster` and `environment` labels.
 * **Ingress:** `ingress-nginx` controller metrics (`port 10254`, enabled via `controller.metrics.enabled: true`).
-* **Essers Application Metrics:** `mapping-proposal` (`:8000/metrics`) and `mapping-converter` (`:8000/metrics`).
+* **Essers Application Metrics:** `mapping-proposal` (`:8000/metrics`), `mapping-converter` (`:8000/metrics`), and `runtime-backend` (`:8080/actuator/prometheus`, scraped every 15s for KEDA backlog autoscaling).
 * **Self-monitoring:** `prometheus`, `alertmanager`.
 
 > **Intentionally disabled targets (to keep `/targets` 100% UP):**
 > * `kubeEtcd`, `kubeControllerManager`, `kubeScheduler`, `kubeProxy`: kubeadm binds these control-plane daemons to `127.0.0.1` by default, so scraping them remotely causes permanent `DOWN` targets.
-> * `frontend`, `version-control-backend`, `runtime-backend`, `sftp-shared`, `sftp-runtime`: these services do not expose `/metrics` or `/actuator/prometheus` today and are monitored via cAdvisor, `kube-state-metrics`, Longhorn PVC metrics, and Loki container logs.
+> * `frontend`, `version-control-backend`, `sftp-shared`, `sftp-runtime`: these services do not expose `/metrics` or `/actuator/prometheus` today and are monitored via cAdvisor, `kube-state-metrics`, Longhorn PVC metrics, and Loki container logs.
 
 ---
 

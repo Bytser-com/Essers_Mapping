@@ -451,6 +451,19 @@ jobs:
             fi
           fi
 
+          # 7. KEDA (Kubernetes Event-Driven Autoscaling) for Backlog-Driven Runtime Scaling
+          if [ -f "cluster-addons/keda/values.yaml" ]; then
+            echo "Reconciling KEDA autoscaler via Helm..."
+            helm repo add kedacore https://kedacore.github.io/charts --force-update
+            helm repo update
+            helm upgrade --install keda kedacore/keda \
+              --namespace keda \
+              --create-namespace \
+              -f "cluster-addons/keda/values.yaml" \
+              --wait \
+              --timeout 5m
+          fi
+
       - name: Render manifests while preserving service CD releases
         if: steps.manifests.outputs.exists == 'true' && (env.MODE == 'apply' || env.MODE == 'restart')
         shell: bash

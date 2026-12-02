@@ -141,8 +141,15 @@ class TestMonitoringConfig(unittest.TestCase):
             "MappingProposalAiStuck",
             "MappingProposalUploadErrors",
             "MappingConverterAiReviewErrors",
+            "RuntimeSftpBacklogHigh",
+            "RuntimeSftpBacklogCritical",
+            "RuntimeSftpPollerErrors",
+            "RuntimeSftpStorageErrors",
+            "RuntimeFilesFailedHigh",
+            "RuntimeWorkersSaturated",
             "PvcStorageSpaceWarning",
             "PvcStorageSpaceCritical",
+            "PvcInodesHigh",
             "NodeNotReady",
             "NodeHighMemoryUsage",
             "NodeHighDiskUsage",
@@ -159,10 +166,13 @@ class TestMonitoringConfig(unittest.TestCase):
         self.assertIn("- mapping-proposal", sm_text)
         self.assertIn("- mapping-converter", sm_text)
         self.assertIn("path: /metrics", sm_text)
-        self.assertNotIn("/actuator/prometheus", sm_text.split("spec:", 1)[1])
+        self.assertIn("app.kubernetes.io/name: runtime-backend", sm_text)
+        self.assertIn("path: /actuator/prometheus", sm_text)
+        self.assertNotIn("version-control-backend", sm_text.split("spec:", 1)[1])
 
         np_text = (MON_DIR / "network-policies.yaml").read_text(encoding="utf-8")
         self.assertIn("name: allow-prometheus-scrape-monitoring-components", np_text)
+        self.assertIn("kubernetes.io/metadata.name: keda", np_text)
         self.assertIn("port: 10254", np_text)
         self.assertIn("port: 9090", np_text)
 
