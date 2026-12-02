@@ -167,8 +167,11 @@ class TestMonitoringConfig(unittest.TestCase):
         self.assertIn("- mapping-converter", sm_text)
         self.assertIn("path: /metrics", sm_text)
         self.assertIn("app.kubernetes.io/name: runtime-backend", sm_text)
+        self.assertIn("app.kubernetes.io/name: version-control-backend", sm_text)
+        self.assertIn("- sftp-runtime", sm_text)
+        self.assertIn("- sftp-shared", sm_text)
         self.assertIn("path: /actuator/prometheus", sm_text)
-        self.assertNotIn("version-control-backend", sm_text.split("spec:", 1)[1])
+        self.assertNotIn("frontend", sm_text.split("spec:", 1)[1])
 
         np_text = (MON_DIR / "network-policies.yaml").read_text(encoding="utf-8")
         self.assertIn("name: allow-prometheus-scrape-monitoring-components", np_text)

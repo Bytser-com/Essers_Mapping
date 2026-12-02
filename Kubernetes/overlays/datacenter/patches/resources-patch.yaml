@@ -128,6 +128,17 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
+  name: mapping-proposal-staging-pvc
+spec:
+  # Replace with H.Essers enterprise RWX StorageClass
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
   name: sftp-shared-pvc
 spec:
   # Replace with H.Essers enterprise RWX StorageClass (e.g. ceph-filesystem, trident-nas, azurefile-csi)

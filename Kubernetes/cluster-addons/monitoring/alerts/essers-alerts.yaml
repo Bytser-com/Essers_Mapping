@@ -362,7 +362,7 @@ spec:
             dashboard_uid: "essers-proposals-ai-pipeline"
 
         - alert: PrometheusTargetDown
-          expr: up{job=~"mapping-proposal|mapping-converter|runtime-backend|kube-state-metrics|kubelet|ingress-nginx-.*|prometheus|alertmanager"} == 0
+          expr: up{job=~"mapping-proposal|mapping-converter|runtime-backend|version-control-backend|kube-state-metrics|kubelet|ingress-nginx-.*|prometheus|alertmanager"} == 0
           for: 5m
           labels:
             severity: warning
