@@ -374,6 +374,60 @@ class SftpRuntimeInterfaceStorageTest {
         assertTrue(SftpInterfacePathSupport.isSafeSegment("order..1.xml"));
     }
 
+    @Test
+    @DisplayName("listReadyIncoming streams via SftpClient.openDir/listDir, caps at maxScanEntries, and closes handle")
+    void listReadyIncomingStreamsWithCapAndClosesHandle() throws Exception {
+        SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 2, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        SftpClient sftpClient = mock(SftpClient.class);
+        SftpClient.CloseableHandle handle = mock(SftpClient.CloseableHandle.class);
+        when(session.getClientInstance()).thenReturn(sftpClient);
+        when(session.list("/Clients")).thenReturn(new SftpClient.DirEntry[] { dirEntry("nouryon") });
+        when(session.list("/Clients/nouryon")).thenReturn(new SftpClient.DirEntry[] { dirEntry("inbound") });
+        when(sftpClient.openDir("/Clients/nouryon/inbound/incoming")).thenReturn(handle);
+        when(sftpClient.listDir(handle)).thenReturn(List.of(
+                fileEntry("order_1.xml", FIXED_NOW.minusSeconds(30)),
+                fileEntry("order_2.xml", FIXED_NOW.minusSeconds(25)),
+                fileEntry("order_3.xml", FIXED_NOW.minusSeconds(20)),
+                fileEntry("order_4.xml", FIXED_NOW.minusSeconds(15))
+        ));
+
+        List<IncomingInterface> ready = cappedStorage.listReadyIncoming(Duration.ofSeconds(3));
+
+        assertEquals(2, ready.size());
+        verify(handle).close();
+    }
+
+    @Test
+    @DisplayName("listReadyIncoming distributes scan budget fairly across customers in round-robin order")
+    void listReadyIncomingFairlySharesBudgetAcrossCustomers() throws Exception {
+        SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 4, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        when(session.list("/Clients")).thenReturn(new SftpClient.DirEntry[] {
+                dirEntry("alpha"), dirEntry("beta")
+        });
+        when(session.list("/Clients/alpha")).thenReturn(new SftpClient.DirEntry[] { dirEntry("inbound") });
+        when(session.list("/Clients/beta")).thenReturn(new SftpClient.DirEntry[] { dirEntry("inbound") });
+        when(session.list("/Clients/alpha/inbound/incoming")).thenReturn(new SftpClient.DirEntry[] {
+                fileEntry("a1.xml", FIXED_NOW.minusSeconds(60)),
+                fileEntry("a2.xml", FIXED_NOW.minusSeconds(55)),
+                fileEntry("a3.xml", FIXED_NOW.minusSeconds(50)),
+                fileEntry("a4.xml", FIXED_NOW.minusSeconds(45))
+        });
+        when(session.list("/Clients/beta/inbound/incoming")).thenReturn(new SftpClient.DirEntry[] {
+                fileEntry("b1.xml", FIXED_NOW.minusSeconds(40)),
+                fileEntry("b2.xml", FIXED_NOW.minusSeconds(35))
+        });
+
+        List<IncomingInterface> ready = cappedStorage.listReadyIncoming(Duration.ofSeconds(3));
+
+        assertEquals(4, ready.size());
+        long alphaCount = ready.stream().filter(f -> f.customer().equals("alpha")).count();
+        long betaCount = ready.stream().filter(f -> f.customer().equals("beta")).count();
+        assertEquals(2L, alphaCount);
+        assertEquals(2L, betaCount);
+    }
+
     private IncomingInterface sampleIncoming() {
         return new IncomingInterface(
                 "nouryon",

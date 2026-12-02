@@ -3,6 +3,10 @@ package be.pxl.services.runtime.poller;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -80,6 +84,11 @@ public class InterfacePoller implements SmartLifecycle {
     private boolean wakeupRequested;
     private boolean waitingForWorkerSlot;
     private volatile Instant lastBacklogScanAt = Instant.EPOCH;
+
+    // Local bounded candidate queue guarded strictly by drainLock to avoid O(N^2) SFTP re-scans.
+    private final Deque<IncomingInterface> pendingCandidates = new ArrayDeque<>();
+    private Instant pendingCandidatesFetchedAt = Instant.EPOCH;
+    private int lastFetchedBatchSize;
 
     @Autowired
     public InterfacePoller(
@@ -235,6 +244,7 @@ public class InterfacePoller implements SmartLifecycle {
 
     private DrainOutcome drainUnderLock() {
         if (stopping.get()) {
+            pendingCandidates.clear();
             return DrainOutcome.IDLE;
         }
         if (workerSlots.availablePermits() == 0) {
@@ -242,39 +252,80 @@ public class InterfacePoller implements SmartLifecycle {
             return DrainOutcome.WORKERS_BUSY;
         }
 
-        List<IncomingInterface> candidates = storage.listReadyIncoming(Duration.ofMillis(properties.minFileAgeMs()));
-        lastBacklogScanAt = clock.instant();
-        metrics.setBacklogCount(candidates.size());
-        if (candidates.isEmpty()) {
+        Instant now = clock.instant();
+        if (pendingCandidates.isEmpty() || isCandidateBufferExpired(now)) {
+            refillCandidateBuffer(now);
+        }
+        if (pendingCandidates.isEmpty()) {
+            metrics.setBacklogCount(0);
             return DrainOutcome.IDLE;
         }
 
         int claimedCount = 0;
-        int claimedByOthers = 0;
-        for (IncomingInterface candidate : candidates) {
-            if (stopping.get()) {
-                break;
-            }
+        while (!pendingCandidates.isEmpty() && !stopping.get()) {
             if (!workerSlots.tryAcquire()) {
-                metrics.setBacklogCount(Math.max(0, candidates.size() - claimedCount - claimedByOthers));
+                metrics.setBacklogCount(pendingCandidates.size());
                 return DrainOutcome.WORKERS_BUSY;
             }
+            IncomingInterface candidate = pendingCandidates.pollFirst();
             ClaimAttempt attempt = claimAndDispatch(candidate);
             if (attempt == ClaimAttempt.DISPATCHED) {
                 claimedCount++;
-            } else if (attempt == ClaimAttempt.ALREADY_CLAIMED) {
-                claimedByOthers++;
             }
         }
 
-        metrics.setBacklogCount(Math.max(0, candidates.size() - claimedCount - claimedByOthers));
-        if (claimedCount == 0 || stopping.get()) {
+        metrics.setBacklogCount(pendingCandidates.size());
+        if (stopping.get()) {
+            pendingCandidates.clear();
             return DrainOutcome.IDLE;
         }
         if (workerSlots.availablePermits() == 0) {
             return DrainOutcome.WORKERS_BUSY;
         }
-        return candidates.size() >= properties.workerConcurrency() ? DrainOutcome.DRAINED : DrainOutcome.IDLE;
+        if (!pendingCandidates.isEmpty()) {
+            return DrainOutcome.DRAINED;
+        }
+        if (claimedCount == 0) {
+            return DrainOutcome.IDLE;
+        }
+        return lastFetchedBatchSize >= properties.workerConcurrency() ? DrainOutcome.DRAINED : DrainOutcome.IDLE;
+    }
+
+    private void refillCandidateBuffer(Instant now) {
+        List<IncomingInterface> fetched = storage.listReadyIncoming(Duration.ofMillis(properties.minFileAgeMs()));
+        lastBacklogScanAt = now;
+        pendingCandidatesFetchedAt = now;
+        lastFetchedBatchSize = fetched.size();
+        pendingCandidates.clear();
+        if (!fetched.isEmpty()) {
+            pendingCandidates.addAll(shuffleWithinWindows(fetched, properties.claimShuffleWindow()));
+        }
+        metrics.setBacklogCount(pendingCandidates.size());
+    }
+
+    private boolean isCandidateBufferExpired(Instant now) {
+        long ttlMs = properties.candidateBufferTtlMs();
+        if (ttlMs <= 0) {
+            return true;
+        }
+        return Duration.between(pendingCandidatesFetchedAt, now).toMillis() >= ttlMs;
+    }
+
+    /**
+     * Shuffles candidates within bounded FIFO windows so multiple Kubernetes replicas do not
+     * race on the exact same first file while still draining older files ahead of newer ones.
+     */
+    static List<IncomingInterface> shuffleWithinWindows(List<IncomingInterface> candidates, int windowSize) {
+        if (windowSize <= 1 || candidates.size() <= 1) {
+            return candidates;
+        }
+        List<IncomingInterface> result = new ArrayList<>(candidates);
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        for (int start = 0; start < result.size(); start += windowSize) {
+            int end = Math.min(start + windowSize, result.size());
+            Collections.shuffle(result.subList(start, end), random);
+        }
+        return result;
     }
 
     /**
@@ -286,9 +337,7 @@ public class InterfacePoller implements SmartLifecycle {
         Instant now = clock.instant();
         if (!Instant.EPOCH.equals(lastScan)
                 && Duration.between(lastScan, now).toMillis() >= properties.baseIntervalMs()) {
-            List<IncomingInterface> waiting = storage.listReadyIncoming(Duration.ofMillis(properties.minFileAgeMs()));
-            lastBacklogScanAt = now;
-            metrics.setBacklogCount(waiting.size());
+            refillCandidateBuffer(now);
         }
     }
 

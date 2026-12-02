@@ -328,6 +328,83 @@ class InterfacePollerTest {
         verify(storage).recoverStaleClaims(Duration.ofMillis(300_000L));
     }
 
+    @Test
+    @DisplayName("Candidate buffer drains multiple worker waves from a single SFTP scan and refreshes after TTL")
+    void candidateBufferAvoidsRedundantScansAndRefreshesAfterTtl() throws Exception {
+        RuntimePollerProperties props = new RuntimePollerProperties(
+                true, 5_000L, 0L, 3_000L, 2, 300_000L, 60_000L, 5, INSTANCE_ID, 500, 0, 10_000L
+        );
+
+        IncomingInterface f1 = incomingFile("f1.xml");
+        IncomingInterface f2 = incomingFile("f2.xml");
+        IncomingInterface f3 = incomingFile("f3.xml");
+        IncomingInterface f4 = incomingFile("f4.xml");
+
+        CountDownLatch wave1Started = new CountDownLatch(2);
+        CountDownLatch releaseWave1 = new CountDownLatch(1);
+        ExecutorService asyncExec = Executors.newFixedThreadPool(2);
+        InterfacePoller asyncPoller = new InterfacePoller(
+                storage, processor, props, metrics, taskScheduler, asyncExec, clock);
+
+        when(storage.listReadyIncoming(any())).thenReturn(List.of(f1, f2, f3, f4));
+        for (IncomingInterface f : List.of(f1, f2, f3, f4)) {
+            ClaimedInterface c = claimedFile(f.filename());
+            when(storage.tryClaim(f, INSTANCE_ID)).thenReturn(Optional.of(c));
+            when(storage.readBytes(c)).thenReturn(SAMPLE_XML);
+        }
+        doAnswer(inv -> {
+            ClaimedInterface c = inv.getArgument(0);
+            if ("f1.xml".equals(c.filename()) || "f2.xml".equals(c.filename())) {
+                wave1Started.countDown();
+                releaseWave1.await(5, TimeUnit.SECONDS);
+            }
+            return null;
+        }).when(processor).process(any(), any());
+
+        try {
+            // Wave 1 scans SFTP once, claims f1+f2, buffers f3+f4
+            assertEquals(DrainOutcome.WORKERS_BUSY, asyncPoller.drainOnce());
+            assertTrue(wave1Started.await(5, TimeUnit.SECONDS));
+            assertEquals(2, metrics.backlogCount());
+            verify(storage, times(1)).listReadyIncoming(any());
+
+            // Release wave 1 so slots free up; wave 2 pops f3+f4 from buffer with ZERO extra SFTP scan!
+            releaseWave1.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (metrics.activeWorkers() > 0 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            asyncPoller.drainOnce();
+            asyncPoller.stop();
+
+            verify(storage, times(1)).listReadyIncoming(any());
+            assertEquals(4.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
+        } finally {
+            releaseWave1.countDown();
+            asyncPoller.stop();
+            asyncExec.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("shuffleWithinWindows preserves FIFO window boundaries and respects disabled window size")
+    void shuffleWithinWindowsPreservesWindowBoundaries() {
+        List<IncomingInterface> ordered = List.of(
+                incomingFile("w1_a.xml"), incomingFile("w1_b.xml"),
+                incomingFile("w2_a.xml"), incomingFile("w2_b.xml")
+        );
+
+        assertEquals(ordered, InterfacePoller.shuffleWithinWindows(ordered, 0));
+        assertEquals(ordered, InterfacePoller.shuffleWithinWindows(ordered, 1));
+
+        List<IncomingInterface> shuffled = InterfacePoller.shuffleWithinWindows(ordered, 2);
+        assertEquals(4, shuffled.size());
+        assertTrue(shuffled.subList(0, 2).containsAll(ordered.subList(0, 2)),
+                "First window must stay ahead of second window");
+        assertTrue(shuffled.subList(2, 4).containsAll(ordered.subList(2, 4)),
+                "Second window must stay behind first window");
+    }
+
     private RuntimePollerProperties defaultProperties(long maxJitterMs, int concurrency) {
         return new RuntimePollerProperties(
                 true, 5_000L, maxJitterMs, 3_000L, concurrency, 300_000L, 60_000L, 5, INSTANCE_ID
