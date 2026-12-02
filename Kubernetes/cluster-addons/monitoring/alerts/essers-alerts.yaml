@@ -191,6 +191,83 @@ spec:
             dashboard_uid: "essers-proposals-ai-pipeline"
 
     # ==========================================================================
+    # GROUP 2B: RUNTIME INTERFACE PIPELINE & BACKLOG HEALTH
+    # ==========================================================================
+    - name: essers-runtime-pipeline-alerts
+      rules:
+        - alert: RuntimeSftpBacklogHigh
+          expr: max by (cluster, namespace) (runtime_sftp_backlog_files) > 500
+          for: 3m
+          labels:
+            severity: warning
+            category: runtime
+          annotations:
+            summary: "Runtime SFTP-backlog loopt op in {{ $labels.namespace }}"
+            description: "Er staan {{ $value | printf \"%.0f\" }} klant-XML-bestanden te wachten in incoming/ (gebruik max() over replicas)."
+            runbook: "Controleer KEDA ScaledObject / HPA scaling van runtime-backend en SFTP-doorvoer."
+            dashboard_uid: "essers-services-overview"
+
+        - alert: RuntimeSftpBacklogCritical
+          expr: max by (cluster, namespace) (runtime_sftp_backlog_files) > 5000
+          for: 5m
+          labels:
+            severity: critical
+            category: runtime
+          annotations:
+            summary: "Kritieke Runtime SFTP-backlog in {{ $labels.namespace }}"
+            description: "Er staan {{ $value | printf \"%.0f\" }} klant-XML-bestanden in de wachtrij in incoming/."
+            runbook: "Controleer of runtime-backend op maxReplicas zit, inspecteer sftp-runtime I/O en verhoog eventueel worker-capaciteit."
+            dashboard_uid: "essers-services-overview"
+
+        - alert: RuntimeSftpPollerErrors
+          expr: sum by (cluster, namespace) (increase(runtime_poller_errors_total[10m])) > 0
+          for: 2m
+          labels:
+            severity: warning
+            category: runtime
+          annotations:
+            summary: "SFTP-pollfouten in runtime-backend ({{ $labels.namespace }})"
+            description: "{{ $value | printf \"%.0f\" }} poll- of stale-recovery-cycli faalden in de afgelopen 10 minuten."
+            runbook: "Controleer connectiviteit naar sftp-runtime, SFTP_RUNTIME_REMOTE_DIR en SSH host keys in Loki-logs."
+            dashboard_uid: "essers-services-overview"
+
+        - alert: RuntimeSftpStorageErrors
+          expr: sum by (cluster, namespace) (increase(runtime_storage_errors_total[10m])) > 5
+          for: 2m
+          labels:
+            severity: warning
+            category: runtime
+          annotations:
+            summary: "Tijdelijke SFTP-opslagfouten bij runtime-workers ({{ $labels.namespace }})"
+            description: "{{ $value | printf \"%.0f\" }} opslagfouten in de afgelopen 10 minuten; bestanden blijven in processing/ voor herstel."
+            runbook: "Controleer sftp-runtime en sftp-shared logs, CPU/RAM en Longhorn RWX-gezondheid."
+            dashboard_uid: "essers-services-overview"
+
+        - alert: RuntimeFilesFailedHigh
+          expr: sum by (cluster, namespace) (increase(runtime_files_failed_total[15m])) > 10
+          for: 2m
+          labels:
+            severity: warning
+            category: runtime
+          annotations:
+            summary: "Verhoogd aantal gefaalde klantinterfaces in {{ $labels.namespace }}"
+            description: "{{ $value | printf \"%.0f\" }} bestanden werden naar error/ verplaatst in de afgelopen 15 minuten."
+            runbook: "Controleer de .error.txt bestanden in error/ en active mapping packages op sftp-shared."
+            dashboard_uid: "essers-services-overview"
+
+        - alert: RuntimeWorkersSaturated
+          expr: avg by (cluster, namespace) (runtime_workers_active) >= 12 and max by (cluster, namespace) (runtime_sftp_backlog_files) > 50
+          for: 5m
+          labels:
+            severity: warning
+            category: runtime
+          annotations:
+            summary: "Alle runtime-workers verzadigd met openstaande backlog ({{ $labels.namespace }})"
+            description: "Gemiddeld {{ $value | printf \"%.1f\" }} actieve workers per pod terwijl er bestanden in incoming/ wachten."
+            runbook: "Controleer of KEDA opschaalt en of de cluster-capaciteit voldoende is."
+            dashboard_uid: "essers-services-overview"
+
+    # ==========================================================================
     # GROUP 3: STORAGE, NODES, INGRESS & MONITORING TARGET HEALTH
     # ==========================================================================
     - name: essers-infrastructure-alerts
@@ -217,6 +294,18 @@ spec:
             summary: "PVC {{ $labels.persistentvolumeclaim }} is kritiek vol (> 85%)"
             description: "Volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} gebruikt {{ $value | printf \"%.1f\" }}% (< 15% vrij)."
             runbook: "Maak ruimte vrij of controleer oude data/backups op SFTP en monitoring-retentie."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: PvcInodesHigh
+          expr: 100 * (kubelet_volume_stats_inodes_used{namespace=~"essers-mapping-.*|monitoring"} / (kubelet_volume_stats_inodes{namespace=~"essers-mapping-.*|monitoring"} > 0)) > 75
+          for: 10m
+          labels:
+            severity: warning
+            category: storage
+          annotations:
+            summary: "PVC {{ $labels.persistentvolumeclaim }} gebruikt > 75% inodes"
+            description: "Volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} gebruikt {{ $value | printf \"%.1f\" }}% van de beschikbare inodes (risico op ENOSPC bij grote aantallen kleine XML-bestanden)."
+            runbook: "Controleer of de sftp-runtime processed/ retentie-CronJob actief is en ruim oude verwerkte bestanden op."
             dashboard_uid: "essers-k8s-cluster-overview"
 
         - alert: NodeNotReady
@@ -273,7 +362,7 @@ spec:
             dashboard_uid: "essers-proposals-ai-pipeline"
 
         - alert: PrometheusTargetDown
-          expr: up{job=~"mapping-proposal|mapping-converter|kube-state-metrics|kubelet|ingress-nginx-.*|prometheus|alertmanager"} == 0
+          expr: up{job=~"mapping-proposal|mapping-converter|runtime-backend|kube-state-metrics|kubelet|ingress-nginx-.*|prometheus|alertmanager"} == 0
           for: 5m
           labels:
             severity: warning

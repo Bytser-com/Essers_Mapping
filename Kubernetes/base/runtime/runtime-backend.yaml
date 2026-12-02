@@ -50,6 +50,8 @@ spec:
         essers.io/sftp-runtime-access: "true"
     spec:
       serviceAccountName: runtime-backend-sa
+      # Exceeds RUNTIME_POLLER_SHUTDOWN_AWAIT_SECONDS (25s) so active workers drain cleanly before SIGKILL
+      terminationGracePeriodSeconds: 35
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -97,20 +99,26 @@ spec:
               cpu: 1000m
               memory: 1Gi
           startupProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: http
             failureThreshold: 30
             periodSeconds: 5
+            timeoutSeconds: 3
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/readiness
               port: http
             initialDelaySeconds: 10
             periodSeconds: 10
+            timeoutSeconds: 3
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: http
             initialDelaySeconds: 20
             periodSeconds: 20
+            timeoutSeconds: 3
           volumeMounts:
             - name: tmp-dir
               mountPath: /tmp

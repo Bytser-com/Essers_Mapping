@@ -23,7 +23,14 @@ configMapGenerator:
       - SFTP_RUNTIME_HOST=sftp-runtime
       - SFTP_RUNTIME_PORT=22
       - SFTP_RUNTIME_USER=runtimeuser
-      - SFTP_RUNTIME_REMOTE_DIR=/data
+      - SFTP_RUNTIME_REMOTE_DIR=/Clients
+      # Dynamic SSH host keys are generated on PVC until static known_hosts are pinned
+      - SFTP_ALLOW_UNKNOWN_KEYS=true
+      # Runtime poller tuning for high-throughput virtual-thread processing
+      - RUNTIME_WORKER_CONCURRENCY=12
+      - RUNTIME_POLLER_MAX_SCAN_ENTRIES=500
+      - RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW=32
+      - RUNTIME_POLLER_SHUTDOWN_AWAIT_SECONDS=25
       # Internal Preparation Zone Service URLs
       - MAPPING_CONVERTER_URL=http://mapping-converter:8000
       - MAPPING_PROPOSAL_URL=http://mapping-proposal:8000
