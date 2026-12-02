@@ -54,8 +54,8 @@ public class SharedSftpConfig {
         CachingSessionFactory<SftpClient.DirEntry> cachingFactory =
                 new CachingSessionFactory<>(connection, sftpProperties.poolSize());
         cachingFactory.setSessionWaitTimeout(sftpProperties.timeoutMs());
-        // A session that broke (e.g. after a restart of sftp-shared) is replaced instead of reused
-        cachingFactory.setTestSession(true);
+        // Avoid per-borrow SFTP round-trips; stale sessions are evicted and retried on transport errors.
+        cachingFactory.setTestSession(false);
         return cachingFactory;
     }
 

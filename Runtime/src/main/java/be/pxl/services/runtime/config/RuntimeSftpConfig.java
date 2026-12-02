@@ -76,7 +76,8 @@ public class RuntimeSftpConfig {
         CachingSessionFactory<SftpClient.DirEntry> cachingFactory =
                 new CachingSessionFactory<>(delegateFactory, poolSize);
         cachingFactory.setSessionWaitTimeout(sftpProperties.sessionWaitTimeoutMs());
-        cachingFactory.setTestSession(true);
+        // Avoid per-borrow SFTP round-trips; stale sessions are evicted and retried on transport errors.
+        cachingFactory.setTestSession(false);
         return cachingFactory;
     }
 

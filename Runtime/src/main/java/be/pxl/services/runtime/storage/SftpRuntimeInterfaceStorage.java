@@ -3,7 +3,6 @@ package be.pxl.services.runtime.storage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -134,7 +133,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         Duration effectiveAge = (minFileAge == null || minFileAge.isNegative()) ? Duration.ZERO : minFileAge;
         Instant cutoff = clock.instant().minus(effectiveAge);
         try {
-            List<IncomingInterface> result = sftpTemplate.execute(session -> scanIncoming(session, cutoff));
+            List<IncomingInterface> result =
+                    SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> scanIncoming(session, cutoff));
             return result != null ? result : List.of();
         } catch (Exception ex) {
             throw new RuntimeStorageException("Failed to list incoming interfaces under " + clientsRoot, ex);
@@ -149,7 +149,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 processingDir, buildClaimedFilename(candidate.filename(), instanceId, clock.instant()));
         try {
             boolean claimed = Boolean.TRUE.equals(
-                    sftpTemplate.execute(session -> {
+                    SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
                         ensureDirectoryExists(session, processingDir);
                         return renameClaimAtomically(session, candidate.remotePath(), claimedPath);
                     }));
@@ -166,12 +166,12 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     public byte[] readBytes(ClaimedInterface claimed) {
         Objects.requireNonNull(claimed, CLAIMED_REQUIRED_MESSAGE);
         try {
-            byte[] bytes = sftpTemplate.execute(session -> {
-                verifyRemoteSizeWithinLimit(session, claimed);
+            byte[] bytes = SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+                int initialCapacity = verifyRemoteSizeWithinLimit(session, claimed);
                 BoundedByteArrayOutputStream output =
-                        new BoundedByteArrayOutputStream(maxFileSizeBytes, claimed.filename());
+                        new BoundedByteArrayOutputStream(initialCapacity, maxFileSizeBytes, claimed.filename());
                 session.read(claimed.claimedPath(), output);
-                return output.toByteArray();
+                return output.toExactByteArray();
             });
             return bytes != null ? bytes : new byte[0];
         } catch (Exception ex) {
@@ -188,7 +188,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         Objects.requireNonNull(claimed, CLAIMED_REQUIRED_MESSAGE);
         String processedDir = joinPath(claimed.baseDir(), PROCESSED_DIR);
         try {
-            sftpTemplate.execute(session -> {
+            SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
                 renameIntoEnsuredDirectory(session, claimed.claimedPath(), processedDir, claimed.filename());
                 return null;
             });
@@ -202,7 +202,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         Objects.requireNonNull(claimed, CLAIMED_REQUIRED_MESSAGE);
         String errorDir = joinPath(claimed.baseDir(), ERROR_DIR);
         try {
-            sftpTemplate.execute(session -> {
+            SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
                 Optional<String> destination =
                         renameIntoEnsuredDirectory(session, claimed.claimedPath(), errorDir, claimed.filename());
                 destination.ifPresent(dest -> writeErrorNoteBestEffort(session, claimed, reason, dest));
@@ -220,7 +220,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         }
         Instant staleCutoff = clock.instant().minus(maxAge);
         try {
-            Integer recovered = sftpTemplate.execute(session -> scanAndRecoverStale(session, staleCutoff));
+            Integer recovered = SftpSessionRetrySupport.executeWithRetry(
+                    sftpTemplate, session -> scanAndRecoverStale(session, staleCutoff));
             return recovered != null ? recovered : 0;
         } catch (Exception ex) {
             throw new RuntimeStorageException("Failed to recover stale claims under " + clientsRoot, ex);
@@ -493,14 +494,21 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         }
     }
 
-    private void verifyRemoteSizeWithinLimit(Session<SftpClient.DirEntry> session, ClaimedInterface claimed)
+    private int verifyRemoteSizeWithinLimit(Session<SftpClient.DirEntry> session, ClaimedInterface claimed)
             throws IOException {
         if (session.getClientInstance() instanceof SftpClient sftpClient) {
             SftpClient.Attributes attrs = sftpClient.stat(claimed.claimedPath());
-            if (attrs != null && attrs.getSize() > maxFileSizeBytes) {
-                throw payloadTooLarge(claimed.filename(), maxFileSizeBytes);
+            if (attrs != null) {
+                long size = attrs.getSize();
+                if (size > maxFileSizeBytes) {
+                    throw payloadTooLarge(claimed.filename(), maxFileSizeBytes);
+                }
+                if (size >= 0 && size <= Integer.MAX_VALUE) {
+                    return (int) size;
+                }
             }
         }
+        return 8_192;
     }
 
     private void writeErrorNoteBestEffort(
@@ -634,37 +642,41 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     }
 
     /**
-     * In-memory stream that enforces {@code maxBytes} before buffering to prevent OOM crash loops.
+     * In-memory stream that enforces {@code maxBytes} before buffering to prevent OOM crash loops
+     * and avoids a second full array allocation when pre-sized from SFTP {@code stat()}.
      */
-    private static final class BoundedByteArrayOutputStream extends OutputStream {
+    private static final class BoundedByteArrayOutputStream extends ByteArrayOutputStream {
 
-        private final ByteArrayOutputStream delegate = new ByteArrayOutputStream();
         private final long maxBytes;
         private final String filename;
         private long written;
 
-        BoundedByteArrayOutputStream(long maxBytes, String filename) {
+        BoundedByteArrayOutputStream(int initialCapacity, long maxBytes, String filename) {
+            super(Math.max(0, initialCapacity));
             this.maxBytes = maxBytes;
             this.filename = filename;
         }
 
         @Override
-        public void write(int b) {
+        public synchronized void write(int b) {
             checkLimit(1);
-            delegate.write(b);
+            super.write(b);
             written++;
         }
 
         @Override
-        public void write(byte[] b, int off, int len) {
+        public synchronized void write(byte[] b, int off, int len) {
             Objects.checkFromIndexSize(off, len, b.length);
             checkLimit(len);
-            delegate.write(b, off, len);
+            super.write(b, off, len);
             written += len;
         }
 
-        byte[] toByteArray() {
-            return delegate.toByteArray();
+        synchronized byte[] toExactByteArray() {
+            if (count == buf.length) {
+                return buf;
+            }
+            return super.toByteArray();
         }
 
         private void checkLimit(int incomingBytes) {

@@ -39,7 +39,7 @@ public class MappingPackageInterfaceProcessor implements InterfaceProcessor {
         ActiveMappingPackage activePackage = mappingPackageStorage.getActivePackage(
                 claimedInterface.customer(), claimedInterface.messageType());
 
-        LOGGER.info("Resolved active mapping package version={} for customer={} type={} file={} sizeBytes={}",
+        LOGGER.debug("Resolved active mapping package version={} for customer={} type={} file={} sizeBytes={}",
                 activePackage.version(),
                 claimedInterface.customer(),
                 claimedInterface.messageType(),

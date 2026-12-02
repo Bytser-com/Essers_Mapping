@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
@@ -68,6 +69,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
 
     private final ConcurrentHashMap<CacheKey, CachedPackage> packageCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<CacheKey, CompletableFuture<ActiveMappingPackage>> inFlight = new ConcurrentHashMap<>();
+    private final AtomicLong accessSequence = new AtomicLong(0);
 
     @Autowired
     public SftpMappingPackageStorage(
@@ -103,6 +105,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
         CacheKey key = new CacheKey(customerName.toLowerCase(Locale.ROOT), type);
         CachedPackage cached = packageCache.get(key);
         if (cached != null && cached.isValid(clock.instant())) {
+            cached.touch(accessSequence.incrementAndGet());
             return cached.value();
         }
 
@@ -152,16 +155,26 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
         if (packageCache.size() >= MAX_CACHE_ENTRIES && !packageCache.containsKey(key)) {
             packageCache.entrySet().removeIf(entry -> !entry.getValue().isValid(now));
             if (packageCache.size() >= MAX_CACHE_ENTRIES) {
-                packageCache.clear();
+                evictLeastRecentlyUsed(Math.max(1, MAX_CACHE_ENTRIES / 4));
             }
         }
-        packageCache.put(key, new CachedPackage(value, now.plusMillis(cacheTtlMs)));
+        packageCache.put(key, new CachedPackage(value, now.plusMillis(cacheTtlMs), accessSequence.incrementAndGet()));
+    }
+
+    private void evictLeastRecentlyUsed(int countToEvict) {
+        packageCache.entrySet().stream()
+                .sorted(Comparator.comparingLong(e -> e.getValue().lastAccessSeq()))
+                .limit(countToEvict)
+                .map(Map.Entry::getKey)
+                .toList()
+                .forEach(packageCache::remove);
     }
 
     private ActiveMappingPackage loadActivePackageFromSftp(String customerName, String type) {
         try {
-            // One SFTP session for all reads of this request
-            return sftpTemplate.execute(session -> findActivePackage(session, customerName, type));
+            // One SFTP session for all reads of this request, with transparent retry on broken pooled sessions
+            return SftpSessionRetrySupport.executeWithRetry(
+                    sftpTemplate, session -> findActivePackage(session, customerName, type));
         } catch (Exception ex) {
             // The template wraps our own exceptions; give them back unchanged
             for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
@@ -271,7 +284,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
 
     private ActiveMappingPackage toActivePackage(String customer, String type, String version,
                                                  ActivePackageInfo activeInfo, JsonNode mappingPackage) {
-        LOGGER.info("Active {} mapping package for {}: {}", type, customer, version);
+        LOGGER.debug("Active {} mapping package for {}: {}", type, customer, version);
         // Per field: the info of active.json, otherwise the meta block of MPackage.json (like Version_Control)
         String activatedAt = activeInfo != null && activeInfo.updatedAt() != null
                 ? activeInfo.updatedAt() : metaValue(mappingPackage, "date_created");
@@ -477,9 +490,31 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
     private record CacheKey(String customerLower, String packageTypeLower) {
     }
 
-    private record CachedPackage(ActiveMappingPackage value, Instant expiresAt) {
+    private static final class CachedPackage {
+        private final ActiveMappingPackage value;
+        private final Instant expiresAt;
+        private final AtomicLong lastAccessSeq;
+
+        CachedPackage(ActiveMappingPackage value, Instant expiresAt, long initialSeq) {
+            this.value = value;
+            this.expiresAt = expiresAt;
+            this.lastAccessSeq = new AtomicLong(initialSeq);
+        }
+
+        ActiveMappingPackage value() {
+            return value;
+        }
+
         boolean isValid(Instant now) {
             return now.isBefore(expiresAt);
+        }
+
+        void touch(long seq) {
+            lastAccessSeq.set(seq);
+        }
+
+        long lastAccessSeq() {
+            return lastAccessSeq.get();
         }
     }
 }
