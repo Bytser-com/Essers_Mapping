@@ -41,6 +41,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -281,6 +282,44 @@ class SftpRuntimeInterfaceStorageTest {
         storage.moveToError(claimed, "Invalid XML");
 
         verify(session).rename(claimed.claimedPath(), "/Clients/nouryon/outbound/error/order_1.xml");
+    }
+
+    @Test
+    @DisplayName("Verified directories are cached across claims/moves and recreated automatically if removed externally")
+    void verifiedDirectoryCacheSkipsRedundantExistsAndRecoversWhenDeleted() throws Exception {
+        IncomingInterface f1 = sampleIncoming();
+        IncomingInterface f2 = new IncomingInterface(
+                "nouryon", "outbound", "order_2.xml", "/Clients/nouryon/outbound",
+                "/Clients/nouryon/outbound/incoming/order_2.xml", FIXED_NOW.minusSeconds(30)
+        );
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_1.xml")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_2.xml")).thenReturn(false);
+
+        ClaimedInterface c1 = storage.tryClaim(f1, "pod-1").orElseThrow();
+        ClaimedInterface c2 = storage.tryClaim(f2, "pod-1").orElseThrow();
+        storage.moveToProcessed(c1);
+        storage.moveToProcessed(c2);
+
+        verify(session, times(1)).exists("/Clients/nouryon/outbound/processing");
+        verify(session, times(1)).exists("/Clients/nouryon/outbound/processed");
+
+        // Simulate processed/ being removed externally while still cached: rename returns NO_SUCH_FILE once, then succeeds
+        ClaimedInterface c3 = new ClaimedInterface(
+                "nouryon", "outbound", "order_3.xml", "/Clients/nouryon/outbound",
+                "/Clients/nouryon/outbound/processing/order_3.xml.claim.processing"
+        );
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_3.xml")).thenReturn(false);
+        doThrow(new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "No such file"))
+                .doNothing()
+                .when(session).rename(c3.claimedPath(), "/Clients/nouryon/outbound/processed/order_3.xml");
+
+        storage.moveToProcessed(c3);
+
+        verify(session).mkdir("/Clients/nouryon/outbound/processed");
+        verify(session, times(2)).rename(c3.claimedPath(), "/Clients/nouryon/outbound/processed/order_3.xml");
     }
 
     @Test

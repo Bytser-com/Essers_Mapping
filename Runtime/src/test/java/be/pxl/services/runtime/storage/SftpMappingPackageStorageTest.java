@@ -3,6 +3,19 @@ package be.pxl.services.runtime.storage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.common.SftpConstants;
@@ -23,21 +36,29 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class SftpMappingPackageStorageTest {
 
     private static final String ROOT = "/Packages";
 
+    private SftpRemoteFileTemplate template;
     private Session<SftpClient.DirEntry> session;
+    private MutableClock clock;
     private SftpMappingPackageStorage storage;
 
     @SuppressWarnings("unchecked")
     @BeforeEach
     void setUp() throws Exception {
-        SftpRemoteFileTemplate template = mock(SftpRemoteFileTemplate.class);
+        template = mock(SftpRemoteFileTemplate.class);
         session = mock(Session.class);
+        clock = new MutableClock(Instant.parse("2026-11-27T12:00:00Z"));
         // The storage does all reads in one session; by default nothing exists on the mocked SFTP
         when(template.execute(any())).thenAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> callback = invocation.getArgument(0);
@@ -45,7 +66,7 @@ class SftpMappingPackageStorageTest {
         });
         when(session.finalizeRaw()).thenReturn(true);
         SharedSftpProperties properties = new SharedSftpProperties("localhost", 22, "shareduser", "", ROOT, true, 0, 0);
-        storage = new SftpMappingPackageStorage(template, properties, new ObjectMapper());
+        storage = new SftpMappingPackageStorage(template, properties, new ObjectMapper(), clock);
     }
 
     @Test
@@ -194,9 +215,139 @@ class SftpMappingPackageStorageTest {
     @Test
     @DisplayName("An SFTP server that cannot be reached gives SharedStorageException")
     void getActivePackageWithSftpDownThrowsStorageException() throws Exception {
-        when(session.exists(ROOT)).thenThrow(new IOException("Connection refused"));
+        when(session.readRaw(anyString())).thenThrow(new IOException("Connection refused"));
 
         assertThrows(SharedStorageException.class, () -> storage.getActivePackage("nouryon", "inbound"));
+    }
+
+    @Test
+    @DisplayName("Direct fast-path resolves active.json + MPackage.json in 2 reads with zero directory listings")
+    void getActivePackageUsesDirectFastPathWithoutDirectoryListings() throws Exception {
+        file(ROOT + "/nouryon/active.json", """
+                { "inbound": { "version": "v2", "updated_at": "2026-11-20T10:00:00Z", "updated_by": "lead_analyst" } }
+                """);
+        file(ROOT + "/nouryon/v2/inbound/MPackage.json", """
+                { "meta": { "package_version": "v2" }, "mappings": [] }
+                """);
+
+        ActiveMappingPackage result = storage.getActivePackage("nouryon", "inbound");
+
+        assertEquals("v2", result.version());
+        verify(session, never()).list(anyString());
+        verify(session, never()).exists(anyString());
+    }
+
+    @Test
+    @DisplayName("Resolved active mapping package is cached until TTL expires, then reloaded from SFTP")
+    void getActivePackageCachesWithinTtlAndRefreshesAfterExpiry() {
+        file(ROOT + "/nouryon/active.json", """
+                { "inbound": { "version": "v2" } }
+                """);
+        file(ROOT + "/nouryon/v2/inbound/MPackage.json", """
+                { "meta": { "package_version": "v2" }, "mappings": [] }
+                """);
+        file(ROOT + "/nouryon/v3/inbound/MPackage.json", """
+                { "meta": { "package_version": "v3" }, "mappings": [] }
+                """);
+
+        assertEquals("v2", storage.getActivePackage("nouryon", "inbound").version());
+        // Second call (even with different case) hits the in-memory cache without touching SFTP
+        assertEquals("v2", storage.getActivePackage("Nouryon", "INBOUND").version());
+        verify(template, times(1)).execute(any());
+
+        // Switch active version on SFTP and advance clock past default 30s TTL
+        file(ROOT + "/nouryon/active.json", """
+                { "inbound": { "version": "v3" } }
+                """);
+        clock.advance(Duration.ofSeconds(31));
+
+        assertEquals("v3", storage.getActivePackage("nouryon", "inbound").version());
+        verify(template, times(2)).execute(any());
+    }
+
+    @Test
+    @DisplayName("Caching can be disabled with cacheTtlMs=0 and errors are never cached")
+    void cacheDisabledAndNegativeResultsNotCached() {
+        SharedSftpProperties noCacheProps = new SharedSftpProperties(
+                "localhost", 22, "shareduser", "", null, ROOT, true, 0, 0, 0L);
+        SftpMappingPackageStorage uncached = new SftpMappingPackageStorage(template, noCacheProps, new ObjectMapper(), clock);
+        file(ROOT + "/nouryon/active.json", """
+                { "inbound": { "version": "v1" } }
+                """);
+        file(ROOT + "/nouryon/v1/inbound/MPackage.json", """
+                { "meta": { "package_version": "v1" }, "mappings": [] }
+                """);
+
+        assertEquals("v1", uncached.getActivePackage("nouryon", "inbound").version());
+        assertEquals("v1", uncached.getActivePackage("nouryon", "inbound").version());
+        verify(template, times(2)).execute(any());
+
+        // Missing package must never be cached in the cached storage instance
+        assertThrows(MappingPackageNotFoundException.class, () -> storage.getActivePackage("acme", "inbound"));
+        file(ROOT + "/acme/active.json", """
+                { "inbound": { "version": "v1" } }
+                """);
+        file(ROOT + "/acme/v1/inbound/MPackage.json", """
+                { "meta": { "package_version": "v1" }, "mappings": [] }
+                """);
+        assertEquals("v1", storage.getActivePackage("acme", "inbound").version());
+    }
+
+    @Test
+    @DisplayName("Single-flight coalescing ensures concurrent workers on a cold cache perform only one SFTP fetch")
+    void concurrentColdCacheMissesShareSingleSftpFetch() throws Exception {
+        CountDownLatch fetchStarted = new CountDownLatch(1);
+        CountDownLatch releaseFetch = new CountDownLatch(1);
+        AtomicInteger sftpCalls = new AtomicInteger();
+
+        doAnswer(invocation -> {
+            sftpCalls.incrementAndGet();
+            fetchStarted.countDown();
+            releaseFetch.await(5, TimeUnit.SECONDS);
+            SessionCallback<SftpClient.DirEntry, Object> callback = invocation.getArgument(0);
+            return callback.doInSession(session);
+        }).when(template).execute(any());
+        file(ROOT + "/nouryon/active.json", """
+                { "inbound": { "version": "v2" } }
+                """);
+        file(ROOT + "/nouryon/v2/inbound/MPackage.json", """
+                { "meta": { "package_version": "v2" }, "mappings": [] }
+                """);
+
+        int callers = 8;
+        CountDownLatch allCallersReady = new CountDownLatch(callers);
+        ExecutorService pool = Executors.newFixedThreadPool(callers);
+        try {
+            List<Future<ActiveMappingPackage>> futures = new ArrayList<>();
+            for (int i = 0; i < callers; i++) {
+                futures.add(pool.submit(() -> {
+                    allCallersReady.countDown();
+                    allCallersReady.await(5, TimeUnit.SECONDS);
+                    return storage.getActivePackage("nouryon", "inbound");
+                }));
+            }
+            assertTrue(allCallersReady.await(5, TimeUnit.SECONDS));
+            assertTrue(fetchStarted.await(5, TimeUnit.SECONDS));
+            releaseFetch.countDown();
+
+            for (Future<ActiveMappingPackage> future : futures) {
+                assertEquals("v2", future.get(5, TimeUnit.SECONDS).version());
+            }
+            assertEquals(1, sftpCalls.get(), "All concurrent callers should coalesce into a single SFTP fetch");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("Unsafe version path in active.json is rejected safely and falls back to newest version")
+    void unsafeVersionInActiveJsonFallsBackToNewest() {
+        nouryonWithThreeVersions();
+        file(ROOT + "/nouryon/active.json", """
+                { "inbound": { "version": "../other" } }
+                """);
+
+        assertEquals("v3", storage.getActivePackage("nouryon", "inbound").version());
     }
 
     // nouryon with v1, v2 and v3 for inbound
@@ -269,5 +420,32 @@ class SftpMappingPackageStorageTest {
         attributes.setType(SftpConstants.SSH_FILEXFER_TYPE_REGULAR);
         attributes.setPermissions(0100644);
         return new SftpClient.DirEntry(name, name, attributes);
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant current;
+
+        MutableClock(Instant initial) {
+            this.current = initial;
+        }
+
+        void advance(Duration delta) {
+            this.current = this.current.plus(delta);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return current;
+        }
     }
 }

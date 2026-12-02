@@ -15,14 +15,15 @@ The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime
 2. **Bounded Parallel Worker Pool + Backpressure:**
    - Each pod runs up to `RUNTIME_WORKER_CONCURRENCY` (default `4`) parallel Java 21 virtual-thread workers gated by a `Semaphore`.
    - `DefaultSftpSessionFactory(false)` wrapped in `CachingSessionFactory` (`poolSize = max(4, workerConcurrency + 2)`, `testSession = true`) opens dedicated SSH connections across `sftp-runtime` replicas and automatically evicts dead sessions.
-   - Transient `RuntimeStorageException` errors during `readBytes()` or `moveToProcessed()` are **not** quarantined into `error/`; only content/validation or size-limit failures move a file to `error/`.
+   - Transient `RuntimeStorageException` (on `sftp-runtime`) and `SharedStorageException` (on `sftp-shared`) errors are **not** quarantined into `error/`; files remain in `processing/` for stale-claim recovery. Only permanent failures (empty/invalid XML, missing mapping package, or size-limit exceeded) move a file to `error/`.
 3. **Atomic Claim & POSIX-Safe Stale-Claim Recovery (`SftpRuntimeInterfaceStorage`):**
    - Files are claimed atomically via SFTP `rename` into `processing/<filename>.<claimedEpochMs>.<instanceId>.<token>.processing`. Only one pod can win the kernel-level rename.
    - Stale-claim recovery inspects the embedded `<claimedEpochMs>` timestamp rather than POSIX `mtime` (which SFTP `rename` does not update), preventing active files from being stolen during backlogs longer than `RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS` (default `5 min`).
    - XML payloads are streamed in memory with a hard upper bound (`SFTP_RUNTIME_MAX_FILE_SIZE_BYTES`, default `25 MiB`) to prevent OOM poison-pill crash loops while staying compatible with `readOnlyRootFilesystem: true`.
    - Hidden dotfiles (e.g. `.order.xml`), symlinks, and filenames with control characters are ignored; per-customer SFTP errors are isolated so one broken directory cannot block other customers.
-4. **Extensible Processing Hook (`InterfaceProcessor`):**
-   - US `IT2627T06-56` provides a `@Fallback` `LoggingInterfaceProcessor`. Downstream stories (US `52/53` package lookup, US `152` XML conversion, US `55` delivery) plug directly into `InterfaceProcessor`.
+4. **Mapping Package Resolution & Extensible Processing Hook (`InterfaceProcessor`):**
+   - `MappingPackageInterfaceProcessor` (`@Fallback`) validates each claimed XML interface and resolves the customer's active mapping package via `MappingPackageStorage` (`sftp-shared`). Downstream stories (US `152` XML conversion, US `55` delivery) plug directly into `InterfaceProcessor`.
+   - `SftpMappingPackageStorage` uses dedicated SSH connections (`DefaultSftpSessionFactory(false)`), direct-path SFTP reads (2 round-trips on cache miss), and a bounded TTL cache (`SFTP_SHARED_CACHE_TTL_MS`, default `30000 ms`) with single-flight coalescing so bursts of customer XML files reuse the parsed `MPackage.json`.
 
 ---
 
@@ -49,6 +50,7 @@ All settings are configured via environment variables (see the root `.env.exampl
 | Variable | Default | Description |
 |---|---|---|
 | `RUNTIME_SERVER_PORT` | `8080` | HTTP port for Actuator health and Prometheus metrics |
+| `SFTP_SHARED_CACHE_TTL_MS` | `30000` | In-memory TTL cache for resolved active mapping packages (`0` disables caching) |
 | `SFTP_RUNTIME_HOST` | `localhost` | Hostname of `sftp-runtime` |
 | `SFTP_RUNTIME_PORT` | `2223` | SFTP port (`22` in Kubernetes, `2223` locally via Docker) |
 | `SFTP_RUNTIME_USER` | `runtimeuser` | SFTP username |

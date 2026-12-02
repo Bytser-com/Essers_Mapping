@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.sshd.sftp.client.SftpClient;
@@ -64,6 +65,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     private static final Logger LOGGER = LoggerFactory.getLogger(SftpRuntimeInterfaceStorage.class);
     private static final String CLAIMED_REQUIRED_MESSAGE = "claimed must not be null";
     private static final Duration MISSING_ROOT_WARN_INTERVAL = Duration.ofSeconds(60);
+    private static final Duration VERIFIED_DIR_TTL = Duration.ofMinutes(5);
+    private static final int MAX_VERIFIED_DIRECTORIES = 1_024;
     private static final Comparator<IncomingInterface> OLDEST_FIRST = Comparator
             .comparing(IncomingInterface::lastModified)
             .thenComparing(IncomingInterface::remotePath);
@@ -73,6 +76,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     private final long maxFileSizeBytes;
     private final Clock clock;
     private final AtomicReference<Instant> lastMissingRootWarnAt = new AtomicReference<>();
+    private final ConcurrentHashMap<String, Instant> verifiedDirectories = new ConcurrentHashMap<>();
 
     @Autowired
     public SftpRuntimeInterfaceStorage(
@@ -157,8 +161,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         String processedDir = joinPath(claimed.baseDir(), PROCESSED_DIR);
         try {
             sftpTemplate.execute(session -> {
-                ensureDirectoryExists(session, processedDir);
-                renameWithoutOverwrite(session, claimed.claimedPath(), processedDir, claimed.filename());
+                renameIntoEnsuredDirectory(session, claimed.claimedPath(), processedDir, claimed.filename());
                 return null;
             });
         } catch (Exception ex) {
@@ -172,9 +175,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         String errorDir = joinPath(claimed.baseDir(), ERROR_DIR);
         try {
             sftpTemplate.execute(session -> {
-                ensureDirectoryExists(session, errorDir);
                 Optional<String> destination =
-                        renameWithoutOverwrite(session, claimed.claimedPath(), errorDir, claimed.filename());
+                        renameIntoEnsuredDirectory(session, claimed.claimedPath(), errorDir, claimed.filename());
                 destination.ifPresent(dest -> writeErrorNoteBestEffort(session, claimed, reason, dest));
                 return null;
             });
@@ -463,9 +465,31 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         return names;
     }
 
-    private void ensureDirectoryExists(Session<SftpClient.DirEntry> session, String dirPath) throws IOException {
+    private Optional<String> renameIntoEnsuredDirectory(
+            Session<SftpClient.DirEntry> session,
+            String sourcePath,
+            String targetDir,
+            String filename
+    ) throws IOException {
+        boolean usedCache = ensureDirectoryExists(session, targetDir);
+        Optional<String> destination = renameWithoutOverwrite(session, sourcePath, targetDir, filename);
+        if (destination.isEmpty() && usedCache) {
+            verifiedDirectories.remove(targetDir);
+            ensureDirectoryExists(session, targetDir);
+            destination = renameWithoutOverwrite(session, sourcePath, targetDir, filename);
+        }
+        return destination;
+    }
+
+    private boolean ensureDirectoryExists(Session<SftpClient.DirEntry> session, String dirPath) throws IOException {
+        Instant now = clock.instant();
+        Instant expiresAt = verifiedDirectories.get(dirPath);
+        if (expiresAt != null && now.isBefore(expiresAt)) {
+            return true;
+        }
         if (session.exists(dirPath)) {
-            return;
+            rememberVerifiedDirectory(dirPath, now);
+            return false;
         }
         try {
             session.mkdir(dirPath);
@@ -474,6 +498,18 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 throw ex;
             }
         }
+        rememberVerifiedDirectory(dirPath, now);
+        return false;
+    }
+
+    private void rememberVerifiedDirectory(String dirPath, Instant now) {
+        if (verifiedDirectories.size() >= MAX_VERIFIED_DIRECTORIES && !verifiedDirectories.containsKey(dirPath)) {
+            verifiedDirectories.entrySet().removeIf(entry -> !now.isBefore(entry.getValue()));
+            if (verifiedDirectories.size() >= MAX_VERIFIED_DIRECTORIES) {
+                verifiedDirectories.clear();
+            }
+        }
+        verifiedDirectories.put(dirPath, now.plus(VERIFIED_DIR_TTL));
     }
 
     private static InterfacePayloadTooLargeException payloadTooLarge(String filename, long maxBytes) {

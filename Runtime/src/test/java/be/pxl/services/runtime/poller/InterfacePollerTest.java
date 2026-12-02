@@ -26,7 +26,9 @@ import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
+import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
 import be.pxl.services.runtime.exception.RuntimeStorageException;
+import be.pxl.services.runtime.exception.SharedStorageException;
 import be.pxl.services.runtime.metrics.RuntimeMetrics;
 import be.pxl.services.runtime.poller.InterfacePoller.DrainOutcome;
 import be.pxl.services.runtime.processor.InterfaceProcessor;
@@ -212,6 +214,35 @@ class InterfacePollerTest {
         verify(processor).process(moveFailClaimed, SAMPLE_XML);
         assertEquals(2.0, meterRegistry.get(RuntimeMetrics.STORAGE_ERRORS_METRIC).counter().count());
         assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
+        assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
+    }
+
+    @Test
+    @DisplayName("Transient SharedStorageException leaves file in processing/ while MappingPackageNotFoundException moves to error/")
+    void sharedStorageErrorIsTransientWhileMissingPackageMovesToError() {
+        IncomingInterface outageIncoming = incomingFile("shared_blip.xml");
+        IncomingInterface missingPkgIncoming = incomingFile("no_package.xml");
+        ClaimedInterface outageClaimed = claimedFile("shared_blip.xml");
+        ClaimedInterface missingPkgClaimed = claimedFile("no_package.xml");
+
+        when(storage.listReadyIncoming(any())).thenReturn(List.of(outageIncoming, missingPkgIncoming));
+        when(storage.tryClaim(outageIncoming, INSTANCE_ID)).thenReturn(Optional.of(outageClaimed));
+        when(storage.tryClaim(missingPkgIncoming, INSTANCE_ID)).thenReturn(Optional.of(missingPkgClaimed));
+        when(storage.readBytes(outageClaimed)).thenReturn(SAMPLE_XML);
+        when(storage.readBytes(missingPkgClaimed)).thenReturn(SAMPLE_XML);
+        doThrow(new SharedStorageException("sftp-shared restarted")).when(processor).process(eq(outageClaimed), any());
+        doThrow(new MappingPackageNotFoundException("No outbound mapping package found"))
+                .when(processor).process(eq(missingPkgClaimed), any());
+
+        poller.drainOnce();
+        poller.stop();
+
+        verify(storage, never()).moveToError(eq(outageClaimed), any());
+        verify(storage, never()).moveToProcessed(outageClaimed);
+        verify(storage).moveToError(missingPkgClaimed,
+                "MappingPackageNotFoundException: No outbound mapping package found");
+        assertEquals(1.0, meterRegistry.get(RuntimeMetrics.STORAGE_ERRORS_METRIC).counter().count());
+        assertEquals(1.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
         assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
     }
 
