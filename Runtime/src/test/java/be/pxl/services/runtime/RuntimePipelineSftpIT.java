@@ -7,8 +7,13 @@ import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -234,6 +239,147 @@ class RuntimePipelineSftpIT {
         assertTrue(Files.exists(unknownError.resolve("orphan.xml")));
         String errorNote = Files.readString(unknownError.resolve("orphan.xml.error.txt"), StandardCharsets.UTF_8);
         assertTrue(errorNote.contains("MappingPackageNotFoundException"));
+    }
+
+    @Test
+    @DisplayName("3 pods x 8 workers drain 120 XMLs across 3 customers on real SFTP with zero duplicates, cached packages and date partitioning")
+    void multiPodHighVolumeRealSftpBurstProcessesEveryFileExactlyOnce() throws Exception {
+        List<String> customers = List.of("nouryon", "brunos", "brevalis");
+        int filesPerCustomer = 40;
+        int totalFiles = customers.size() * filesPerCustomer;
+        Instant oldTime = Instant.now().minus(Duration.ofSeconds(30));
+
+        // Seed sftp-shared with active mapping packages for all 3 customers
+        for (String customer : customers) {
+            Path pkgDir = Files.createDirectories(sharedHome.resolve("Packages/" + customer + "/v1/inbound"));
+            Files.writeString(sharedHome.resolve("Packages/" + customer + "/active.json"), """
+                    { "inbound": { "version": "v1", "updated_at": "2026-11-20T10:00:00Z", "updated_by": "qa" } }
+                    """);
+            Files.writeString(pkgDir.resolve("MPackage.json"), """
+                    {
+                      "schema_version": "1.0",
+                      "meta": { "client_name": "%s", "package_version": "v1", "package_type": "inbound" },
+                      "mappings": [ { "target": "Order/Id", "source": "IDOC/ID" } ]
+                    }
+                    """.formatted(customer));
+
+            Path incomingDir = Files.createDirectories(runtimeHome.resolve("Clients/" + customer + "/inbound/incoming"));
+            for (int i = 1; i <= filesPerCustomer; i++) {
+                Path xml = incomingDir.resolve(String.format("order_%03d.xml", i));
+                Files.writeString(xml, "<order customer=\"" + customer + "\" id=\"" + i + "\"/>");
+                Files.setLastModifiedTime(xml, FileTime.from(oldTime.plusMillis(i)));
+            }
+        }
+
+        // Reset shared execution counter and spin up 3 independent simulated K8s pods (8 virtual-thread workers each)
+        sharedSftpExecutions.set(0);
+        Clock clock = Clock.systemUTC();
+        CountDownLatch allDone = new CountDownLatch(totalFiles);
+        AtomicInteger totalInvocations = new AtomicInteger(0);
+        AtomicInteger totalStorageErrors = new AtomicInteger(0);
+        Set<String> processedKeys = ConcurrentHashMap.newKeySet();
+
+        List<CachingSessionFactory<SftpClient.DirEntry>> podFactories = new ArrayList<>();
+        List<ThreadPoolTaskScheduler> podSchedulers = new ArrayList<>();
+        List<ExecutorService> podExecutors = new ArrayList<>();
+        List<InterfacePoller> podPollers = new ArrayList<>();
+
+        SftpMappingPackageStorage sharedPkgCache = new SftpMappingPackageStorage(
+                new SftpRemoteFileTemplate(sharedFactory) {
+                    @Override
+                    public <T> T execute(SessionCallback<SftpClient.DirEntry, T> callback) {
+                        sharedSftpExecutions.incrementAndGet();
+                        return super.execute(callback);
+                    }
+                },
+                new SharedSftpProperties("127.0.0.1", sharedSshServer.getPort(), SHARED_USER,
+                        "", null, "/Packages", true, 5_000, 10, 30_000L),
+                new ObjectMapper(),
+                clock
+        );
+        MappingPackageInterfaceProcessor baseProcessor = new MappingPackageInterfaceProcessor(sharedPkgCache);
+
+        try {
+            for (int p = 1; p <= 3; p++) {
+                CachingSessionFactory<SftpClient.DirEntry> podFactory = new CachingSessionFactory<>(runtimeDelegate, 10);
+                podFactory.setTestSession(false);
+                podFactories.add(podFactory);
+
+                SftpRuntimeInterfaceStorage podStorage = new SftpRuntimeInterfaceStorage(
+                        new SftpRemoteFileTemplate(podFactory),
+                        new be.pxl.services.runtime.config.RuntimeSftpProperties(
+                                "127.0.0.1", runtimeSshServer.getPort(), RUNTIME_USER, "",
+                                null, null, null, "/Clients", true, 5_000L, 5_000, 1_048_576L,
+                                true, be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode.DATE_PARTITIONED),
+                        new RuntimePollerProperties(true, 100L, 25L, 0L, 8, 300_000L, 60_000L, 10, "pod-" + p, 60, 16, 15_000L),
+                        clock
+                );
+
+                RuntimeMetrics podMetrics = new RuntimeMetrics(new SimpleMeterRegistry()) {
+                    @Override
+                    public void recordProcessed() {
+                        super.recordProcessed();
+                        allDone.countDown();
+                    }
+
+                    @Override
+                    public void recordStorageError() {
+                        super.recordStorageError();
+                        totalStorageErrors.incrementAndGet();
+                    }
+                };
+
+                ThreadPoolTaskScheduler podScheduler = new ThreadPoolTaskScheduler();
+                podScheduler.setPoolSize(2);
+                podScheduler.setThreadNamePrefix("pod-" + p + "-poller-");
+                podScheduler.initialize();
+                podSchedulers.add(podScheduler);
+
+                ExecutorService podExec = Executors.newThreadPerTaskExecutor(
+                        Thread.ofVirtual().name("pod-" + p + "-worker-", 0).factory());
+                podExecutors.add(podExec);
+
+                InterfacePoller podPoller = new InterfacePoller(
+                        podStorage,
+                        (claimed, xml) -> {
+                            baseProcessor.process(claimed, xml);
+                            totalInvocations.incrementAndGet();
+                            processedKeys.add(claimed.customer() + "/" + claimed.filename());
+                        },
+                        new RuntimePollerProperties(true, 100L, 25L, 0L, 8, 300_000L, 60_000L, 10, "pod-" + p, 60, 16, 15_000L),
+                        podMetrics,
+                        podScheduler,
+                        podExec,
+                        clock
+                );
+                podPollers.add(podPoller);
+            }
+
+            podPollers.forEach(InterfacePoller::start);
+            assertTrue(allDone.await(30, TimeUnit.SECONDS),
+                    "Timed out waiting for 3 pods to drain 120 files; remaining=" + allDone.getCount());
+            podPollers.forEach(InterfacePoller::stop);
+        } finally {
+            podPollers.forEach(InterfacePoller::stop);
+            podExecutors.forEach(ExecutorService::shutdownNow);
+            podSchedulers.forEach(ThreadPoolTaskScheduler::shutdown);
+            podFactories.forEach(CachingSessionFactory::destroy);
+        }
+
+        assertEquals(totalFiles, totalInvocations.get(), "All 120 XML files must be processed exactly once");
+        assertEquals(totalFiles, processedKeys.size(), "Zero duplicate or missing files across 3 racing pods");
+        assertEquals(0, totalStorageErrors.get(), "Zero transient storage errors expected");
+        assertEquals(customers.size(), sharedSftpExecutions.get(),
+                "Expected exactly 1 cached sftp-shared lookup per customer across all 120 XMLs");
+
+        String today = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(clock.instant());
+        for (String customer : customers) {
+            Path dateProcessedDir = runtimeHome.resolve("Clients/" + customer + "/inbound/processed/" + today);
+            try (var files = Files.list(dateProcessedDir)) {
+                assertEquals(filesPerCustomer, files.count(),
+                        "All 40 processed files for " + customer + " must be archived in processed/" + today);
+            }
+        }
     }
 
     private static SshServer startSftpServer(Path homeDir, Path hostKeyPath, String user, String password)

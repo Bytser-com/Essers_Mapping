@@ -350,6 +350,48 @@ class SftpMappingPackageStorageTest {
         assertEquals("v3", storage.getActivePackage("nouryon", "inbound").version());
     }
 
+    @Test
+    @DisplayName("LRU partial eviction retains hot customers when cache exceeds MAX_CACHE_ENTRIES instead of clearing all")
+    void lruPartialEvictionRetainsHotCustomerEntries() {
+        SharedSftpProperties cachingProps = new SharedSftpProperties(
+                "localhost", 22, "shareduser", "", null, ROOT, true, 0, 0, 60_000L);
+        AtomicInteger sftpReads = new AtomicInteger();
+        doAnswer(invocation -> {
+            sftpReads.incrementAndGet();
+            SessionCallback<SftpClient.DirEntry, Object> callback = invocation.getArgument(0);
+            return callback.doInSession(session);
+        }).when(template).execute(any());
+        SftpMappingPackageStorage cachedStorage = new SftpMappingPackageStorage(
+                template, cachingProps, new ObjectMapper(), clock);
+
+        String activeJson = """
+                { "inbound": { "version": "v1" } }
+                """;
+        String pkgJson = """
+                { "schema_version": "1.0", "meta": { "package_version": "v1" }, "mappings": [] }
+                """;
+        file(ROOT + "/hot-customer/active.json", activeJson);
+        file(ROOT + "/hot-customer/v1/inbound/MPackage.json", pkgJson);
+
+        cachedStorage.getActivePackage("hot-customer", "inbound");
+        assertEquals(1, sftpReads.get());
+
+        for (int i = 0; i < 260; i++) {
+            String cold = "cold-" + i;
+            file(ROOT + "/" + cold + "/active.json", activeJson);
+            file(ROOT + "/" + cold + "/v1/inbound/MPackage.json", pkgJson);
+            cachedStorage.getActivePackage(cold, "inbound");
+            if (i % 50 == 0) {
+                cachedStorage.getActivePackage("hot-customer", "inbound");
+            }
+        }
+
+        int readsBeforeHotCheck = sftpReads.get();
+        cachedStorage.getActivePackage("hot-customer", "inbound");
+        assertEquals(readsBeforeHotCheck, sftpReads.get(),
+                "Frequently accessed hot-customer must remain cached after LRU eviction");
+    }
+
     // nouryon with v1, v2 and v3 for inbound
     private void nouryonWithThreeVersions() {
         folder(ROOT, "nouryon");
