@@ -189,7 +189,7 @@ spec:
           port: 9093
         - protocol: TCP
           port: 12345
-    # Scrape Essers Workloads across namespaces (8000, 8080)
+    # Scrape Essers Workloads across namespaces (8000, 8080, SFTPGo telemetry 10000)
     - to:
         - namespaceSelector:
             matchExpressions:
@@ -198,12 +198,15 @@ spec:
                 values:
                   - essers-mapping-testing
                   - essers-mapping-production
+                  - essers-mapping-datacenter
                   - essers-mapping
       ports:
         - protocol: TCP
           port: 8000
         - protocol: TCP
           port: 8080
+        - protocol: TCP
+          port: 10000
 ---
 # 7. LOKI INGRESS: Allow log ingestion from Alloy and log queries / scrapes from Grafana & Prometheus
 apiVersion: networking.k8s.io/v1

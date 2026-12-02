@@ -52,6 +52,15 @@ spec:
       serviceAccountName: runtime-backend-sa
       # Exceeds RUNTIME_POLLER_SHUTDOWN_AWAIT_SECONDS (25s) so active workers drain cleanly before SIGKILL
       terminationGracePeriodSeconds: 35
+      # Spread replicas across physical datacenter nodes (ScheduleAnyway keeps single-node PoC compatible)
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: runtime-backend
+              essers.io/zone: runtime
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
