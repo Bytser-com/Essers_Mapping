@@ -31,6 +31,7 @@ configMapGenerator:
       - RUNTIME_POLLER_MAX_SCAN_ENTRIES=500
       - RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW=32
       - RUNTIME_POLLER_SHUTDOWN_AWAIT_SECONDS=25
+      - SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true
       # Internal Preparation Zone Service URLs
       - MAPPING_CONVERTER_URL=http://mapping-converter:8000
       - MAPPING_PROPOSAL_URL=http://mapping-proposal:8000
