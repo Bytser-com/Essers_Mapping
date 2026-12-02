@@ -27,6 +27,7 @@ import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
 import be.pxl.services.runtime.exception.RuntimeStorageException;
+import be.pxl.services.runtime.exception.SharedStorageException;
 import be.pxl.services.runtime.metrics.RuntimeMetrics;
 import be.pxl.services.runtime.poller.InterfacePoller.DrainOutcome;
 import be.pxl.services.runtime.processor.InterfaceProcessor;
@@ -295,6 +296,26 @@ class InterfacePollerTest {
 
         assertEquals(2, poller.recoverStaleOnce());
         verify(storage).recoverStaleClaims(Duration.ofMillis(300_000L));
+    }
+
+    @Test
+    @DisplayName("Transient SharedStorageException during processing leaves file in processing/ for recovery")
+    void transientSharedStorageErrorLeavesFileInProcessingForRecovery() {
+        IncomingInterface incoming = incomingFile("order_shared_glitch.xml");
+        ClaimedInterface claimed = claimedFile("order_shared_glitch.xml");
+        when(storage.listReadyIncoming(any())).thenReturn(List.of(incoming));
+        when(storage.tryClaim(incoming, INSTANCE_ID)).thenReturn(Optional.of(claimed));
+        when(storage.readBytes(claimed)).thenReturn(SAMPLE_XML);
+        doThrow(new SharedStorageException("sftp-shared temporarily unreachable"))
+                .when(processor).process(eq(claimed), any());
+
+        poller.drainOnce();
+        poller.stop();
+
+        verify(storage, never()).moveToProcessed(any());
+        verify(storage, never()).moveToError(any(), any());
+        assertEquals(1.0, meterRegistry.get(RuntimeMetrics.STORAGE_ERRORS_METRIC).counter().count());
+        assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
     }
 
     private RuntimePollerProperties defaultProperties(long maxJitterMs, int concurrency) {

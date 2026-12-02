@@ -28,6 +28,7 @@ import be.pxl.services.runtime.config.RuntimeSftpConfig;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
 import be.pxl.services.runtime.exception.RuntimeStorageException;
+import be.pxl.services.runtime.exception.SharedStorageException;
 import be.pxl.services.runtime.metrics.RuntimeMetrics;
 import be.pxl.services.runtime.processor.InterfaceProcessor;
 import be.pxl.services.runtime.storage.RuntimeInterfaceStorage;
@@ -330,6 +331,11 @@ public class InterfacePoller implements SmartLifecycle {
             if (finalizeProcessed(claimed)) {
                 metrics.recordProcessed();
             }
+        } catch (SharedStorageException | RuntimeStorageException storageEx) {
+            // Transient SFTP failure (sftp-shared or downstream storage): leave in processing/ for stale-claim recovery.
+            metrics.recordStorageError();
+            LOGGER.warn("Transient SFTP error processing {}: leaving in processing/ for recovery: {}",
+                    claimed.claimedPath(), storageEx.getMessage());
         } catch (Exception ex) {
             LOGGER.error("Failed to process interface {} for customer {}: {}",
                     claimed.filename(), claimed.customer(), ex.getMessage(), ex);
