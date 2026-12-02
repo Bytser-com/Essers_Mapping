@@ -405,6 +405,23 @@ class InterfacePollerTest {
                 "Second window must stay behind first window");
     }
 
+    @Test
+    @DisplayName("Full batch claimed by peer pods returns DRAINED (not IDLE) and preserves overflow backlog gauge")
+    void fullBatchClaimedByPeersReturnsDrainedAndReportsOverflowBacklog() {
+        List<IncomingInterface> batch = List.of(
+                incomingFile("b1.xml"), incomingFile("b2.xml"),
+                incomingFile("b3.xml"), incomingFile("b4.xml")
+        );
+        when(storage.listReadyIncoming(any())).thenReturn(batch);
+        when(storage.lastObservedBacklogCount()).thenReturn(2_500);
+        when(storage.tryClaim(any(), eq(INSTANCE_ID))).thenReturn(Optional.empty());
+
+        DrainOutcome outcome = poller.drainOnce();
+
+        assertEquals(DrainOutcome.DRAINED, outcome);
+        assertEquals(2_496, metrics.backlogCount());
+    }
+
     private RuntimePollerProperties defaultProperties(long maxJitterMs, int concurrency) {
         return new RuntimePollerProperties(
                 true, 5_000L, maxJitterMs, 3_000L, concurrency, 300_000L, 60_000L, 5, INSTANCE_ID

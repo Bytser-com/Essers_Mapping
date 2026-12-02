@@ -89,6 +89,7 @@ public class InterfacePoller implements SmartLifecycle {
     private final Deque<IncomingInterface> pendingCandidates = new ArrayDeque<>();
     private Instant pendingCandidatesFetchedAt = Instant.EPOCH;
     private int lastFetchedBatchSize;
+    private int estimatedOverflowBacklog;
 
     @Autowired
     public InterfacePoller(
@@ -262,21 +263,25 @@ public class InterfacePoller implements SmartLifecycle {
         }
 
         int claimedCount = 0;
+        int claimedByOthers = 0;
         while (!pendingCandidates.isEmpty() && !stopping.get()) {
             if (!workerSlots.tryAcquire()) {
-                metrics.setBacklogCount(pendingCandidates.size());
+                metrics.setBacklogCount(pendingCandidates.size() + estimatedOverflowBacklog);
                 return DrainOutcome.WORKERS_BUSY;
             }
             IncomingInterface candidate = pendingCandidates.pollFirst();
             ClaimAttempt attempt = claimAndDispatch(candidate);
             if (attempt == ClaimAttempt.DISPATCHED) {
                 claimedCount++;
+            } else if (attempt == ClaimAttempt.ALREADY_CLAIMED) {
+                claimedByOthers++;
             }
         }
 
-        metrics.setBacklogCount(pendingCandidates.size());
+        metrics.setBacklogCount(pendingCandidates.size() + estimatedOverflowBacklog);
         if (stopping.get()) {
             pendingCandidates.clear();
+            estimatedOverflowBacklog = 0;
             return DrainOutcome.IDLE;
         }
         if (workerSlots.availablePermits() == 0) {
@@ -285,22 +290,26 @@ public class InterfacePoller implements SmartLifecycle {
         if (!pendingCandidates.isEmpty()) {
             return DrainOutcome.DRAINED;
         }
-        if (claimedCount == 0) {
+        if (claimedCount == 0 && claimedByOthers == 0) {
             return DrainOutcome.IDLE;
         }
-        return lastFetchedBatchSize >= properties.workerConcurrency() ? DrainOutcome.DRAINED : DrainOutcome.IDLE;
+        return (lastFetchedBatchSize >= properties.workerConcurrency() || estimatedOverflowBacklog > 0)
+                ? DrainOutcome.DRAINED
+                : DrainOutcome.IDLE;
     }
 
     private void refillCandidateBuffer(Instant now) {
         List<IncomingInterface> fetched = storage.listReadyIncoming(Duration.ofMillis(properties.minFileAgeMs()));
+        int observedTotal = Math.max(fetched.size(), storage.lastObservedBacklogCount());
         lastBacklogScanAt = now;
         pendingCandidatesFetchedAt = now;
         lastFetchedBatchSize = fetched.size();
+        estimatedOverflowBacklog = Math.max(0, observedTotal - fetched.size());
         pendingCandidates.clear();
         if (!fetched.isEmpty()) {
             pendingCandidates.addAll(shuffleWithinWindows(fetched, properties.claimShuffleWindow()));
         }
-        metrics.setBacklogCount(pendingCandidates.size());
+        metrics.setBacklogCount(pendingCandidates.size() + estimatedOverflowBacklog);
     }
 
     private boolean isCandidateBufferExpired(Instant now) {

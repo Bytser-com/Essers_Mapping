@@ -24,8 +24,21 @@ public record RuntimeSftpProperties(
         long sessionWaitTimeoutMs,
         int connectTimeoutMs,
         long maxFileSizeBytes,
-        boolean partitionProcessedByDate
+        boolean partitionProcessedByDate,
+        ProcessedMode processedMode
 ) {
+    /**
+     * Strategy for handling claimed XML interfaces in {@code processing/} after successful processing.
+     */
+    public enum ProcessedMode {
+        /** Move into flat {@code processed/<filename>}. */
+        FLAT,
+        /** Move into UTC date-partitioned {@code processed/YYYY-MM-DD/<filename>}. */
+        DATE_PARTITIONED,
+        /** Delete immediately from {@code processing/} after confirmed processing (ideal for 1M+ files/day). */
+        DELETE
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(RuntimeSftpProperties.class);
 
     public static final String DEFAULT_HOST = "localhost";
@@ -71,6 +84,12 @@ public record RuntimeSftpProperties(
                     maxFileSizeBytes, DEFAULT_MAX_FILE_SIZE_BYTES);
             maxFileSizeBytes = DEFAULT_MAX_FILE_SIZE_BYTES;
         }
+        if (processedMode == null) {
+            processedMode = partitionProcessedByDate ? ProcessedMode.DATE_PARTITIONED : ProcessedMode.FLAT;
+        } else if (processedMode == ProcessedMode.FLAT && partitionProcessedByDate) {
+            // Preserve legacy SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true override
+            processedMode = ProcessedMode.DATE_PARTITIONED;
+        }
     }
 
     public RuntimeSftpProperties(
@@ -88,7 +107,8 @@ public record RuntimeSftpProperties(
             long maxFileSizeBytes
     ) {
         this(host, port, user, password, privateKey, privateKeyPassphrase, knownHosts,
-                remoteDir, allowUnknownKeys, sessionWaitTimeoutMs, connectTimeoutMs, maxFileSizeBytes, false);
+                remoteDir, allowUnknownKeys, sessionWaitTimeoutMs, connectTimeoutMs,
+                maxFileSizeBytes, false, ProcessedMode.FLAT);
     }
 
     @Override
@@ -106,6 +126,7 @@ public record RuntimeSftpProperties(
                 + ", connectTimeoutMs=" + connectTimeoutMs
                 + ", maxFileSizeBytes=" + maxFileSizeBytes
                 + ", partitionProcessedByDate=" + partitionProcessedByDate
+                + ", processedMode=" + processedMode
                 + "]";
     }
 }

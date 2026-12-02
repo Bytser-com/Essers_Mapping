@@ -395,6 +395,8 @@ class SftpRuntimeInterfaceStorageTest {
         List<IncomingInterface> ready = cappedStorage.listReadyIncoming(Duration.ofSeconds(3));
 
         assertEquals(2, ready.size());
+        assertEquals(4, cappedStorage.lastObservedBacklogCount(),
+                "Observed backlog count must include eligible files beyond maxScanEntries for KEDA/alerts");
         verify(handle).close();
     }
 
@@ -443,6 +445,45 @@ class SftpRuntimeInterfaceStorageTest {
         verify(session).mkdir("/Clients/nouryon/outbound/processed");
         verify(session).mkdir("/Clients/nouryon/outbound/processed/2026-11-27");
         verify(session).rename(claimed.claimedPath(), "/Clients/nouryon/outbound/processed/2026-11-27/order_1.xml");
+    }
+
+    @Test
+    @DisplayName("moveToProcessed deletes claimed file directly when ProcessedMode.DELETE is configured")
+    void moveToProcessedDeletesClaimedFileInDeleteMode() throws Exception {
+        SftpRuntimeInterfaceStorage deleteStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 500,
+                be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode.DELETE,
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        ClaimedInterface claimed = sampleClaimed();
+
+        deleteStorage.moveToProcessed(claimed);
+
+        verify(session).remove(claimed.claimedPath());
+        verify(session, never()).rename(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("recoverStaleClaims streams processing/ via SftpClient.openDir/listDir with cap and closes handle")
+    void recoverStaleClaimsStreamsWithCapAndClosesHandle() throws Exception {
+        SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 1, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        SftpClient sftpClient = mock(SftpClient.class);
+        SftpClient.CloseableHandle handle = mock(SftpClient.CloseableHandle.class);
+        long staleEpoch = FIXED_NOW.minusSeconds(600).toEpochMilli();
+        when(session.getClientInstance()).thenReturn(sftpClient);
+        when(session.list("/Clients")).thenReturn(new SftpClient.DirEntry[] { dirEntry("nouryon") });
+        when(session.list("/Clients/nouryon")).thenReturn(new SftpClient.DirEntry[] { dirEntry("outbound") });
+        when(session.exists("/Clients/nouryon/outbound/incoming")).thenReturn(true);
+        when(sftpClient.openDir("/Clients/nouryon/outbound/processing")).thenReturn(handle);
+        when(sftpClient.listDir(handle)).thenReturn(List.of(
+                fileEntry("stale_1.xml." + staleEpoch + ".pod-a.11111111.processing", FIXED_NOW.minusSeconds(600)),
+                fileEntry("stale_2.xml." + staleEpoch + ".pod-a.22222222.processing", FIXED_NOW.minusSeconds(600))
+        ));
+
+        int recovered = cappedStorage.recoverStaleClaims(Duration.ofMinutes(5));
+
+        assertEquals(1, recovered);
+        verify(handle).close();
     }
 
     private IncomingInterface sampleIncoming() {
