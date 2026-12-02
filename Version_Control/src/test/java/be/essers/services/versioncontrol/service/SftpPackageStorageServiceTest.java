@@ -1,6 +1,8 @@
 package be.essers.services.versioncontrol.service;
 
+import be.essers.services.versioncontrol.domain.dto.MappingChangeDto;
 import be.essers.services.versioncontrol.domain.dto.MappingPackageOverviewDto;
+import be.essers.services.versioncontrol.domain.dto.PackageVersionDetailDto;
 import be.essers.services.versioncontrol.exception.EntityNotFoundException;
 import be.essers.services.versioncontrol.exception.StorageException;
 import tools.jackson.databind.ObjectMapper;
@@ -815,5 +817,149 @@ class SftpPackageStorageServiceTest {
         MappingPackageOverviewDto dto = service.listPackages("Nouryon").get(0);
         assertEquals("v2", dto.activeVersion());
         assertEquals("v2", dto.latestVersion());
+    }
+
+    // -------------------------------------------------------------------------
+    // getVersionChanges (story 62): differences with the previous version
+    // -------------------------------------------------------------------------
+
+    // MPackage.json of an inbound package with the given mappings as JSON array content
+    private String packageWithMappings(String dateCreated, String userCreated, String mappingsJson) {
+        return """
+                {
+                  "schema_version": "1.0",
+                  "meta": {
+                    "client_name": "nouryon",
+                    "package_type": "inbound",
+                    "date_created": "%s",
+                    "user_created": "%s",
+                    "description": "Versie van %s"
+                  },
+                  "mappings": [ %s ]
+                }
+                """.formatted(dateCreated, userCreated, userCreated, mappingsJson);
+    }
+
+    private static String mappingJson(String sourcePath, String targetPath) {
+        String source = sourcePath != null ? "\"" + sourcePath + "\"" : "null";
+        return "{ \"source_path\": " + source + ", \"target_path\": \"" + targetPath + "\" }";
+    }
+
+    // Nouryon/<version>/inbound with the given MPackage.json for each version
+    private void mockInboundVersions(Map<String, String> packageByVersion, String... folderOrder) {
+        when(template.exists("/Packages/Nouryon")).thenReturn(true);
+        mockDirectories("/Packages/Nouryon", folderOrder);
+        for (String version : folderOrder) {
+            mockDirectories("/Packages/Nouryon/" + version, "inbound");
+            mockTypeWithPackage("/Packages/Nouryon/" + version + "/inbound", packageByVersion.get(version));
+        }
+    }
+
+    @Test
+    @DisplayName("getVersionChanges compares with the previous version in natural version order, not the folder order")
+    void getVersionChanges_usesPreviousVersionInVersionOrder() {
+        mockInboundVersions(Map.of(
+                "v1", packageWithMappings("2026-01-01T10:00:00Z", "analist_a",
+                        mappingJson("/SRC/OLD", "/DEST/A")),
+                "v2", packageWithMappings("2026-02-01T10:00:00Z", "analist_b",
+                        mappingJson("/SRC/A", "/DEST/A") + ", " + mappingJson("/SRC/B", "/DEST/B")
+                                + ", " + mappingJson("/SRC/C", "/DEST/C")),
+                "v10", packageWithMappings("2026-03-01T10:00:00Z", "analist_c",
+                        mappingJson("/SRC/A", "/DEST/A") + ", " + mappingJson("/SRC/B2", "/DEST/B")
+                                + ", " + mappingJson("/SRC/D", "/DEST/D"))
+        ), "v10", "v1", "v2");
+
+        PackageVersionDetailDto detail = service.getVersionChanges("Nouryon", "inbound", "v10");
+
+        assertEquals("v10", detail.version());
+        assertEquals("v2", detail.previousVersion());
+        assertTrue(detail.isActive()); // newest version, no active.json
+        assertEquals("2026-03-01T10:00:00Z", detail.createdAt());
+        assertEquals("analist_c", detail.createdBy());
+        assertEquals("Versie van analist_c", detail.description());
+        assertEquals(List.of(
+                new MappingChangeDto("/DEST/B", "/SRC/B", "/SRC/B2"),
+                new MappingChangeDto("/DEST/C", "/SRC/C", null),
+                new MappingChangeDto("/DEST/D", null, "/SRC/D")
+        ), detail.changes());
+    }
+
+    @Test
+    @DisplayName("getVersionChanges for the first version has no previous version and lists all mappings as added")
+    void getVersionChanges_firstVersion_allMappingsAdded() {
+        mockInboundVersions(Map.of(
+                "v1", packageWithMappings("2026-01-01T10:00:00Z", "analist_a",
+                        mappingJson("/SRC/B", "/DEST/B") + ", " + mappingJson(null, "/DEST/A")),
+                "v2", packageWithMappings("2026-02-01T10:00:00Z", "analist_b",
+                        mappingJson("/SRC/X", "/DEST/X"))
+        ), "v1", "v2");
+
+        PackageVersionDetailDto detail = service.getVersionChanges("Nouryon", "inbound", "V1");
+
+        assertEquals("v1", detail.version());
+        assertNull(detail.previousVersion());
+        assertFalse(detail.isActive());
+        assertEquals(List.of(
+                new MappingChangeDto("/DEST/A", null, null),
+                new MappingChangeDto("/DEST/B", null, "/SRC/B")
+        ), detail.changes());
+    }
+
+    @Test
+    @DisplayName("getVersionChanges skips a missing intermediate version: v3 is compared with v1")
+    void getVersionChanges_missingIntermediateVersion_comparesWithV1() {
+        mockInboundVersions(Map.of(
+                "v1", packageWithMappings("2026-01-01T10:00:00Z", "analist_a",
+                        mappingJson("/SRC/A", "/DEST/A")),
+                "v3", packageWithMappings("2026-03-01T10:00:00Z", "analist_b",
+                        mappingJson("/SRC/A3", "/DEST/A"))
+        ), "v3", "v1");
+
+        PackageVersionDetailDto detail = service.getVersionChanges("Nouryon", "inbound", "v3");
+
+        assertEquals("v1", detail.previousVersion());
+        assertEquals(List.of(new MappingChangeDto("/DEST/A", "/SRC/A", "/SRC/A3")), detail.changes());
+    }
+
+    @Test
+    @DisplayName("getVersionChanges skips a version without this package type when looking for the previous one")
+    void getVersionChanges_versionWithoutType_isSkipped() {
+        when(template.exists("/Packages/Nouryon")).thenReturn(true);
+        mockDirectories("/Packages/Nouryon", "v1", "v2", "v3");
+        mockDirectories("/Packages/Nouryon/v1", "inbound");
+        mockDirectories("/Packages/Nouryon/v2", "outbound");
+        mockDirectories("/Packages/Nouryon/v3", "inbound");
+        mockTypeWithPackage("/Packages/Nouryon/v1/inbound",
+                packageWithMappings("2026-01-01T10:00:00Z", "analist_a", mappingJson("/SRC/A", "/DEST/A")));
+        mockTypeWithPackage("/Packages/Nouryon/v3/inbound",
+                packageWithMappings("2026-03-01T10:00:00Z", "analist_b", mappingJson("/SRC/A", "/DEST/A")));
+
+        PackageVersionDetailDto detail = service.getVersionChanges("Nouryon", "inbound", "v3");
+
+        assertEquals("v1", detail.previousVersion());
+        assertTrue(detail.changes().isEmpty());
+    }
+
+    @Test
+    @DisplayName("getVersionChanges throws EntityNotFoundException for a version that does not exist")
+    void getVersionChanges_unknownVersion_throwsNotFound() {
+        mockInboundVersions(Map.of(
+                "v1", packageWithMappings("2026-01-01T10:00:00Z", "analist_a", mappingJson("/SRC/A", "/DEST/A"))
+        ), "v1");
+
+        EntityNotFoundException error = assertThrows(EntityNotFoundException.class,
+                () -> service.getVersionChanges("Nouryon", "inbound", "v2"));
+        assertTrue(error.getMessage().contains("v2"));
+        assertThrows(EntityNotFoundException.class,
+                () -> service.getVersionChanges("Onbekend", "inbound", "v1"));
+    }
+
+    @Test
+    @DisplayName("getVersionChanges rejects empty or unsafe parameters")
+    void getVersionChanges_invalidParameters() {
+        assertThrows(IllegalArgumentException.class, () -> service.getVersionChanges(null, "inbound", "v1"));
+        assertThrows(IllegalArgumentException.class, () -> service.getVersionChanges("Nouryon", " ", "v1"));
+        assertThrows(IllegalArgumentException.class, () -> service.getVersionChanges("Nouryon", "inbound", ""));
+        verifyNoInteractions(template);
     }
 }
