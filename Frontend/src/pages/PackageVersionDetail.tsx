@@ -1,0 +1,148 @@
+import { useEffect } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { useMappingPackageStore } from '../stores/mappingPackageStore'
+import { formatUploadedAt } from '../services/proposalOverviewService'
+
+// Column widths 240 / 423 / 423 px with a 12 px gap; the row has 16 px side padding
+// (Figma "09 · Versie bekijken" → "Lijst – wijzigingen"). Each cell's width includes its padding.
+const MAPPING_CELL = 'w-[268px] pl-4 pr-3' // 16 + 240 + 12
+const OLD_VALUE_CELL = 'w-[435px] pr-3' // 423 + 12
+const NEW_VALUE_CELL = 'pr-4' // rest of the width
+
+const HEADER_TEXT = 'py-2.5 text-left align-middle text-[11px] font-bold tracking-[0.66px] text-grey'
+const BODY_CELL = 'py-[13px] align-middle break-words'
+const MESSAGE_BOX = 'rounded-medium border border-line-grey bg-white px-4 py-6 text-[13px] text-grey'
+const EMPTY = '—'
+
+// Lets a long path wrap after a "/" instead of in the middle of a segment
+function wrappablePath(path: string) {
+  return path.replaceAll('/', '/\u200B')
+}
+
+// "v4" → "4"
+function versionNumber(version: string) {
+  return version.replace(/^v/i, '')
+}
+
+// Version history of the package, names encoded for the URL
+function versionsPath(company: string, packageType: string) {
+  return `/package-versions/${encodeURIComponent(company)}/${encodeURIComponent(packageType)}`
+}
+
+// "Goedgekeurd door Analist B op 11/10/2026 om 14:32"; parts without data are left out
+function approvedText(createdBy: string | null, createdAt: string | null) {
+  const by = createdBy ? ` door ${createdBy}` : ''
+  const on = createdAt ? ` op ${formatUploadedAt(createdAt).replace(' ', ' om ')}` : ''
+  return by || on ? `Goedgekeurd${by}${on}` : null
+}
+
+// One version of a mapping package with its changes compared to the previous version (Figma "09 · Versie bekijken")
+export default function PackageVersionDetail() {
+  const { company = '', packageType = '', version = '' } = useParams()
+  const detail = useMappingPackageStore((state) => state.versionDetail)
+  const loading = useMappingPackageStore((state) => state.versionDetailLoading)
+  const error = useMappingPackageStore((state) => state.versionDetailError)
+  const fetchVersionDetail = useMappingPackageStore((state) => state.fetchVersionDetail)
+
+  useEffect(() => {
+    if (company && packageType && version) {
+      void fetchVersionDetail(company, packageType, version)
+    }
+  }, [company, packageType, version, fetchVersionDetail])
+
+  const approved = detail ? approvedText(detail.createdBy, detail.createdAt) : null
+  const previousVersion = detail?.previousVersion ?? null
+  const isFirstVersion = detail !== null && previousVersion === null
+  const hasChanges = (detail?.changes.length ?? 0) > 0
+
+  return (
+    <main className="flex flex-col gap-4 px-8 py-7">
+      <header className="flex flex-col gap-1.5">
+        <nav className="flex gap-2 text-xs text-grey">
+          <Link to="/version-control" className="hover:underline">
+            Version Control
+          </Link>
+          <span>/</span>
+          <Link to={versionsPath(company, packageType)} className="hover:underline">
+            {company}
+          </Link>
+          <span>/</span>
+          <span>Versie {versionNumber(version)}</span>
+        </nav>
+
+        <div className="flex items-center gap-3">
+          <h1 className="m-0 font-title text-2xl font-bold">Versie {versionNumber(version)}</h1>
+          {detail?.isActive && <span className="status status--success">Actief</span>}
+        </div>
+
+        {approved && <p className="m-0 text-[13px] text-grey">{approved}</p>}
+      </header>
+
+      {loading && <div className={MESSAGE_BOX}>Versie laden…</div>}
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-[13px] text-[13px]"
+        >
+          <span>De versie kon niet geladen worden.</span>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => company && packageType && version && void fetchVersionDetail(company, packageType, version)}
+          >
+            Opnieuw proberen
+          </button>
+        </div>
+      )}
+
+      {!loading && !error && detail && (
+        <>
+          <section className="rounded-medium border border-line-grey bg-white px-4 py-3.5">
+            <p className="m-0 text-xs text-grey">Omschrijving van de wijziging</p>
+            <p className="m-0 mt-1.5 whitespace-normal break-words text-[13px] text-anthracite">
+              {detail.description || EMPTY}
+            </p>
+          </section>
+
+          {isFirstVersion && (
+            <div className={MESSAGE_BOX}>Eerste versie, er is geen vorige versie om mee te vergelijken</div>
+          )}
+
+          {!isFirstVersion && !hasChanges && (
+            <div className={MESSAGE_BOX}>Geen wijzigingen tegenover versie {versionNumber(previousVersion ?? '')}</div>
+          )}
+
+          {!isFirstVersion && hasChanges && (
+            <h2 className="m-0 font-title text-base font-bold">
+              Wijzigingen tegenover versie {versionNumber(previousVersion ?? '')}
+            </h2>
+          )}
+
+          {hasChanges && (
+            <div className="overflow-hidden rounded-medium border border-line-grey bg-white">
+              <table className="w-full table-fixed border-collapse text-[13px] text-anthracite">
+                <thead className="border-b border-line-grey bg-background">
+                  <tr>
+                    <th className={`${MAPPING_CELL} ${HEADER_TEXT}`}>MAPPING</th>
+                    <th className={`${OLD_VALUE_CELL} ${HEADER_TEXT}`}>OUDE WAARDE (A)</th>
+                    <th className={`${NEW_VALUE_CELL} ${HEADER_TEXT}`}>NIEUWE WAARDE (B)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.changes.map((change) => (
+                    <tr key={change.mapping} className="border-b border-line-grey last:border-b-0">
+                      <td className={`${MAPPING_CELL} ${BODY_CELL} font-semibold`}>{wrappablePath(change.mapping)}</td>
+<td className={`${OLD_VALUE_CELL} ${BODY_CELL}`}>{change.oldValue ? wrappablePath(change.oldValue) : EMPTY}</td>
+<td className={`${NEW_VALUE_CELL} ${BODY_CELL}`}>{change.newValue ? wrappablePath(change.newValue) : EMPTY}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </main>
+  )
+}

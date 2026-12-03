@@ -17,13 +17,23 @@ class MappingDiffTest {
     }
 
     @Test
+    @DisplayName("A source_path that gets another target_path gives one row: klant_naam klantnaam -> klant-naam")
+    void compare_example_targetPathRenamed() {
+        List<MappingChangeDto> changes = MappingDiff.compare(
+                List.of(mapping("klant_naam", "klantnaam")),
+                List.of(mapping("klant_naam", "klant-naam")));
+
+        assertEquals(List.of(new MappingChangeDto("klant_naam", "klantnaam", "klant-naam")), changes);
+    }
+
+    @Test
     @DisplayName("A mapping only in the new version is added: oldValue is null")
     void compare_addedMapping() {
         List<MappingChangeDto> changes = MappingDiff.compare(
                 List.of(),
                 List.of(mapping("/SRC/DOC_NUM", "/DEST/HEADER/DOC_NUM")));
 
-        assertEquals(List.of(new MappingChangeDto("/DEST/HEADER/DOC_NUM", null, "/SRC/DOC_NUM")), changes);
+        assertEquals(List.of(new MappingChangeDto("/SRC/DOC_NUM", null, "/DEST/HEADER/DOC_NUM")), changes);
     }
 
     @Test
@@ -33,29 +43,55 @@ class MappingDiffTest {
                 List.of(mapping("/SRC/DOC_NUM", "/DEST/HEADER/DOC_NUM")),
                 List.of());
 
-        assertEquals(List.of(new MappingChangeDto("/DEST/HEADER/DOC_NUM", "/SRC/DOC_NUM", null)), changes);
+        assertEquals(List.of(new MappingChangeDto("/SRC/DOC_NUM", "/DEST/HEADER/DOC_NUM", null)), changes);
     }
 
     @Test
-    @DisplayName("A mapping with another source_path is changed, also from or to an empty source_path")
+    @DisplayName("A source_path with another target_path is changed")
     void compare_changedMapping() {
         List<MappingChangeDto> changes = MappingDiff.compare(
-                List.of(mapping("/SRC/OLD", "/DEST/A"), mapping(null, "/DEST/B"), mapping("/SRC/C", "/DEST/C")),
-                List.of(mapping("/SRC/NEW", "/DEST/A"), mapping("/SRC/B", "/DEST/B"), mapping(null, "/DEST/C")));
+                List.of(mapping("/SRC/A", "/DEST/OLD"), mapping("/SRC/B", "/DEST/B")),
+                List.of(mapping("/SRC/A", "/DEST/NEW"), mapping("/SRC/B", "/DEST/B")));
 
-        assertEquals(List.of(
-                new MappingChangeDto("/DEST/A", "/SRC/OLD", "/SRC/NEW"),
-                new MappingChangeDto("/DEST/B", null, "/SRC/B"),
-                new MappingChangeDto("/DEST/C", "/SRC/C", null)
-        ), changes);
+        assertEquals(List.of(new MappingChangeDto("/SRC/A", "/DEST/OLD", "/DEST/NEW")), changes);
     }
 
     @Test
-    @DisplayName("A mapping with the same source_path is left out, also when the source_path is empty in both")
+    @DisplayName("One source_path with several target_paths: all target_paths sorted and joined with \", \"")
+    void compare_oneSourceSeveralTargets() {
+        List<MappingChangeDto> changes = MappingDiff.compare(
+                List.of(mapping("/SRC/A", "/DEST/X")),
+                List.of(mapping("/SRC/A", "/DEST/Z"), mapping("/SRC/A", "/DEST/X"), mapping("/SRC/A", "/DEST/Y")));
+
+        assertEquals(List.of(new MappingChangeDto("/SRC/A", "/DEST/X", "/DEST/X, /DEST/Y, /DEST/Z")), changes);
+    }
+
+    @Test
+    @DisplayName("Several target_paths in another order are unchanged")
+    void compare_severalTargetsInOtherOrder_unchanged() {
+        List<MappingChangeDto> changes = MappingDiff.compare(
+                List.of(mapping("/SRC/A", "/DEST/X"), mapping("/SRC/A", "/DEST/Y")),
+                List.of(mapping("/SRC/A", "/DEST/Y"), mapping("/SRC/A", "/DEST/X")));
+
+        assertTrue(changes.isEmpty());
+    }
+
+    @Test
+    @DisplayName("Mappings without source_path are skipped")
+    void compare_mappingsWithoutSourcePathAreSkipped() {
+        List<MappingChangeDto> changes = MappingDiff.compare(
+                List.of(mapping(null, "/DEST/A"), mapping("/SRC/B", "/DEST/B")),
+                List.of(mapping(null, "/DEST/C"), mapping("/SRC/B", "/DEST/B")));
+
+        assertTrue(changes.isEmpty());
+    }
+
+    @Test
+    @DisplayName("A mapping with the same target_path is left out")
     void compare_unchangedMappingsAreLeftOut() {
         List<MappingChangeDto> changes = MappingDiff.compare(
-                List.of(mapping("/SRC/A", "/DEST/A"), mapping(null, "/DEST/B")),
-                List.of(mapping(null, "/DEST/B"), mapping("/SRC/A", "/DEST/A")));
+                List.of(mapping("/SRC/A", "/DEST/A"), mapping("/SRC/B", "/DEST/B")),
+                List.of(mapping("/SRC/B", "/DEST/B"), mapping("/SRC/A", "/DEST/A")));
 
         assertTrue(changes.isEmpty());
     }
@@ -68,13 +104,13 @@ class MappingDiffTest {
     }
 
     @Test
-    @DisplayName("Changes are sorted on target_path")
-    void compare_sortedOnTargetPath() {
+    @DisplayName("Changes are sorted on source_path")
+    void compare_sortedOnSourcePath() {
         List<MappingChangeDto> changes = MappingDiff.compare(
                 List.of(mapping("/SRC/Z", "/DEST/Z"), mapping("/SRC/M", "/DEST/M")),
-                List.of(mapping("/SRC/A", "/DEST/A"), mapping("/SRC/M2", "/DEST/M")));
+                List.of(mapping("/SRC/A", "/DEST/A"), mapping("/SRC/M", "/DEST/M2")));
 
-        assertEquals(List.of("/DEST/A", "/DEST/M", "/DEST/Z"),
+        assertEquals(List.of("/SRC/A", "/SRC/M", "/SRC/Z"),
                 changes.stream().map(MappingChangeDto::mapping).toList());
     }
 }

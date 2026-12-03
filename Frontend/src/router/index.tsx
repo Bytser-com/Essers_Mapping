@@ -5,6 +5,7 @@ import VersionControl from '../pages/VersionControl'
 import ProposalPage from '../pages/ProposalPage'
 import ProposalResetPage from '../pages/ProposalResetPage'
 import PackageVersions from '../pages/PackageVersions'
+import PackageVersionDetail from '../pages/PackageVersionDetail'
 
 const router = createBrowserRouter([
   {
@@ -26,6 +27,10 @@ const router = createBrowserRouter([
       {
         path: 'proposals/reset',
         element: <ProposalResetPage />,
+      },
+      {
+        path: 'package-versions/:company/:packageType/:version',
+        element: <PackageVersionDetail />
       },
     ],
   },

@@ -45,7 +45,11 @@ public record MappingPackage(
         mappings = mappings != null ? mappings.stream().filter(Objects::nonNull).toList() : List.of();
     }
 
-    /** One mapping rule: the {@code target_path} gets its value from {@code source_path} (may be null). */
+    /**
+     * One mapping rule: the {@code target_path} gets its value from {@code source_path} (may be null).
+     * When comparing versions a mapping is identified by its {@code source_path} and its value is the
+     * {@code target_path}; mappings without {@code source_path} are not compared.
+     */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Mapping(
             @JsonProperty("source_path")

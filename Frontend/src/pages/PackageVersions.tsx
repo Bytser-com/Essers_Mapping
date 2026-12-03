@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMappingPackageStore } from '../stores/mappingPackageStore'
 import { formatUploadedAt } from '../services/proposalOverviewService'
 
@@ -14,6 +14,13 @@ const ACTION_CELL = 'w-[156px] pr-4 text-right' // 140 + 16
 const HEADER_TEXT = 'py-2.5 text-left align-middle text-[11px] font-bold tracking-[0.66px] text-grey'
 const BODY_CELL = 'py-[13px] align-middle'
 
+
+
+// Page of one version with its changes (user story 62); names are encoded for the URL
+function versionDetailPath(company: string, packageType: string, version: string) {
+  return `/package-versions/${encodeURIComponent(company)}/${encodeURIComponent(packageType)}/${encodeURIComponent(version)}`
+}
+
 // Version history of one mapping package (Figma "08 · Versiegeschiedenis")
 export default function PackageVersions() {
   const { company, packageType } = useParams()
@@ -21,6 +28,7 @@ export default function PackageVersions() {
   const loading = useMappingPackageStore((state) => state.versionsLoading)
   const error = useMappingPackageStore((state) => state.versionsError)
   const fetchVersions = useMappingPackageStore((state) => state.fetchVersions)
+  const navigate = useNavigate()
 
   useEffect(() => {
     if (company && packageType) {
@@ -116,9 +124,14 @@ export default function PackageVersions() {
                   <td className={`${BY_CELL} ${BODY_CELL}`}>{version.createdBy || '—'}</td>
                   <td className={`${ACTION_CELL} ${BODY_CELL}`}>
                     {/* Opens this version: user story 62 (Figma "09 · Versie bekijken") */}
-                    <button type="button" className="btn">
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void navigate(versionDetailPath(company ?? '', packageType ?? '', version.version))}
+                    >
                       Openen
                     </button>
+
                   </td>
                 </tr>
               ))}

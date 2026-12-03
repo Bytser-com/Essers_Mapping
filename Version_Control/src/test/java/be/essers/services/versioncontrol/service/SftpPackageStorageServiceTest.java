@@ -860,12 +860,12 @@ class SftpPackageStorageServiceTest {
     void getVersionChanges_usesPreviousVersionInVersionOrder() {
         mockInboundVersions(Map.of(
                 "v1", packageWithMappings("2026-01-01T10:00:00Z", "analist_a",
-                        mappingJson("/SRC/OLD", "/DEST/A")),
+                        mappingJson("/SRC/A", "/DEST/OLD")),
                 "v2", packageWithMappings("2026-02-01T10:00:00Z", "analist_b",
                         mappingJson("/SRC/A", "/DEST/A") + ", " + mappingJson("/SRC/B", "/DEST/B")
                                 + ", " + mappingJson("/SRC/C", "/DEST/C")),
                 "v10", packageWithMappings("2026-03-01T10:00:00Z", "analist_c",
-                        mappingJson("/SRC/A", "/DEST/A") + ", " + mappingJson("/SRC/B2", "/DEST/B")
+                        mappingJson("/SRC/A", "/DEST/A") + ", " + mappingJson("/SRC/B", "/DEST/B2")
                                 + ", " + mappingJson("/SRC/D", "/DEST/D"))
         ), "v10", "v1", "v2");
 
@@ -878,14 +878,14 @@ class SftpPackageStorageServiceTest {
         assertEquals("analist_c", detail.createdBy());
         assertEquals("Versie van analist_c", detail.description());
         assertEquals(List.of(
-                new MappingChangeDto("/DEST/B", "/SRC/B", "/SRC/B2"),
-                new MappingChangeDto("/DEST/C", "/SRC/C", null),
-                new MappingChangeDto("/DEST/D", null, "/SRC/D")
+                new MappingChangeDto("/SRC/B", "/DEST/B", "/DEST/B2"),
+                new MappingChangeDto("/SRC/C", "/DEST/C", null),
+                new MappingChangeDto("/SRC/D", null, "/DEST/D")
         ), detail.changes());
     }
 
     @Test
-    @DisplayName("getVersionChanges for the first version has no previous version and lists all mappings as added")
+    @DisplayName("getVersionChanges for the first version has no previous version and lists all mappings with a source_path as added")
     void getVersionChanges_firstVersion_allMappingsAdded() {
         mockInboundVersions(Map.of(
                 "v1", packageWithMappings("2026-01-01T10:00:00Z", "analist_a",
@@ -899,10 +899,7 @@ class SftpPackageStorageServiceTest {
         assertEquals("v1", detail.version());
         assertNull(detail.previousVersion());
         assertFalse(detail.isActive());
-        assertEquals(List.of(
-                new MappingChangeDto("/DEST/A", null, null),
-                new MappingChangeDto("/DEST/B", null, "/SRC/B")
-        ), detail.changes());
+        assertEquals(List.of(new MappingChangeDto("/SRC/B", null, "/DEST/B")), detail.changes());
     }
 
     @Test
@@ -912,13 +909,33 @@ class SftpPackageStorageServiceTest {
                 "v1", packageWithMappings("2026-01-01T10:00:00Z", "analist_a",
                         mappingJson("/SRC/A", "/DEST/A")),
                 "v3", packageWithMappings("2026-03-01T10:00:00Z", "analist_b",
-                        mappingJson("/SRC/A3", "/DEST/A"))
+                        mappingJson("/SRC/A", "/DEST/A3"))
         ), "v3", "v1");
 
         PackageVersionDetailDto detail = service.getVersionChanges("Nouryon", "inbound", "v3");
 
         assertEquals("v1", detail.previousVersion());
-        assertEquals(List.of(new MappingChangeDto("/DEST/A", "/SRC/A", "/SRC/A3")), detail.changes());
+        assertEquals(List.of(new MappingChangeDto("/SRC/A", "/DEST/A", "/DEST/A3")), detail.changes());
+    }
+
+    @Test
+    @DisplayName("getVersionChanges identifies a mapping by source_path: v2 klant_naam -> klantnaam, v3 -> klant-naam is one row")
+    void getVersionChanges_sourcePathIsTheMapping_targetPathIsTheValue() {
+        mockInboundVersions(Map.of(
+                "v2", packageWithMappings("2026-02-01T10:00:00Z", "analist_a",
+                        mappingJson("klant_naam", "klantnaam") + ", " + mappingJson("adres", "straat")),
+                "v3", packageWithMappings("2026-03-01T10:00:00Z", "analist_b",
+                        mappingJson("klant_naam", "klant-naam") + ", " + mappingJson("adres", "straat")
+                                + ", " + mappingJson("adres", "huisnummer"))
+        ), "v2", "v3");
+
+        PackageVersionDetailDto detail = service.getVersionChanges("Nouryon", "inbound", "v3");
+
+        assertEquals("v2", detail.previousVersion());
+        assertEquals(List.of(
+                new MappingChangeDto("adres", "straat", "huisnummer, straat"),
+                new MappingChangeDto("klant_naam", "klantnaam", "klant-naam")
+        ), detail.changes());
     }
 
     @Test
