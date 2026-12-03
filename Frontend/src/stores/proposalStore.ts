@@ -27,6 +27,7 @@ type ProposalState = {
   setApprovalMessage: (message: ApprovalMessage | null) => void;
   clearApprovalMessage: () => void;
   fetchProposal: (company: string) => Promise<void>;
+  refreshProposal: (company: string) => Promise<void>;
   downloadProposal: (company: string, version: string) => Promise<ProposalFileDetailsDto | null>;
   uploadProposal: (company: string, version: string, file: File) => Promise<boolean>;
   approveProposal: (company: string, version: string, description: string) => Promise<boolean>;
@@ -53,6 +54,17 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       set({ proposal: proposal, loading: false });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : "Onbekende fout", loading: false });
+    }
+  },
+
+  // Reload without the "loading" screen, used while a step is "Bezig". When the proposal
+  // is gone (e.g. converted and removed), the page shows the error instead of the old data.
+  refreshProposal: async (company) => {
+    try {
+      const proposal = await getProposal(company);
+      set({ proposal });
+    } catch (err) {
+      set({ proposal: null, error: err instanceof Error ? err.message : "Onbekende fout" });
     }
   },
 

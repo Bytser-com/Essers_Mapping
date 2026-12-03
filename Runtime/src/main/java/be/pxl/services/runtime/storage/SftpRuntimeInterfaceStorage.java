@@ -172,8 +172,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         try {
             boolean claimed = Boolean.TRUE.equals(
                     SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
-                        directoryOps.ensureDirectoryExists(session, processingDir);
-                        return directoryOps.renameClaimAtomically(session, candidate.remotePath(), claimedPath);
+                        return directoryOps.renameClaimIntoEnsuredDirectory(
+                                session, candidate.remotePath(), processingDir, claimedPath);
                     }));
             return claimed
                     ? Optional.of(new ClaimedInterface(

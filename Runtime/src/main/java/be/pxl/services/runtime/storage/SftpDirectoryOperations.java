@@ -128,6 +128,26 @@ final class SftpDirectoryOperations {
         return renameClaimAtomically(session, sourcePath, target) ? Optional.of(target) : Optional.empty();
     }
 
+    boolean renameClaimIntoEnsuredDirectory(
+            Session<SftpClient.DirEntry> session,
+            String sourcePath,
+            String processingDir,
+            String claimedPath
+    ) throws IOException {
+        boolean usedCache = ensureDirectoryExists(session, processingDir);
+        boolean renamed = renameClaimAtomically(session, sourcePath, claimedPath);
+        if (!renamed && usedCache) {
+            verifiedDirectories.remove(processingDir);
+            if (!session.exists(processingDir)) {
+                ensureDirectoryExists(session, processingDir);
+                renamed = renameClaimAtomically(session, sourcePath, claimedPath);
+            } else {
+                rememberVerifiedDirectory(processingDir, clock.instant());
+            }
+        }
+        return renamed;
+    }
+
     boolean renameClaimAtomically(Session<SftpClient.DirEntry> session, String sourcePath, String targetPath)
             throws IOException {
         try {

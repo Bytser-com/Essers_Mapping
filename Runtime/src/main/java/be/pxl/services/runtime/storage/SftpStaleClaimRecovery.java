@@ -169,9 +169,8 @@ final class SftpStaleClaimRecovery {
                     sourcePath, originalFilename);
             return false;
         }
-        directoryOps.ensureDirectoryExists(session, incomingDir);
-        Optional<String> recoveredPath = directoryOps.renameWithoutOverwrite(
-                session, sourcePath, incomingDir, originalFilename);
+        Optional<String> recoveredPath = directoryOps.renameIntoEnsuredDirectory(
+                session, sourcePath, null, incomingDir, originalFilename);
         if (recoveredPath.isPresent()) {
             LOGGER.warn("Recovered stale claim {} back to {}", sourcePath, recoveredPath.get());
             return true;

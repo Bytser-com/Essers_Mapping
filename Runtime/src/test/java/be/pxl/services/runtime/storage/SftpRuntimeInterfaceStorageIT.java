@@ -415,6 +415,37 @@ class SftpRuntimeInterfaceStorageIT {
         assertTrue(Files.exists(freshTemp), "Fresh in-flight .converted.tmp must not be touched");
     }
 
+    @Test
+    @DisplayName("Real SFTP tryClaim self-heals immediately when processing/ is deleted externally while cached")
+    void realSftpTryClaimSelfHealsWhenProcessingDirDeletedExternally() throws Exception {
+        Path incomingDir = Files.createDirectories(sftpHome.resolve("Clients/nouryon/outbound/incoming"));
+        Instant oldTime = testClock.instant().minus(Duration.ofSeconds(30));
+
+        Path first = incomingDir.resolve("first.xml");
+        Files.writeString(first, "<order id=\"1\"/>");
+        Files.setLastModifiedTime(first, FileTime.from(oldTime));
+
+        // Claim + move first file so processing/ is warmed in verifiedDirectories cache
+        IncomingInterface c1 = storage.listReadyIncoming(Duration.ofSeconds(3)).get(0);
+        ClaimedInterface claimed1 = storage.tryClaim(c1, "pod-1").orElseThrow();
+        storage.moveToProcessed(claimed1);
+
+        // Externally delete processing/ while verifiedDirectories cache is still warm
+        Path processingDir = sftpHome.resolve("Clients/nouryon/outbound/processing");
+        Files.delete(processingDir);
+        assertFalse(Files.exists(processingDir));
+
+        // Second file arrives: tryClaim must detect missing processing/, recreate it, and claim immediately!
+        Path second = incomingDir.resolve("second.xml");
+        Files.writeString(second, "<order id=\"2\"/>");
+        Files.setLastModifiedTime(second, FileTime.from(oldTime));
+
+        IncomingInterface c2 = storage.listReadyIncoming(Duration.ofSeconds(3)).get(0);
+        Optional<ClaimedInterface> claimed2 = storage.tryClaim(c2, "pod-1");
+        assertTrue(claimed2.isPresent(), "tryClaim must recreate externally deleted processing/ and claim immediately");
+        assertTrue(Files.exists(processingDir));
+    }
+
     private static final class MutableClock extends Clock {
 
         private Instant current;

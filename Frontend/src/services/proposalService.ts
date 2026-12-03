@@ -1,4 +1,5 @@
 import type { Proposal } from "../types/proposal";
+import { toStepStatus } from "./stepStatus";
 
 export const VERSION_CONTROL_API = import.meta.env.VITE_VERSION_CONTROL_API || "/api/version-control";
 export const CONVERTER_API = import.meta.env.VITE_CONVERTER_API || "/api/converter";
@@ -52,6 +53,8 @@ export type ProposalFileDataDto = {
     findings?: string[];
     checked_mappings?: number;
   } | null;
+  review_status?: string | null;
+  conversion_status?: string | null;
 };
 
 export async function getProposalFileData(company: string, version: string, proposalType: string): Promise<ProposalFileDataDto> {
@@ -120,6 +123,8 @@ export async function getProposal(company: string, version?: string, proposalTyp
       if (fileData.updated_time) proposal.updatedTime = fileData.updated_time;
       if (fileData.createdBy) proposal.createdBy = fileData.createdBy;
       if (fileData.ai_review) proposal.aiReview = fileData.ai_review;
+      proposal.reviewStatus = toStepStatus(fileData.review_status);
+      proposal.conversionStatus = toStepStatus(fileData.conversion_status);
       proposal.proposalType = proposalType;
       return proposal;
     } catch (err) {
@@ -206,6 +211,8 @@ export async function getProposal(company: string, version?: string, proposalTyp
     const user = fileData.createdBy || item.createdBy;
     if (user) proposal.createdBy = user;
     if (fileData.ai_review) proposal.aiReview = fileData.ai_review;
+    proposal.reviewStatus = toStepStatus(fileData.review_status);
+    proposal.conversionStatus = toStepStatus(fileData.conversion_status);
     if (item.proposalType) proposal.proposalType = item.proposalType
     return proposal;
   } catch (err) {
@@ -268,18 +275,18 @@ export async function approveProposal(
     body: JSON.stringify({ description }),
   });
 
-  if (res.status === 502 || res.status === 503) {
-    throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
-  }
-
   if (!res.ok) {
     let errorDetail = "";
     try {
       const data = await res.json();
       // FastAPI returns {"detail": "<message>"}; validation errors (422) have a list instead.
-      errorDetail = typeof data.detail === "string" ? data.detail : data.title || "";
+      errorDetail = typeof data?.detail === "string" ? data.detail : data?.title || "";
     } catch {
       // not JSON
+    }
+    // A 502 can be a failed conversion (story IT2627T06-63): show the converter's message when there is one
+    if ((res.status === 502 || res.status === 503) && !errorDetail) {
+      throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
     }
     throw new Error(errorDetail || `Voorstel kon niet worden goedgekeurd (status ${res.status})`);
   }

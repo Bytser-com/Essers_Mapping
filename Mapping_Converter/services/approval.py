@@ -14,10 +14,19 @@ from datetime import UTC, datetime
 
 from scripts.errors import ProposalConflictError
 from services.proposal_files import find_proposal, read_metadata, validate_reference, write_metadata
-from services.statuses import APPROVABLE_STATUSES, ProposalStatus
+from services.statuses import (
+    APPROVABLE_STATUSES,
+    CONVERSION_STATUS_FIELD,
+    REVIEW_STATUS_FIELD,
+    ProposalStatus,
+    StepStatus,
+)
 from services.storage import Storage
 
 MAX_DESCRIPTION_LENGTH = 200
+
+# Written by an earlier AI review or conversion of this proposal
+OLD_RESULT_FIELDS = ('ai_review', 'ai_review_error', 'conversion_error', 'cleanup_error')
 
 
 @dataclass(frozen=True)
@@ -28,6 +37,8 @@ class ApprovalResult:
     status: str
     approval_description: str
     approved_at: str
+    # True when the AI already accepted this Excel and only the conversion failed
+    review_passed: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -69,8 +80,19 @@ def approve_proposal(
             raise ProposalConflictError(f"Een voorstel met status '{status}' kan niet goedgekeurd worden")
 
         approved_at = (now or datetime.now(UTC)).isoformat(timespec='seconds')
+        # Only the conversion failed last time. A new upload clears these fields, so the
+        # AI already accepted this same Excel and the review does not have to run again.
+        review_passed = (data.get(REVIEW_STATUS_FIELD) == StepStatus.SUCCEEDED
+                         and data.get(CONVERSION_STATUS_FIELD) == StepStatus.FAILED)
+        # Results of an earlier attempt no longer apply
+        for field in OLD_RESULT_FIELDS:
+            data.pop(field, None)
         data.update({
             'status': ProposalStatus.AI_CHECKING_REVIEW.value,
+            'ai_status': 'RUNNING',
+            # Story IT2627T06-63: the AI review starts now, the conversion has not run yet
+            REVIEW_STATUS_FIELD: (StepStatus.SUCCEEDED if review_passed else StepStatus.RUNNING).value,
+            CONVERSION_STATUS_FIELD: StepStatus.NOT_RUN.value,
             'approval_description': text,
             'approved_at': approved_at,
             'updated_at': approved_at,
@@ -84,4 +106,5 @@ def approve_proposal(
         status=ProposalStatus.AI_CHECKING_REVIEW.value,
         approval_description=text,
         approved_at=approved_at,
+        review_passed=review_passed,
     )
