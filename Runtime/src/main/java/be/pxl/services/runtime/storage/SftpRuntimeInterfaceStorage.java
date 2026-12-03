@@ -189,8 +189,18 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         try {
             boolean claimed = Boolean.TRUE.equals(
                     SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
-                        ensureDirectoryExists(session, processingDir);
-                        return renameClaimAtomically(session, candidate.remotePath(), claimedPath);
+                        boolean usedCache = ensureDirectoryExists(session, processingDir);
+                        boolean renamed = renameClaimAtomically(session, candidate.remotePath(), claimedPath);
+                        if (!renamed && usedCache) {
+                            verifiedDirectories.remove(processingDir);
+                            if (!session.exists(processingDir)) {
+                                ensureDirectoryExists(session, processingDir);
+                                renamed = renameClaimAtomically(session, candidate.remotePath(), claimedPath);
+                            } else {
+                                rememberVerifiedDirectory(processingDir, clock.instant());
+                            }
+                        }
+                        return renamed;
                     }));
             return claimed
                     ? Optional.of(new ClaimedInterface(
@@ -558,8 +568,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                     sourcePath, originalFilename);
             return false;
         }
-        ensureDirectoryExists(session, incomingDir);
-        Optional<String> recoveredPath = renameWithoutOverwrite(session, sourcePath, incomingDir, originalFilename);
+        Optional<String> recoveredPath =
+                renameIntoEnsuredDirectory(session, sourcePath, null, incomingDir, originalFilename);
         if (recoveredPath.isPresent()) {
             LOGGER.warn("Recovered stale claim {} back to {}", sourcePath, recoveredPath.get());
             return true;
