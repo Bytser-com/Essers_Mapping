@@ -1,7 +1,9 @@
 package be.essers.services.versioncontrol.service;
 
 import be.essers.services.versioncontrol.domain.dto.ActivePackageInfo;
+import be.essers.services.versioncontrol.domain.dto.MappingPackage;
 import be.essers.services.versioncontrol.domain.dto.MappingPackageOverviewDto;
+import be.essers.services.versioncontrol.domain.dto.PackageVersionDetailDto;
 import be.essers.services.versioncontrol.domain.dto.PackageVersionDto;
 import be.essers.services.versioncontrol.exception.EntityNotFoundException;
 import be.essers.services.versioncontrol.exception.StorageException;
@@ -29,6 +31,9 @@ public class SftpPackageStorageService implements PackageStorageService {
 
     private static final int MAX_COMPANY_LENGTH = 20;
     private static final String DEFAULT_USER = "analist";
+    private static final String COMPANY_PARAM = "Company";
+    private static final String PACKAGE_TYPE_PARAM = "PackageType";
+    private static final String VERSION_PARAM = "Version";
 
     // Alphabetical on the name shown in the list (customerName, or the company folder), then on the type
     private static final Comparator<MappingPackageOverviewDto> ALPHABETICAL = Comparator
@@ -66,10 +71,10 @@ public class SftpPackageStorageService implements PackageStorageService {
 
     @Override
     public MappingPackageOverviewDto setActivePackage(String company, String packageType, String version, String user) {
-        requireText(company, "Company");
+        requireText(company, COMPANY_PARAM);
         requireMaxLength(company);
-        requireText(packageType, "PackageType");
-        requireText(version, "Version");
+        requireText(packageType, PACKAGE_TYPE_PARAM);
+        requireText(version, VERSION_PARAM);
 
         String resolvedCompany = findCompanyFolder(company);
         String companyPath = SftpFolders.path(packagesRoot, resolvedCompany);
@@ -98,8 +103,8 @@ public class SftpPackageStorageService implements PackageStorageService {
 
     @Override
     public List<PackageVersionDto> listVersions(String company, String packageType) {
-        requireText(company, "Company");
-        requireText(packageType, "PackageType");
+        requireText(company, COMPANY_PARAM);
+        requireText(packageType, PACKAGE_TYPE_PARAM);
 
         String companyPath = SftpFolders.path(packagesRoot, findCompanyFolder(company));
         String type = SftpFolders.sanitizeSegment(packageType).toLowerCase();
@@ -115,6 +120,73 @@ public class SftpPackageStorageService implements PackageStorageService {
             }
         }
         return result;
+    }
+
+    /**
+     * A version of a package type with the mapping changes compared to the previous version: the version
+     * before it among the versions of this type that have a valid package, ordered with {@link VersionComparator}.
+     */
+    @Override
+    public PackageVersionDetailDto getVersionChanges(String company, String packageType, String version) {
+        requireText(company, COMPANY_PARAM);
+        requireText(packageType, PACKAGE_TYPE_PARAM);
+        requireText(version, VERSION_PARAM);
+
+        String resolvedCompany = findCompanyFolder(company);
+        String companyPath = SftpFolders.path(packagesRoot, resolvedCompany);
+        String type = SftpFolders.sanitizeSegment(packageType).toLowerCase();
+        String requestedVersion = SftpFolders.sanitizeSegment(version);
+        List<String> versions = sortedVersions(companyPath);
+
+        // Versions of this type, oldest first, with their package
+        List<String> typeVersions = new ArrayList<>();
+        List<PackageFolder> typePackages = new ArrayList<>();
+        for (String v : versions) {
+            List<PackageFolder> packages = validPackagesOfType(SftpFolders.path(companyPath, v), type);
+            if (!packages.isEmpty()) {
+                typeVersions.add(v);
+                typePackages.add(packages.get(0));
+            }
+        }
+
+        int index = indexOfVersion(typeVersions, requestedVersion);
+        if (index < 0) {
+            throw new EntityNotFoundException("Version '" + requestedVersion + "' of package type '" + type
+                    + "' does not exist for company '" + resolvedCompany + "'");
+        }
+        String currentVersion = typeVersions.get(index);
+        PackageFolder current = typePackages.get(index);
+        List<MappingPackage.Mapping> currentMappings =
+                packageReader.readMappings(SftpFolders.path(companyPath, currentVersion), current.typeName());
+
+        String previousVersion = null;
+        List<MappingPackage.Mapping> previousMappings = List.of();
+        if (index > 0) {
+            previousVersion = typeVersions.get(index - 1);
+            previousMappings = packageReader.readMappings(SftpFolders.path(companyPath, previousVersion),
+                    typePackages.get(index - 1).typeName());
+        }
+
+        ActivePackageInfo activeInfo = activePackages.read(companyPath).get(type);
+        String newestVersion = versions.isEmpty() ? null : versions.get(versions.size() - 1);
+        boolean active = isActiveVersion(currentVersion, activeInfo, newestVersion);
+
+        return new PackageVersionDetailDto(currentVersion, active, current.createdAt(), current.createdBy(),
+                current.description(), previousVersion, MappingDiff.compare(previousMappings, currentMappings));
+    }
+
+    // Exact match first, otherwise case-insensitive; -1 when the version is not in the list
+    private static int indexOfVersion(List<String> versions, String version) {
+        int exact = versions.indexOf(version);
+        if (exact >= 0) {
+            return exact;
+        }
+        for (int i = 0; i < versions.size(); i++) {
+            if (versions.get(i).equalsIgnoreCase(version)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     // --- Overview -------------------------------------------------------------------------

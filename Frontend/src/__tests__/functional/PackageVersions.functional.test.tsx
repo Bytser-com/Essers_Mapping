@@ -4,7 +4,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import PackageVersions from '../../pages/PackageVersions'
 import { fetchPackageVersions, type PackageVersion } from '../../services/mappingPackageOverviewService'
 import { useMappingPackageStore } from '../../stores/mappingPackageStore'
@@ -33,11 +33,17 @@ const LONG_DESCRIPTION =
   'postcodes toegevoegd en de standaardwaarde voor het land gewijzigd van BE naar NL voor alle zendingen ' +
   'die via het depot in Venlo vertrekken'
 
-function renderPage() {
+// Stands in for the page of one version: shows the path it was opened with
+function OpenedVersion() {
+  return <p data-testid="opened-version">{useLocation().pathname}</p>
+}
+
+function renderPage(path = '/package-versions/brevalis/inbound') {
   return render(
-    <MemoryRouter initialEntries={['/package-versions/brevalis/inbound']}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/package-versions/:company/:packageType" element={<PackageVersions />} />
+        <Route path="/package-versions/:company/:packageType/:version" element={<OpenedVersion />} />
         <Route path="/version-control" element={<p>Overzicht</p>} />
       </Routes>
     </MemoryRouter>,
@@ -356,5 +362,27 @@ describe('PackageVersions', () => {
       await userEvent.clear(searchInput)
       expect(bodyRows()).toHaveLength(3)
     })
+  })
+
+  it('"Openen" opens the page of that version', async () => {
+    answers([v3, v2, v1])
+    renderPage()
+
+    await screen.findByText('v3')
+    await userEvent.click(within(bodyRows()[1]!).getByRole('button', { name: 'Openen' }))
+
+    expect(screen.getByTestId('opened-version')).toHaveTextContent('/package-versions/brevalis/inbound/v2')
+  })
+
+  it('"Openen" encodes the company, type and version in the URL', async () => {
+    answers([{ ...v3, version: 'v3 #1' }])
+    renderPage('/package-versions/Brevalis%20%26%20Co%2FBE/inbound')
+
+    await screen.findByText('v3 #1')
+    await userEvent.click(screen.getByRole('button', { name: 'Openen' }))
+
+    expect(screen.getByTestId('opened-version')).toHaveTextContent(
+      '/package-versions/Brevalis%20%26%20Co%2FBE/inbound/v3%20%231',
+    )
   })
 })

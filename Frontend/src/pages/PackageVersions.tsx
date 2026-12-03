@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import iconSearch from '../assets/version-control/icon-search.svg'
 import { type PackageVersion } from '../services/mappingPackageOverviewService'
 import { formatUploadedAt } from '../services/proposalOverviewService'
@@ -28,6 +28,13 @@ function getVersionSearchFields(version: PackageVersion): string[] {
   ]
 }
 
+
+
+// Page of one version with its changes (user story 62); names are encoded for the URL
+function versionDetailPath(company: string, packageType: string, version: string) {
+  return `/package-versions/${encodeURIComponent(company)}/${encodeURIComponent(packageType)}/${encodeURIComponent(version)}`
+}
+
 // Version history of one mapping package (Figma "08 · Versiegeschiedenis")
 export default function PackageVersions() {
   const { company, packageType } = useParams()
@@ -36,6 +43,7 @@ export default function PackageVersions() {
   const loading = useMappingPackageStore((state) => state.versionsLoading)
   const error = useMappingPackageStore((state) => state.versionsError)
   const fetchVersions = useMappingPackageStore((state) => state.fetchVersions)
+  const navigate = useNavigate()
 
   useEffect(() => {
     if (company && packageType) {
@@ -101,7 +109,7 @@ export default function PackageVersions() {
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-[13px] text-[13px]"
+          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-3.25 text-[13px]"
         >
           <span>De versies konden niet geladen worden.</span>
           <button
@@ -152,7 +160,7 @@ export default function PackageVersions() {
                         <span className="font-semibold">{version.version}</span>
                       )}
                     </td>
-                    <td className={`${DESCRIPTION_CELL} ${BODY_CELL} whitespace-normal break-words`}>
+                    <td className={`${DESCRIPTION_CELL} ${BODY_CELL} whitespace-normal wrap-break-word`}>
                       {version.description || '—'}
                     </td>
                     <td className={`${DATE_CELL} ${BODY_CELL}`}>
@@ -161,10 +169,15 @@ export default function PackageVersions() {
                     <td className={`${BY_CELL} ${BODY_CELL}`}>{version.createdBy || '—'}</td>
                     <td className={`${ACTION_CELL} ${BODY_CELL}`}>
                       {/* Opens this version: user story 62 (Figma "09 · Versie bekijken") */}
-                      <button type="button" className="btn">
+                      <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void navigate(versionDetailPath(company ?? '', packageType ?? '', version.version))}
+                    >
                         Openen
                       </button>
-                    </td>
+  
+                  </td>
                   </tr>
                 ))
               )}

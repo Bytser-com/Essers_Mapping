@@ -31,7 +31,19 @@ final class PackageFolderReader {
         return new PackageFolder(typeName, entries, readMetadata(typePath, entries));
     }
 
+    /** The mappings of the MPackage.json of a package type folder; empty when the file is missing or unreadable. */
+    List<MappingPackage.Mapping> readMappings(String versionPath, String typeName) {
+        String typePath = SftpFolders.path(versionPath, typeName);
+        MappingPackage mappingPackage = readPackage(typePath, List.of(folders.list(typePath)));
+        return mappingPackage != null ? mappingPackage.mappings() : List.of();
+    }
+
     private MappingPackage.Meta readMetadata(String typePath, List<SftpClient.DirEntry> entries) {
+        MappingPackage mappingPackage = readPackage(typePath, entries);
+        return mappingPackage != null ? mappingPackage.meta() : null;
+    }
+
+    private MappingPackage readPackage(String typePath, List<SftpClient.DirEntry> entries) {
         String filename = findMetadataFilename(entries);
         if (filename == null) {
             return null;
@@ -43,8 +55,7 @@ final class PackageFolderReader {
             if (!found || content.size() == 0) {
                 return null;
             }
-            MappingPackage mappingPackage = objectMapper.readValue(content.toByteArray(), MappingPackage.class);
-            return mappingPackage != null ? mappingPackage.meta() : null;
+            return objectMapper.readValue(content.toByteArray(), MappingPackage.class);
         } catch (Exception e) {
             log.warn("Failed to parse metadata file at {}: {}", path, e.getMessage());
             return null;

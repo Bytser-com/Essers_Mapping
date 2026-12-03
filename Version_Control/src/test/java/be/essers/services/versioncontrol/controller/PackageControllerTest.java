@@ -1,6 +1,8 @@
 package be.essers.services.versioncontrol.controller;
 
+import be.essers.services.versioncontrol.domain.dto.MappingChangeDto;
 import be.essers.services.versioncontrol.domain.dto.MappingPackageOverviewDto;
+import be.essers.services.versioncontrol.domain.dto.PackageVersionDetailDto;
 import be.essers.services.versioncontrol.exception.EntityNotFoundException;
 import be.essers.services.versioncontrol.exception.GlobalExceptionHandler;
 import be.essers.services.versioncontrol.exception.StorageException;
@@ -18,6 +20,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -276,5 +279,64 @@ class PackageControllerTest {
                 .andExpect(jsonPath("$.activeVersion").value("v1"))
                 .andExpect(jsonPath("$.latestVersion").value("v2"))
                 .andExpect(jsonPath("$.activeUpdatedBy").value("lead_analyst"));
+    }
+
+    @Test
+    @DisplayName("GET /packages/versions/changes returns the version with its changes compared to the previous version")
+    void getVersionChanges_returnsDetail() throws Exception {
+        PackageVersionDetailDto detail = new PackageVersionDetailDto("v3", true, "2026-03-01T10:00:00Z",
+                "analist_b", "Update", "v1", List.of(
+                new MappingChangeDto("/DEST/A", "/SRC/A", "/SRC/A3"),
+                new MappingChangeDto("/DEST/B", null, "/SRC/B")));
+        when(packageStorageService.getVersionChanges("nouryon", "inbound", "v3")).thenReturn(detail);
+
+        mockMvc.perform(get("/packages/versions/changes")
+                        .param("company", "nouryon")
+                        .param("packageType", "inbound")
+                        .param("version", "v3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value("v3"))
+                .andExpect(jsonPath("$.isActive").value(true))
+                .andExpect(jsonPath("$.previousVersion").value("v1"))
+                .andExpect(jsonPath("$.changes.length()").value(2))
+                .andExpect(jsonPath("$.changes[0].mapping").value("/DEST/A"))
+                .andExpect(jsonPath("$.changes[0].oldValue").value("/SRC/A"))
+                .andExpect(jsonPath("$.changes[0].newValue").value("/SRC/A3"))
+                .andExpect(jsonPath("$.changes[1].oldValue").value(nullValue()));
+    }
+
+    @Test
+    @DisplayName("GET /packages/versions/changes returns 404 for a version that does not exist")
+    void getVersionChanges_unknownVersion_returns404() throws Exception {
+        when(packageStorageService.getVersionChanges("nouryon", "inbound", "v9"))
+                .thenThrow(new EntityNotFoundException("Version 'v9' does not exist"));
+
+        mockMvc.perform(get("/packages/versions/changes")
+                        .param("company", "nouryon")
+                        .param("packageType", "inbound")
+                        .param("version", "v9"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.title").value("Entity Not Found"));
+    }
+
+    @Test
+    @DisplayName("GET /packages/versions/changes returns 400 for a missing, empty or too long parameter")
+    void getVersionChanges_invalidParameters_return400() throws Exception {
+        mockMvc.perform(get("/packages/versions/changes")
+                        .param("company", "nouryon")
+                        .param("packageType", "inbound"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/packages/versions/changes")
+                        .param("company", "nouryon")
+                        .param("packageType", "inbound")
+                        .param("version", " "))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/packages/versions/changes")
+                        .param("company", "nouryon")
+                        .param("packageType", "inbound")
+                        .param("version", "v".repeat(21)))
+                .andExpect(status().isBadRequest());
+
+        verify(packageStorageService, never()).getVersionChanges(any(), any(), any());
     }
 }
