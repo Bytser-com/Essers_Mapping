@@ -61,32 +61,27 @@ final class SftpIncomingScanner {
         int perCustomerBudget = customerCount > 1
                 ? Math.max(1, (maxScanEntries + customerCount - 1) / customerCount)
                 : maxScanEntries;
-        int observationCap = Math.max(maxScanEntries, MAX_BACKLOG_OBSERVATION_COUNT);
-        int[] observedTotal = { 0 };
 
-        List<IncomingInterface> ready = new ArrayList<>(Math.min(maxScanEntries, 64));
-        for (int i = 0; i < customerCount && observedTotal[0] < observationCap; i++) {
+        ScanState state = new ScanState(cutoff, Math.max(maxScanEntries, MAX_BACKLOG_OBSERVATION_COUNT), maxScanEntries);
+        for (int i = 0; i < customerCount && !state.reachedObservationCap(); i++) {
             String customer = customers.get((startOffset + i) % customerCount);
-            int remaining = Math.max(0, maxScanEntries - ready.size());
+            int remaining = Math.max(0, maxScanEntries - state.readyCount());
             int customerLimit = Math.min(remaining, perCustomerBudget);
-            scanCustomerIncoming(session, customer, cutoff, ready, customerLimit, observedTotal, observationCap);
+            scanCustomerIncoming(session, customer, customerLimit, state);
         }
-        observedBacklogCount.set(observedTotal[0]);
-        ready.sort(OLDEST_FIRST);
-        return ready;
+        observedBacklogCount.set(state.observedTotal);
+        state.ready.sort(OLDEST_FIRST);
+        return state.ready;
     }
 
     private void scanCustomerIncoming(
             Session<SftpClient.DirEntry> session,
             String customer,
-            Instant cutoff,
-            List<IncomingInterface> ready,
             int maxForCustomer,
-            int[] observedTotal,
-            int observationCap
+            ScanState state
     ) {
         String customerDir = joinPath(clientsRoot, customer);
-        int targetSize = ready.size() + maxForCustomer;
+        int targetSize = state.readyCount() + maxForCustomer;
         try {
             List<String> messageTypes = directoryOps.listSafeSubdirectories(session, customerDir);
             if (messageTypes.isEmpty()) {
@@ -96,14 +91,15 @@ final class SftpIncomingScanner {
                     ? Math.max(1, (maxForCustomer + messageTypes.size() - 1) / messageTypes.size())
                     : maxForCustomer;
             for (String messageType : messageTypes) {
-                if (observedTotal[0] >= observationCap) {
+                if (state.reachedObservationCap()) {
                     break;
                 }
-                int remaining = Math.max(0, targetSize - ready.size());
+                int remaining = Math.max(0, targetSize - state.readyCount());
                 int typeLimit = Math.min(remaining, perTypeBudget);
-                collectIncomingFilesSafely(
-                        session, customer, messageType, joinPath(customerDir, messageType),
-                        cutoff, ready, typeLimit, observedTotal, observationCap);
+                String baseDir = joinPath(customerDir, messageType);
+                IncomingLocation location = new IncomingLocation(
+                        customer, messageType, baseDir, joinPath(baseDir, INCOMING_DIR));
+                collectIncomingFilesSafely(session, location, typeLimit, state);
             }
         } catch (IOException ex) {
             LOGGER.warn("Skipping customer directory {} due to SFTP read error: {}", customerDir, ex.getMessage());
@@ -112,34 +108,25 @@ final class SftpIncomingScanner {
 
     private void collectIncomingFilesSafely(
             Session<SftpClient.DirEntry> session,
-            String customer,
-            String messageType,
-            String baseDir,
-            Instant cutoff,
-            List<IncomingInterface> ready,
+            IncomingLocation location,
             int maxEntries,
-            int[] observedTotal,
-            int observationCap
+            ScanState state
     ) {
-        String incomingDir = joinPath(baseDir, INCOMING_DIR);
-        int targetSize = ready.size() + maxEntries;
+        int targetSize = state.readyCount() + maxEntries;
         try {
             if (session.getClientInstance() instanceof SftpClient sftpClient) {
-                collectIncomingViaStreamingReadDir(
-                        sftpClient, customer, messageType, baseDir, incomingDir,
-                        cutoff, ready, targetSize, observedTotal, observationCap);
+                collectIncomingViaStreamingReadDir(sftpClient, location, targetSize, state);
                 return;
             }
-            for (SftpClient.DirEntry entry : directoryOps.listDirectoryEntries(session, incomingDir)) {
-                if (ready.size() >= targetSize && observedTotal[0] >= observationCap) {
+            for (SftpClient.DirEntry entry : directoryOps.listDirectoryEntries(session, location.incomingDir())) {
+                if (state.reachedLimits(targetSize)) {
                     break;
                 }
-                collectOrCountEligible(
-                        entry, customer, messageType, baseDir, incomingDir,
-                        cutoff, ready, targetSize, observedTotal, observationCap);
+                collectOrCountEligible(entry, location, targetSize, state);
             }
         } catch (IOException ex) {
-            LOGGER.warn("Skipping incoming directory {} due to SFTP read error: {}", incomingDir, ex.getMessage());
+            LOGGER.warn("Skipping incoming directory {} due to SFTP read error: {}",
+                    location.incomingDir(), ex.getMessage());
         }
     }
 
@@ -151,24 +138,16 @@ final class SftpIncomingScanner {
      */
     private void collectIncomingViaStreamingReadDir(
             SftpClient sftpClient,
-            String customer,
-            String messageType,
-            String baseDir,
-            String incomingDir,
-            Instant cutoff,
-            List<IncomingInterface> ready,
+            IncomingLocation location,
             int targetSize,
-            int[] observedTotal,
-            int observationCap
+            ScanState state
     ) throws IOException {
-        try (SftpClient.CloseableHandle handle = sftpClient.openDir(incomingDir)) {
+        try (SftpClient.CloseableHandle handle = sftpClient.openDir(location.incomingDir())) {
             for (SftpClient.DirEntry entry : sftpClient.listDir(handle)) {
-                if (ready.size() >= targetSize && observedTotal[0] >= observationCap) {
+                if (state.reachedLimits(targetSize)) {
                     break;
                 }
-                collectOrCountEligible(
-                        entry, customer, messageType, baseDir, incomingDir,
-                        cutoff, ready, targetSize, observedTotal, observationCap);
+                collectOrCountEligible(entry, location, targetSize, state);
             }
         } catch (IOException ex) {
             if (isMissingFileError(ex)) {
@@ -180,27 +159,59 @@ final class SftpIncomingScanner {
 
     private static void collectOrCountEligible(
             SftpClient.DirEntry entry,
-            String customer,
-            String messageType,
-            String baseDir,
-            String incomingDir,
-            Instant cutoff,
-            List<IncomingInterface> ready,
+            IncomingLocation location,
             int targetSize,
-            int[] observedTotal,
-            int observationCap
+            ScanState state
     ) {
-        if (!isEligibleXmlFile(entry, cutoff)) {
+        if (!isEligibleXmlFile(entry, state.cutoff)) {
             return;
         }
-        if (observedTotal[0] < observationCap) {
-            observedTotal[0]++;
-        }
-        if (ready.size() < targetSize) {
+        state.recordEligible();
+        if (state.readyCount() < targetSize) {
             String filename = entry.getFilename();
             Instant modifiedAt = extractModifyTime(entry).orElse(Instant.EPOCH);
-            ready.add(new IncomingInterface(
-                    customer, messageType, filename, baseDir, joinPath(incomingDir, filename), modifiedAt));
+            state.ready.add(new IncomingInterface(
+                    location.customer(),
+                    location.messageType(),
+                    filename,
+                    location.baseDir(),
+                    joinPath(location.incomingDir(), filename),
+                    modifiedAt));
+        }
+    }
+
+    private record IncomingLocation(String customer, String messageType, String baseDir, String incomingDir) {
+    }
+
+    private static final class ScanState {
+
+        private final Instant cutoff;
+        private final int observationCap;
+        private final List<IncomingInterface> ready;
+        private int observedTotal;
+
+        private ScanState(Instant cutoff, int observationCap, int maxScanEntries) {
+            this.cutoff = cutoff;
+            this.observationCap = observationCap;
+            this.ready = new ArrayList<>(Math.min(maxScanEntries, 64));
+        }
+
+        private int readyCount() {
+            return ready.size();
+        }
+
+        private boolean reachedObservationCap() {
+            return observedTotal >= observationCap;
+        }
+
+        private boolean reachedLimits(int targetSize) {
+            return ready.size() >= targetSize && reachedObservationCap();
+        }
+
+        private void recordEligible() {
+            if (observedTotal < observationCap) {
+                observedTotal++;
+            }
         }
     }
 }
