@@ -50,8 +50,12 @@ grafana:
   enabled: true
   replicas: 1
   # Detach the ReadWriteOnce Longhorn PVC before starting replacement pods on Helm upgrades
+  # (maxSurge: 0 + maxUnavailable: 1 avoids Helm SSA conflicts with spec.strategy.rollingUpdate)
   deploymentStrategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   serviceMonitor:
     relabelings:
       - targetLabel: cluster
