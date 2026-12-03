@@ -1,0 +1,60 @@
+# ==============================================================================
+# KEDA SCALEDOBJECT — RUNTIME BACKEND (ENTERPRISE DATACENTER: 1,000,000+ FILES/DAY)
+# Scales `runtime-backend` from 3 baseline pods up to 25 pods (400 concurrent
+# virtual-thread workers) based on true SFTP incoming backlog depth observed
+# by Prometheus (`runtime_sftp_backlog_files`, counted up to 10,000 without
+# bloating pod memory), with CPU and Memory as secondary guardrails.
+# ==============================================================================
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: runtime-backend-scaler
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: runtime-backend
+  pollingInterval: 15
+  cooldownPeriod: 300
+  minReplicaCount: 3
+  maxReplicaCount: 25
+  fallback:
+    failureThreshold: 3
+    replicas: 5
+  advanced:
+    restoreToOriginalReplicaCount: false
+    horizontalPodAutoscalerConfig:
+      name: runtime-backend-hpa
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 15
+          policies:
+            - type: Pods
+              value: 4
+              periodSeconds: 30
+            - type: Percent
+              value: 100
+              periodSeconds: 30
+          selectPolicy: Max
+        scaleDown:
+          stabilizationWindowSeconds: 300
+          policies:
+            - type: Pods
+              value: 2
+              periodSeconds: 60
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        metricName: runtime_sftp_backlog_files
+        query: max(runtime_sftp_backlog_files{namespace="essers-mapping-datacenter"}) or vector(0)
+        threshold: "150"
+        activationThreshold: "1"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "75"
+    - type: memory
+      metricType: Utilization
+      metadata:
+        value: "80"

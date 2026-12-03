@@ -89,6 +89,36 @@ describe('proposalStore', () => {
         expect(state.error).toBe(null)
     })
 
+    it('refreshes the proposal without showing the loading state', async () => {
+        // Arrange
+        useProposalStore.setState({ proposal: { ...PROPOSAL, reviewStatus: 'RUNNING' } })
+        getProposal.mockResolvedValue({ ...PROPOSAL, reviewStatus: 'SUCCEEDED' })
+        const loadingStates = []
+        const unsubscribe = useProposalStore.subscribe((state) => loadingStates.push(state.loading))
+
+        // Act
+        await useProposalStore.getState().refreshProposal('brunos')
+        unsubscribe()
+
+        // Assert
+        expect(useProposalStore.getState().proposal.reviewStatus).toBe('SUCCEEDED')
+        expect(loadingStates).not.toContain(true)
+    })
+
+    it('shows the error when the proposal is gone during a refresh', async () => {
+        // Arrange
+        useProposalStore.setState({ proposal: { ...PROPOSAL, conversionStatus: 'RUNNING' } })
+        getProposal.mockRejectedValue(new Error('geen mapping gevonden (status 404)'))
+
+        // Act
+        await useProposalStore.getState().refreshProposal('brunos')
+
+        // Assert
+        const state = useProposalStore.getState()
+        expect(state.proposal).toBeNull()
+        expect(state.error).toBe('geen mapping gevonden (status 404)')
+    })
+
     it('sets deleteSuccessMessage and clears proposal when deleteProposal succeeds', async () => {
         // Arrange
         useProposalStore.setState({ proposal: PROPOSAL, deleteSuccessMessage: null })

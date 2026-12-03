@@ -1,0 +1,58 @@
+# ==============================================================================
+# KEDA SCALEDOBJECT — RUNTIME BACKEND (PRODUCTION)
+# Scales `runtime-backend` on SFTP incoming backlog (`runtime_sftp_backlog_files`)
+# in addition to CPU and Memory so I/O-bound bursts (up to 1M files/day) trigger
+# immediate scale-up even when pod CPU utilization remains low.
+# Replaces the manual CPU/RAM-only `runtime-backend-hpa` to avoid HPA conflicts.
+# ==============================================================================
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: runtime-backend-scaler
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: runtime-backend
+  pollingInterval: 15
+  cooldownPeriod: 180
+  # 2 minimum active + 1 hot spare = 3 baseline replicas, scaling up to 5 on MiniPC
+  # (raise maxReplicaCount to 15+ when running on multi-node worker pools)
+  minReplicaCount: 3
+  maxReplicaCount: 5
+  fallback:
+    failureThreshold: 3
+    replicas: 3
+  advanced:
+    restoreToOriginalReplicaCount: false
+    horizontalPodAutoscalerConfig:
+      name: runtime-backend-hpa
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 15
+          policies:
+            - type: Pods
+              value: 2
+              periodSeconds: 30
+        scaleDown:
+          stabilizationWindowSeconds: 180
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 60
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        metricName: runtime_sftp_backlog_files
+        query: max(runtime_sftp_backlog_files{namespace="essers-mapping-production"}) or vector(0)
+        threshold: "100"
+        activationThreshold: "1"
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "75"
+    - type: memory
+      metricType: Utilization
+      metadata:
+        value: "80"

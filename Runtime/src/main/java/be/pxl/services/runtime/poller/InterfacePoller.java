@@ -1,0 +1,540 @@
+package be.pxl.services.runtime.poller;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.stereotype.Component;
+
+import be.pxl.services.runtime.config.RuntimePollerProperties;
+import be.pxl.services.runtime.config.RuntimeSftpConfig;
+import be.pxl.services.runtime.domain.ClaimedInterface;
+import be.pxl.services.runtime.domain.IncomingInterface;
+import be.pxl.services.runtime.exception.RuntimeStorageException;
+import be.pxl.services.runtime.exception.SharedStorageException;
+import be.pxl.services.runtime.metrics.RuntimeMetrics;
+import be.pxl.services.runtime.processor.InterfaceProcessor;
+import be.pxl.services.runtime.storage.RuntimeInterfaceStorage;
+
+/**
+ * Adaptive SFTP drain-loop poller with bounded parallel worker execution and backpressure.
+ *
+ * <p>Implements {@link SmartLifecycle} at {@link Integer#MAX_VALUE} so polling starts last
+ * and stops first — before the SFTP session pool and worker executor are torn down.
+ */
+@Component
+@ConditionalOnProperty(prefix = "runtime.poller", name = "enabled", havingValue = "true", matchIfMissing = true)
+public class InterfacePoller implements SmartLifecycle {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(InterfacePoller.class);
+    static final long BUSY_RETRY_DELAY_MS = 500L;
+
+    enum DrainOutcome {
+        IDLE,
+        DRAINED,
+        WORKERS_BUSY
+    }
+
+    private enum ClaimAttempt {
+        DISPATCHED,
+        ALREADY_CLAIMED,
+        FAILED
+    }
+
+    private final RuntimeInterfaceStorage storage;
+    private final InterfaceProcessor processor;
+    private final RuntimePollerProperties properties;
+    private final RuntimeMetrics metrics;
+    private final TaskScheduler taskScheduler;
+    private final ExecutorService workerExecutor;
+    private final Clock clock;
+    private final Semaphore workerSlots;
+
+    private final Object lifecycleLock = new Object();
+    private final ReentrantLock drainLock = new ReentrantLock();
+    private final ReentrantLock recoveryLock = new ReentrantLock();
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicBoolean stopping = new AtomicBoolean(false);
+    private final AtomicReference<ScheduledFuture<?>> pollFuture = new AtomicReference<>();
+    private final AtomicReference<ScheduledFuture<?>> recoveryFuture = new AtomicReference<>();
+
+    // Guarded strictly by lifecycleLock to eliminate wakeup/reschedule races.
+    private boolean pollInFlight;
+    private boolean wakeupRequested;
+    private boolean waitingForWorkerSlot;
+    private volatile Instant lastBacklogScanAt = Instant.EPOCH;
+
+    // Local bounded candidate queue guarded strictly by drainLock to avoid O(N^2) SFTP re-scans.
+    private final Deque<IncomingInterface> pendingCandidates = new ArrayDeque<>();
+    private Instant pendingCandidatesFetchedAt = Instant.EPOCH;
+    private int lastFetchedBatchSize;
+    private int estimatedOverflowBacklog;
+
+    @Autowired
+    public InterfacePoller(
+            RuntimeInterfaceStorage storage,
+            InterfaceProcessor processor,
+            RuntimePollerProperties properties,
+            RuntimeMetrics metrics,
+            @Qualifier(RuntimeSftpConfig.RUNTIME_POLLER_SCHEDULER) TaskScheduler taskScheduler,
+            @Qualifier(RuntimeSftpConfig.RUNTIME_WORKER_EXECUTOR) ExecutorService workerExecutor,
+            Clock clock
+    ) {
+        this.storage = storage;
+        this.processor = processor;
+        this.properties = properties;
+        this.metrics = metrics;
+        this.taskScheduler = taskScheduler;
+        this.workerExecutor = workerExecutor;
+        this.clock = clock;
+        this.workerSlots = new Semaphore(properties.workerConcurrency());
+    }
+
+    @Override
+    public void start() {
+        synchronized (lifecycleLock) {
+            if (!running.compareAndSet(false, true)) {
+                return;
+            }
+            stopping.set(false);
+            pollInFlight = false;
+            wakeupRequested = false;
+            waitingForWorkerSlot = false;
+            long initialDelayMs = nextRandomDelay(properties.baseIntervalMs());
+            LOGGER.info("Starting SFTP InterfacePoller instanceId={} concurrency={} baseIntervalMs={} maxJitterMs={}",
+                    properties.instanceId(), properties.workerConcurrency(),
+                    properties.baseIntervalMs(), properties.maxJitterMs());
+            scheduleNextPollLocked(initialDelayMs);
+            scheduleNextRecoveryLocked(properties.staleRecoveryIntervalMs() + nextJitterMs());
+        }
+    }
+
+    @Override
+    public void stop() {
+        synchronized (lifecycleLock) {
+            stopping.set(true);
+            running.set(false);
+            wakeupRequested = false;
+            waitingForWorkerSlot = false;
+            cancelFuture(pollFuture.getAndSet(null));
+            cancelFuture(recoveryFuture.getAndSet(null));
+        }
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(properties.shutdownAwaitSeconds());
+        awaitLockRelease(drainLock, deadlineNanos, "in-flight SFTP drain cycle");
+        awaitLockRelease(recoveryLock, deadlineNanos, "in-flight stale-claim recovery");
+        awaitActiveWorkers(deadlineNanos);
+    }
+
+    @Override
+    public boolean isRunning() {
+        return running.get();
+    }
+
+    @Override
+    public int getPhase() {
+        return Integer.MAX_VALUE;
+    }
+
+    DrainOutcome drainOnce() {
+        drainLock.lock();
+        try {
+            return drainUnderLock();
+        } finally {
+            drainLock.unlock();
+        }
+    }
+
+    int recoverStaleOnce() {
+        recoveryLock.lock();
+        try {
+            if (stopping.get()) {
+                return 0;
+            }
+            int recovered = storage.recoverStaleClaims(Duration.ofMillis(properties.staleClaimTimeoutMs()));
+            if (recovered > 0) {
+                LOGGER.info("Recovered {} stale interface claim(s) back to incoming/", recovered);
+            }
+            return recovered;
+        } finally {
+            recoveryLock.unlock();
+        }
+    }
+
+    long computeIdleDelayMs() {
+        return properties.baseIntervalMs() + nextJitterMs();
+    }
+
+    long nextDelayMs(DrainOutcome outcome) {
+        return switch (outcome) {
+            case DRAINED -> 0L;
+            case WORKERS_BUSY -> BUSY_RETRY_DELAY_MS;
+            case IDLE -> computeIdleDelayMs();
+        };
+    }
+
+    void pollAndReschedule() {
+        synchronized (lifecycleLock) {
+            if (!running.get()) {
+                return;
+            }
+            pollInFlight = true;
+            wakeupRequested = false;
+            waitingForWorkerSlot = false;
+        }
+
+        DrainOutcome outcome = DrainOutcome.IDLE;
+        long nextDelay;
+        try {
+            outcome = drainOnce();
+            nextDelay = nextDelayMs(outcome);
+        } catch (Exception ex) {
+            metrics.recordPollError();
+            LOGGER.warn("SFTP poll cycle failed; retrying after backoff: {}", ex.getMessage());
+            nextDelay = computeIdleDelayMs();
+        }
+
+        synchronized (lifecycleLock) {
+            pollInFlight = false;
+            if (!running.get()) {
+                return;
+            }
+            if (wakeupRequested || (outcome == DrainOutcome.WORKERS_BUSY && workerSlots.availablePermits() > 0)) {
+                wakeupRequested = false;
+                waitingForWorkerSlot = false;
+                scheduleNextPollLocked(0L);
+            } else {
+                waitingForWorkerSlot = (outcome == DrainOutcome.WORKERS_BUSY);
+                scheduleNextPollLocked(nextDelay);
+            }
+        }
+    }
+
+    void recoverStaleAndReschedule() {
+        if (!running.get()) {
+            return;
+        }
+        try {
+            recoverStaleOnce();
+        } catch (Exception ex) {
+            metrics.recordPollError();
+            LOGGER.warn("Stale-claim recovery failed; retrying later: {}", ex.getMessage());
+        }
+        scheduleNextRecovery(properties.staleRecoveryIntervalMs() + nextJitterMs());
+    }
+
+    private DrainOutcome drainUnderLock() {
+        if (stopping.get()) {
+            pendingCandidates.clear();
+            return DrainOutcome.IDLE;
+        }
+        if (workerSlots.availablePermits() == 0) {
+            refreshBacklogIfStale();
+            return DrainOutcome.WORKERS_BUSY;
+        }
+
+        Instant now = clock.instant();
+        if (pendingCandidates.isEmpty() || isCandidateBufferExpired(now)) {
+            refillCandidateBuffer(now);
+        }
+        if (pendingCandidates.isEmpty()) {
+            metrics.setBacklogCount(0);
+            return DrainOutcome.IDLE;
+        }
+
+        int claimedCount = 0;
+        int claimedByOthers = 0;
+        while (!pendingCandidates.isEmpty() && !stopping.get()) {
+            if (!workerSlots.tryAcquire()) {
+                metrics.setBacklogCount(pendingCandidates.size() + estimatedOverflowBacklog);
+                return DrainOutcome.WORKERS_BUSY;
+            }
+            IncomingInterface candidate = pendingCandidates.pollFirst();
+            ClaimAttempt attempt = claimAndDispatch(candidate);
+            if (attempt == ClaimAttempt.DISPATCHED) {
+                claimedCount++;
+            } else if (attempt == ClaimAttempt.ALREADY_CLAIMED) {
+                claimedByOthers++;
+            }
+        }
+
+        metrics.setBacklogCount(pendingCandidates.size() + estimatedOverflowBacklog);
+        if (stopping.get()) {
+            pendingCandidates.clear();
+            estimatedOverflowBacklog = 0;
+            return DrainOutcome.IDLE;
+        }
+        if (workerSlots.availablePermits() == 0) {
+            return DrainOutcome.WORKERS_BUSY;
+        }
+        if (!pendingCandidates.isEmpty()) {
+            return DrainOutcome.DRAINED;
+        }
+        if (claimedCount == 0 && claimedByOthers == 0) {
+            return DrainOutcome.IDLE;
+        }
+        return (lastFetchedBatchSize >= properties.workerConcurrency() || estimatedOverflowBacklog > 0)
+                ? DrainOutcome.DRAINED
+                : DrainOutcome.IDLE;
+    }
+
+    private void refillCandidateBuffer(Instant now) {
+        List<IncomingInterface> fetched = storage.listReadyIncoming(Duration.ofMillis(properties.minFileAgeMs()));
+        int observedTotal = Math.max(fetched.size(), storage.lastObservedBacklogCount());
+        lastBacklogScanAt = now;
+        pendingCandidatesFetchedAt = now;
+        lastFetchedBatchSize = fetched.size();
+        estimatedOverflowBacklog = Math.max(0, observedTotal - fetched.size());
+        pendingCandidates.clear();
+        if (!fetched.isEmpty()) {
+            pendingCandidates.addAll(shuffleWithinWindows(fetched, properties.claimShuffleWindow()));
+        }
+        metrics.setBacklogCount(pendingCandidates.size() + estimatedOverflowBacklog);
+    }
+
+    private boolean isCandidateBufferExpired(Instant now) {
+        long ttlMs = properties.candidateBufferTtlMs();
+        if (ttlMs <= 0) {
+            return true;
+        }
+        return Duration.between(pendingCandidatesFetchedAt, now).toMillis() >= ttlMs;
+    }
+
+    /**
+     * Shuffles candidates within bounded FIFO windows so multiple Kubernetes replicas do not
+     * race on the exact same first file while still draining older files ahead of newer ones.
+     */
+    static List<IncomingInterface> shuffleWithinWindows(List<IncomingInterface> candidates, int windowSize) {
+        if (windowSize <= 1 || candidates.size() <= 1) {
+            return candidates;
+        }
+        List<IncomingInterface> result = new ArrayList<>(candidates);
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        for (int start = 0; start < result.size(); start += windowSize) {
+            int end = Math.min(start + windowSize, result.size());
+            Collections.shuffle(result.subList(start, end), random);
+        }
+        return result;
+    }
+
+    /**
+     * Keeps {@code runtime_sftp_backlog_files} fresh for KEDA/HPA even while all workers
+     * remain saturated for longer than {@code baseIntervalMs}, without re-introducing busy scans.
+     */
+    private void refreshBacklogIfStale() {
+        Instant lastScan = lastBacklogScanAt;
+        Instant now = clock.instant();
+        if (!Instant.EPOCH.equals(lastScan)
+                && Duration.between(lastScan, now).toMillis() >= properties.baseIntervalMs()) {
+            refillCandidateBuffer(now);
+        }
+    }
+
+    private ClaimAttempt claimAndDispatch(IncomingInterface candidate) {
+        Optional<ClaimedInterface> claimed;
+        try {
+            claimed = storage.tryClaim(candidate, properties.instanceId());
+        } catch (Exception ex) {
+            workerSlots.release();
+            LOGGER.warn("Failed to claim {}: {}", candidate.remotePath(), ex.getMessage());
+            return ClaimAttempt.FAILED;
+        }
+        if (claimed.isEmpty()) {
+            workerSlots.release();
+            return ClaimAttempt.ALREADY_CLAIMED;
+        }
+        return submitToWorker(claimed.get()) ? ClaimAttempt.DISPATCHED : ClaimAttempt.FAILED;
+    }
+
+    private boolean submitToWorker(ClaimedInterface claimed) {
+        try {
+            workerExecutor.execute(() -> processClaimed(claimed));
+            return true;
+        } catch (RuntimeException ex) {
+            workerSlots.release();
+            LOGGER.error("Failed to dispatch claimed interface {}: {}", claimed.claimedPath(), ex.getMessage());
+            return false;
+        }
+    }
+
+    private void processClaimed(ClaimedInterface claimed) {
+        long startNanos = System.nanoTime();
+        metrics.workerStarted();
+        try {
+            byte[] xmlContent = readClaimedBytes(claimed);
+            if (xmlContent == null) {
+                return;
+            }
+            processor.process(claimed, xmlContent);
+            if (finalizeProcessed(claimed)) {
+                metrics.recordProcessed();
+            }
+        } catch (SharedStorageException | RuntimeStorageException storageEx) {
+            // Transient SFTP failure (sftp-shared or downstream storage): leave in processing/ for stale-claim recovery instead of error/.
+            metrics.recordStorageError();
+            LOGGER.warn("Transient SFTP error processing {} for customer {}; leaving in processing/ for recovery: {}",
+                    claimed.claimedPath(), claimed.customer(), storageEx.getMessage());
+        } catch (Exception ex) {
+            LOGGER.error("Failed to process interface {} for customer {}: {}",
+                    claimed.filename(), claimed.customer(), ex.getMessage(), ex);
+            moveToErrorSafely(claimed, formatFailureReason(ex));
+            metrics.recordFailed();
+        } finally {
+            metrics.recordProcessingDuration(System.nanoTime() - startNanos);
+            metrics.workerFinished();
+            workerSlots.release();
+            wakePollerIfWaiting();
+        }
+    }
+
+    private byte[] readClaimedBytes(ClaimedInterface claimed) {
+        try {
+            return storage.readBytes(claimed);
+        } catch (RuntimeStorageException storageEx) {
+            // Transient SFTP failure: record metric & leave in processing/ for stale-claim recovery.
+            metrics.recordStorageError();
+            LOGGER.warn("Transient SFTP error reading {}; leaving in processing/ for recovery: {}",
+                    claimed.claimedPath(), storageEx.getMessage());
+            return null;
+        }
+    }
+
+    private boolean finalizeProcessed(ClaimedInterface claimed) {
+        try {
+            storage.moveToProcessed(claimed);
+            return true;
+        } catch (RuntimeStorageException storageEx) {
+            // Processing already succeeded; record storage error without moving to error/.
+            metrics.recordStorageError();
+            LOGGER.error("Processed {} successfully but failed to move to processed/: {}",
+                    claimed.claimedPath(), storageEx.getMessage(), storageEx);
+            return false;
+        }
+    }
+
+    private void moveToErrorSafely(ClaimedInterface claimed, String reason) {
+        try {
+            storage.moveToError(claimed, reason);
+        } catch (Exception storageEx) {
+            LOGGER.error("Also failed to move {} to error/: {}",
+                    claimed.claimedPath(), storageEx.getMessage(), storageEx);
+        }
+    }
+
+    private void wakePollerIfWaiting() {
+        synchronized (lifecycleLock) {
+            if (!running.get()) {
+                return;
+            }
+            if (pollInFlight) {
+                wakeupRequested = true;
+                return;
+            }
+            if (waitingForWorkerSlot) {
+                waitingForWorkerSlot = false;
+                scheduleNextPollLocked(0L);
+            }
+        }
+    }
+
+    private void scheduleNextPollLocked(long delayMs) {
+        if (!running.get()) {
+            return;
+        }
+        ScheduledFuture<?> next = taskScheduler.schedule(this::pollAndReschedule, clock.instant().plusMillis(delayMs));
+        ScheduledFuture<?> previous = pollFuture.getAndSet(next);
+        if (previous != null && previous != next) {
+            previous.cancel(false);
+        }
+    }
+
+    private void scheduleNextRecovery(long delayMs) {
+        synchronized (lifecycleLock) {
+            scheduleNextRecoveryLocked(delayMs);
+        }
+    }
+
+    private void scheduleNextRecoveryLocked(long delayMs) {
+        if (!running.get()) {
+            return;
+        }
+        ScheduledFuture<?> next = taskScheduler.schedule(
+                this::recoverStaleAndReschedule, clock.instant().plusMillis(delayMs));
+        ScheduledFuture<?> previous = recoveryFuture.getAndSet(next);
+        if (previous != null && previous != next) {
+            previous.cancel(false);
+        }
+    }
+
+    private void awaitLockRelease(ReentrantLock lock, long deadlineNanos, String description) {
+        long remainingNanos = Math.max(0L, deadlineNanos - System.nanoTime());
+        try {
+            if (lock.tryLock(remainingNanos, TimeUnit.NANOSECONDS)) {
+                lock.unlock();
+            } else {
+                LOGGER.warn("Timed out waiting for {} during shutdown", description);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void awaitActiveWorkers(long deadlineNanos) {
+        int permits = properties.workerConcurrency();
+        long remainingNanos = Math.max(0L, deadlineNanos - System.nanoTime());
+        try {
+            boolean drained = workerSlots.tryAcquire(permits, remainingNanos, TimeUnit.NANOSECONDS);
+            if (drained) {
+                workerSlots.release(permits);
+            } else {
+                LOGGER.warn("Timed out waiting for active workers to complete during shutdown");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private long nextJitterMs() {
+        return nextRandomDelay(properties.maxJitterMs());
+    }
+
+    private static long nextRandomDelay(long maxInclusiveMs) {
+        if (maxInclusiveMs <= 0) {
+            return 0L;
+        }
+        long bound = maxInclusiveMs == Long.MAX_VALUE ? Long.MAX_VALUE : maxInclusiveMs + 1;
+        return ThreadLocalRandom.current().nextLong(bound);
+    }
+
+    static String formatFailureReason(Exception cause) {
+        String type = cause.getClass().getSimpleName();
+        String message = cause.getMessage();
+        return (message == null || message.isBlank()) ? type : type + ": " + message.trim();
+    }
+
+    private static void cancelFuture(ScheduledFuture<?> future) {
+        if (future != null) {
+            future.cancel(false);
+        }
+    }
+}

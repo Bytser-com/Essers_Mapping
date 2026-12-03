@@ -6,6 +6,23 @@
 #     * sftp-runtime (Runtime Zone)       -> BLOCKED
 # ==============================================================================
 apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mapping-proposal-staging-pvc
+  labels:
+    app.kubernetes.io/name: mapping-proposal
+    essers.io/zone: preparation
+spec:
+  storageClassName: longhorn
+  accessModes:
+    # Shared RWX staging volume for /tmp/source so IncomingWatcher atomic renames
+    # work safely across replicas and queued uploads survive pod restarts/evictions.
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: mapping-proposal-sa
@@ -47,6 +64,16 @@ spec:
         essers.io/sftp-shared-access: "true"
     spec:
       serviceAccountName: mapping-proposal-sa
+      # Allow in-flight Gemini proposal batches to checkpoint cleanly on rollout
+      terminationGracePeriodSeconds: 60
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: mapping-proposal
+              essers.io/zone: preparation
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -79,9 +106,9 @@ spec:
                   name: sftp-shared-credentials
                   key: SFTP_PASSWORD
             # Connects directly over SFTP to sftp-shared (SFTP_SHARED_HOST/PORT/USER/PROPOSALS_DIR)
-            # Files wait in /tmp/source until the service handles them.
+            # Files wait in a clean subdirectory under the RWX staging PVC (avoiding ext4 lost+found at the volume root).
             - name: INCOMING_DIR
-              value: "/tmp/source"
+              value: "/tmp/staging/incoming"
             # Writable directory for intermediate AI run checkpoints, reports, and generated workbooks
             - name: OUTPUT_DIR
               value: "/tmp/output"
@@ -99,28 +126,39 @@ spec:
               cpu: 500m
               memory: 512Mi
           startupProbe:
-            tcpSocket:
+            httpGet:
+              path: /health
               port: http
             failureThreshold: 30
             periodSeconds: 5
+            timeoutSeconds: 3
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /health
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 3
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /health
               port: http
             initialDelaySeconds: 15
             periodSeconds: 20
+            timeoutSeconds: 3
           volumeMounts:
             - name: tmp-dir
               mountPath: /tmp
+            - name: staging-dir
+              mountPath: /tmp/staging
             - name: output-dir
               mountPath: /app/output
       volumes:
         - name: tmp-dir
           emptyDir: {}
+        - name: staging-dir
+          persistentVolumeClaim:
+            claimName: mapping-proposal-staging-pvc
         - name: output-dir
           emptyDir: {}
 ---

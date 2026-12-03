@@ -1,0 +1,290 @@
+{
+  "schema_version": "3.0",
+  "meta": {
+    "client_name": "nouryon",
+    "package_version": "3.0.0",
+    "package_type": "inbound",
+    "date_created": "2026-11-27T13:55:00Z",
+    "user_created": "analist_a",
+    "description": "Clean Excel-aligned mapping supporting 1:1, 0:1, 1:0, 1:N, CONCAT, COND, FORM, and nested combinations without redundant source_path or id fields"
+  },
+  "mappings": [
+    {
+      "mapping_type": "1:1",
+      "target_path": "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPADR1/CITY",
+      "data_type": "S",
+      "expression": {
+        "type": "field",
+        "path": "/DELVRY03/IDOC/E1EDL20/E1ADRM1/CITY1"
+      }
+    },
+    {
+      "mapping_type": "0:1",
+      "target_path": "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPADR1/COUNTRY",
+      "data_type": "S",
+      "expression": {
+        "type": "constant",
+        "value": "BE",
+        "data_type": "S"
+      }
+    },
+    {
+      "mapping_type": "0:1",
+      "target_path": "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPOBDLVHDR/EMPLOYEES",
+      "data_type": "I",
+      "expression": {
+        "type": "constant",
+        "value": 10,
+        "data_type": "I"
+      }
+    },
+    {
+      "mapping_type": "0:1",
+      "target_path": "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPOBDLVHDR/TEMPERATURE",
+      "data_type": "F",
+      "expression": {
+        "type": "constant",
+        "value": 7.5,
+        "data_type": "F"
+      }
+    },
+    {
+      "mapping_type": "1:0",
+      "target_path": null,
+      "data_type": null,
+      "expression": {
+        "type": "field",
+        "path": "/DELVRY03/IDOC/E1EDL20/E1ADRM1/REGION"
+      }
+    },
+    {
+      "mapping_type": "1:0",
+      "target_path": null,
+      "data_type": null,
+      "expression": {
+        "type": "field",
+        "path": "/DELVRY03/IDOC/E1EDL20/E1EDL24/CEONAME"
+      }
+    },
+    {
+      "mapping_type": "1:N",
+      "target_paths": [
+        "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPDLVHDUNITM/DELIV_NUMB",
+        "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPDLVITEMRPO/DELIV_NUMB",
+        "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPOBDLVHDR/DELIV_NUMB"
+      ],
+      "data_type": "S",
+      "expression": {
+        "type": "field",
+        "path": "/DELVRY03/IDOC/E1EDL20/VBELN"
+      }
+    },
+    {
+      "mapping_type": "CONCAT",
+      "target_path": "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPADR1/STREET",
+      "data_type": "S",
+      "expression": {
+        "type": "concat",
+        "parts": [
+          {
+            "position": 1,
+            "separator": " ",
+            "source": {
+              "type": "field",
+              "path": "/DELVRY03/IDOC/E1EDL20/E1ADRM1/STREET1"
+            }
+          },
+          {
+            "position": 2,
+            "separator": ",",
+            "source": {
+              "type": "field",
+              "path": "/DELVRY03/IDOC/E1EDL20/E1ADRM1/HOUSE_SUPL"
+            }
+          },
+          {
+            "position": 3,
+            "separator": " ",
+            "source": {
+              "type": "field",
+              "path": "/DELVRY03/IDOC/E1EDL20/E1ADRM1/CITY1"
+            }
+          },
+          {
+            "position": 4,
+            "separator": "",
+            "source": {
+              "type": "field",
+              "path": "/DELVRY03/IDOC/E1EDL20/E1ADRM1/POSTL_COD1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "mapping_type": "COND",
+      "target_path": "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPADR1/TEL1_NUMBER",
+      "data_type": "S",
+      "expression": {
+        "type": "fallback",
+        "candidates": [
+          {
+            "priority": 1,
+            "source": {
+              "type": "field",
+              "path": "/DELVRY03/IDOC/E1EDL20/E1ADRM1/TELF1"
+            }
+          },
+          {
+            "priority": 2,
+            "source": {
+              "type": "field",
+              "path": "/DELVRY03/IDOC/E1EDL20/E1ADRM1/TELF2"
+            }
+          },
+          {
+            "priority": 3,
+            "source": {
+              "type": "field",
+              "path": "/DELVRY03/IDOC/E1EDL20/E1ADRM1/E_MAIL"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "mapping_type": "FORM",
+      "target_path": "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPOBDLVITEM/DLV_QTY_STOCK",
+      "data_type": "I",
+      "expression": {
+        "type": "formula",
+        "formula": "DozenAanwezig - DozenWeg + DozenBinnen",
+        "data_type": "I",
+        "variables": {
+          "DozenAanwezig": {
+            "type": "field",
+            "path": "/DELVRY03/IDOC/E1EDL20/E1EDL24/DOZEN_AANWEZIG"
+          },
+          "DozenWeg": {
+            "type": "field",
+            "path": "/DELVRY03/IDOC/E1EDL20/E1EDL24/DOZEN_WEG"
+          },
+          "DozenBinnen": {
+            "type": "field",
+            "path": "/DELVRY03/IDOC/E1EDL20/E1EDL24/DOZEN_BINNEN"
+          }
+        }
+      }
+    },
+    {
+      "mapping_type": "COMPOSITE",
+      "target_paths": [
+        "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPADR1/ADDR_NO",
+        "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPDLVPARTNER/PARTNER_NO"
+      ],
+      "data_type": "S",
+      "expression": {
+        "type": "concat",
+        "parts": [
+          {
+            "position": 1,
+            "separator": "-",
+            "source": {
+              "type": "constant",
+              "value": "ID",
+              "data_type": "S"
+            }
+          },
+          {
+            "position": 2,
+            "separator": "_",
+            "source": {
+              "type": "fallback",
+              "candidates": [
+                {
+                  "priority": 1,
+                  "source": {
+                    "type": "field",
+                    "path": "/DELVRY03/IDOC/E1EDL20/E1ADRM1/PARTNER_ID"
+                  }
+                },
+                {
+                  "priority": 2,
+                  "source": {
+                    "type": "field",
+                    "path": "/DELVRY03/IDOC/E1EDL20/E1ADRM1/PARTNER_Q"
+                  }
+                },
+                {
+                  "priority": 3,
+                  "source": {
+                    "type": "constant",
+                    "value": "UNKNOWN",
+                    "data_type": "S"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "position": 3,
+            "separator": "",
+            "source": {
+              "type": "constant",
+              "value": "NOURYON",
+              "data_type": "S"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "mapping_type": "COMPOSITE",
+      "target_path": "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPOBDLVITEM/NET_WEIGHT_CALC",
+      "data_type": "F",
+      "expression": {
+        "type": "formula",
+        "formula": "(Weight * ConversionFactor) + TareOffset",
+        "data_type": "F",
+        "variables": {
+          "Weight": {
+            "type": "fallback",
+            "candidates": [
+              {
+                "priority": 1,
+                "source": {
+                  "type": "field",
+                  "path": "/DELVRY03/IDOC/E1EDL20/E1EDL24/NTGEW"
+                }
+              },
+              {
+                "priority": 2,
+                "source": {
+                  "type": "field",
+                  "path": "/DELVRY03/IDOC/E1EDL20/E1EDL24/BRGEW"
+                }
+              },
+              {
+                "priority": 3,
+                "source": {
+                  "type": "constant",
+                  "value": 0.0,
+                  "data_type": "F"
+                }
+              }
+            ]
+          },
+          "ConversionFactor": {
+            "type": "field",
+            "path": "/DELVRY03/IDOC/E1EDL20/E1EDL24/E1EDL26/UMVKZ"
+          },
+          "TareOffset": {
+            "type": "constant",
+            "value": 1.25,
+            "data_type": "F"
+          }
+        }
+      }
+    }
+  ]
+}

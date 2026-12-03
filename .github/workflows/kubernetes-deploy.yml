@@ -155,7 +155,7 @@ jobs:
           fi
 
           # 2. Build overlays and addons offline to catch structural/patch errors early
-          for env_dir in testing production; do
+          for env_dir in testing production datacenter; do
             if [ -f "overlays/${env_dir}/kustomization.yaml" ]; then
               echo "Validating Kustomize build for overlay: ${env_dir}..."
               kubectl kustomize "overlays/${env_dir}" > "$RUNNER_TEMP/rendered-${env_dir}.yaml"
@@ -449,6 +449,19 @@ jobs:
             fi
           fi
 
+          # 7. KEDA (Kubernetes Event-Driven Autoscaling) for Backlog-Driven Runtime Scaling
+          if [ -f "cluster-addons/keda/values.yaml" ]; then
+            echo "Reconciling KEDA autoscaler via Helm..."
+            helm repo add kedacore https://kedacore.github.io/charts --force-update
+            helm repo update
+            helm upgrade --install keda kedacore/keda \
+              --namespace keda \
+              --create-namespace \
+              -f "cluster-addons/keda/values.yaml" \
+              --wait \
+              --timeout 5m
+          fi
+
       - name: Render manifests while preserving service CD releases
         if: steps.manifests.outputs.exists == 'true' && (env.MODE == 'apply' || env.MODE == 'restart')
         shell: bash
@@ -474,6 +487,18 @@ jobs:
 
           APPLY_LOG="$RUNNER_TEMP/k8s-apply.log"
           rm -f "$APPLY_LOG"
+
+          # Migrate legacy standalone runtime-backend-hpa so KEDA ScaledObject can take ownership
+          if kubectl get hpa runtime-backend-hpa -n "$NAMESPACE" >/dev/null 2>&1; then
+            HPA_OWNER=$(kubectl get hpa runtime-backend-hpa -n "$NAMESPACE" \
+              -o jsonpath='{.metadata.ownerReferences[?(@.kind=="ScaledObject")].name}' 2>/dev/null || true)
+            HPA_MANAGER=$(kubectl get hpa runtime-backend-hpa -n "$NAMESPACE" \
+              -o jsonpath='{.metadata.labels.app\.kubernetes\.io/managed-by}' 2>/dev/null || true)
+            if [ "$HPA_OWNER" != "runtime-backend-scaler" ] && [ "$HPA_MANAGER" != "keda-operator" ]; then
+              echo "Deleting legacy unmanaged HPA runtime-backend-hpa so KEDA ScaledObject can take over..."
+              kubectl delete hpa runtime-backend-hpa -n "$NAMESPACE" --ignore-not-found --wait=true
+            fi
+          fi
 
           echo "Applying Kustomize overlay: overlays/${OVERLAY} (Namespace: ${NAMESPACE})..."
           kubectl apply -f "$RUNNER_TEMP/rendered-deploy.json" 2>&1 | tee "$APPLY_LOG"

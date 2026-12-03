@@ -1,0 +1,272 @@
+package be.pxl.services.runtime.storage;
+
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.apache.sshd.sftp.client.SftpClient;
+import org.apache.sshd.sftp.common.SftpConstants;
+import org.apache.sshd.sftp.common.SftpException;
+
+import be.pxl.services.runtime.domain.ClaimedInterface;
+
+/**
+ * Pure path, filename, filtering, and SFTP error-classification helpers for
+ * {@link SftpRuntimeInterfaceStorage}.
+ */
+final class SftpInterfacePathSupport {
+
+    static final String INCOMING_DIR = "incoming";
+    static final String PROCESSING_DIR = "processing";
+    static final String PROCESSED_DIR = "processed";
+    static final String ERROR_DIR = "error";
+    static final String PROCESSING_SUFFIX = ".processing";
+    static final String ERROR_NOTE_SUFFIX = ".error.txt";
+    private static final String XML_EXTENSION = ".xml";
+    private static final long MIN_CLAIM_EPOCH_MILLIS = 1_000_000_000_000L; // 2001-09-09 UTC (13 digits)
+
+    private SftpInterfacePathSupport() {
+    }
+
+    static String normalizeRoot(String root) {
+        if (root == null || root.isBlank() || "/".equals(root.trim())) {
+            return "/";
+        }
+        String trimmed = root.trim();
+        while (trimmed.endsWith("/") && trimmed.length() > 1) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed;
+    }
+
+    static String joinPath(String parent, String child) {
+        return "/".equals(parent) ? "/" + child : parent + "/" + child;
+    }
+
+    static String shortToken() {
+        return UUID.randomUUID().toString().substring(0, 6);
+    }
+
+    /**
+     * Format: {@code <filename>.<claimedEpochMs>.<6-char-token>.processing}.
+     * Embedding {@code claimedEpochMs} ensures stale-claim recovery is immune to POSIX
+     * {@code rename} preserving the original upload {@code mtime}, while keeping filenames concise.
+     */
+    static String buildClaimedFilename(String filename, Instant claimedAt) {
+        return filename + "." + claimedAt.toEpochMilli() + "." + shortToken() + PROCESSING_SUFFIX;
+    }
+
+    static String buildCollisionFreeName(String filename, long epochMillis, String token) {
+        String suffix = "_" + epochMillis + "_" + token;
+        int dotIndex = filename.lastIndexOf('.');
+        return dotIndex > 0
+                ? filename.substring(0, dotIndex) + suffix + filename.substring(dotIndex)
+                : filename + suffix;
+    }
+
+    static String extractOriginalFilename(String claimedFilename) {
+        String body = stripProcessingSuffix(claimedFilename);
+        int tokenDot = body.lastIndexOf('.');
+        int prevDot = tokenDot > 0 ? body.lastIndexOf('.', tokenDot - 1) : -1;
+        if (prevDot > 0) {
+            // Current format: <filename>.<epochMs>.<token>.processing
+            if (parsePlausibleEpochMillis(body.substring(prevDot + 1, tokenDot)).isPresent()) {
+                return body.substring(0, prevDot);
+            }
+            // Legacy format (rolling-upgrade compatibility): <filename>.<epochMs>.<instanceId>.<token>.processing
+            int timestampDot = body.lastIndexOf('.', prevDot - 1);
+            if (timestampDot > 0 && parsePlausibleEpochMillis(body.substring(timestampDot + 1, prevDot)).isPresent()) {
+                return body.substring(0, timestampDot);
+            }
+            return body.substring(0, prevDot);
+        }
+        return body;
+    }
+
+    static Optional<Instant> extractClaimTimestamp(SftpClient.DirEntry entry) {
+        if (entry == null || entry.getFilename() == null) {
+            return Optional.empty();
+        }
+        String body = stripProcessingSuffix(entry.getFilename());
+        int tokenDot = body.lastIndexOf('.');
+        int prevDot = tokenDot > 0 ? body.lastIndexOf('.', tokenDot - 1) : -1;
+        if (prevDot > 0) {
+            // Current format: <filename>.<epochMs>.<token>.processing
+            Optional<Long> currentEpochMs = parsePlausibleEpochMillis(body.substring(prevDot + 1, tokenDot));
+            if (currentEpochMs.isPresent()) {
+                return Optional.of(Instant.ofEpochMilli(currentEpochMs.get()));
+            }
+            // Legacy format: <filename>.<epochMs>.<instanceId>.<token>.processing
+            int timestampDot = body.lastIndexOf('.', prevDot - 1);
+            if (timestampDot > 0) {
+                Optional<Long> legacyEpochMs = parsePlausibleEpochMillis(body.substring(timestampDot + 1, prevDot));
+                if (legacyEpochMs.isPresent()) {
+                    return Optional.of(Instant.ofEpochMilli(legacyEpochMs.get()));
+                }
+            }
+        }
+        return extractModifyTime(entry);
+    }
+
+    static String buildErrorNote(ClaimedInterface claimed, String reason, Instant timestamp) {
+        String safeReason = sanitizeSingleLine(reason);
+        if (safeReason.isEmpty()) {
+            safeReason = "Unknown processing error";
+        }
+        return "timestamp=" + timestamp + "\n"
+                + "customer=" + sanitizeSingleLine(claimed.customer()) + "\n"
+                + "messageType=" + sanitizeSingleLine(claimed.messageType()) + "\n"
+                + "filename=" + sanitizeSingleLine(claimed.filename()) + "\n"
+                + "reason=" + safeReason + "\n";
+    }
+
+    static boolean isEligibleXmlFile(SftpClient.DirEntry entry, Instant cutoff) {
+        if (!isRegularFile(entry)) {
+            return false;
+        }
+        String filename = entry.getFilename();
+        if (!isSafeSegment(filename) || !filename.toLowerCase(Locale.ROOT).endsWith(XML_EXTENSION)) {
+            return false;
+        }
+        return extractModifyTime(entry).map(modified -> !modified.isAfter(cutoff)).orElse(false);
+    }
+
+    static boolean isStaleProcessingFile(SftpClient.DirEntry entry, Instant staleCutoff) {
+        if (!isRegularFile(entry)) {
+            return false;
+        }
+        String filename = entry.getFilename();
+        if (!isSafeSegment(filename) || !filename.endsWith(PROCESSING_SUFFIX)) {
+            return false;
+        }
+        return extractClaimTimestamp(entry).map(claimedAt -> !claimedAt.isAfter(staleCutoff)).orElse(false);
+    }
+
+    static boolean isSafeSegment(String segment) {
+        if (segment == null || segment.isBlank() || segment.startsWith(".") || !segment.equals(segment.trim())) {
+            return false;
+        }
+        for (int i = 0; i < segment.length(); i++) {
+            char ch = segment.charAt(i);
+            if (ch == '/' || ch == '\\' || ch < 0x20 || ch == 0x7F) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static boolean isDirectory(SftpClient.DirEntry entry) {
+        if (entry == null || entry.getAttributes() == null) {
+            return false;
+        }
+        SftpClient.Attributes attrs = entry.getAttributes();
+        return !attrs.isSymbolicLink()
+                && (attrs.isDirectory() || attrs.getType() == SftpConstants.SSH_FILEXFER_TYPE_DIRECTORY);
+    }
+
+    static boolean isRegularFile(SftpClient.DirEntry entry) {
+        if (entry == null || entry.getAttributes() == null) {
+            return false;
+        }
+        SftpClient.Attributes attrs = entry.getAttributes();
+        return !attrs.isSymbolicLink() && !isDirectory(entry);
+    }
+
+    static Optional<Instant> extractModifyTime(SftpClient.DirEntry entry) {
+        if (entry != null && entry.getAttributes() != null) {
+            FileTime modifyTime = entry.getAttributes().getModifyTime();
+            if (modifyTime != null) {
+                return Optional.of(modifyTime.toInstant());
+            }
+        }
+        return Optional.empty();
+    }
+
+    static boolean isMissingFileError(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (isDirectMissingCause(current)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    static boolean isAlreadyExistsError(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (isDirectAlreadyExistsCause(current)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    static String sanitizeSingleLine(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch == '\r' || ch == '\n' || ch == '\t') {
+                sb.append(' ');
+            } else if (ch >= 0x20 && ch != 0x7F) {
+                sb.append(ch);
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private static String stripProcessingSuffix(String claimedFilename) {
+        return claimedFilename.endsWith(PROCESSING_SUFFIX)
+                ? claimedFilename.substring(0, claimedFilename.length() - PROCESSING_SUFFIX.length())
+                : claimedFilename;
+    }
+
+    private static Optional<Long> parsePlausibleEpochMillis(String candidate) {
+        if (candidate == null || candidate.length() < 13) {
+            return Optional.empty();
+        }
+        for (int i = 0; i < candidate.length(); i++) {
+            if (!Character.isDigit(candidate.charAt(i))) {
+                return Optional.empty();
+            }
+        }
+        try {
+            long value = Long.parseLong(candidate);
+            return value >= MIN_CLAIM_EPOCH_MILLIS ? Optional.of(value) : Optional.empty();
+        } catch (NumberFormatException ex) {
+            return Optional.empty();
+        }
+    }
+
+    private static boolean isDirectMissingCause(Throwable cause) {
+        if (cause instanceof NoSuchFileException) {
+            return true;
+        }
+        if (cause instanceof SftpException sftpEx
+                && sftpEx.getStatus() == SftpConstants.SSH_FX_NO_SUCH_FILE) {
+            return true;
+        }
+        String message = cause.getMessage();
+        return message != null && message.toLowerCase(Locale.ROOT).contains("no such file");
+    }
+
+    private static boolean isDirectAlreadyExistsCause(Throwable cause) {
+        if (cause instanceof FileAlreadyExistsException) {
+            return true;
+        }
+        if (cause instanceof SftpException sftpEx) {
+            int status = sftpEx.getStatus();
+            return status == SftpConstants.SSH_FX_FILE_ALREADY_EXISTS || status == SftpConstants.SSH_FX_FAILURE;
+        }
+        return false;
+    }
+}

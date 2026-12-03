@@ -220,3 +220,28 @@ def test_pipeline_succeeds_when_output_dir_outside_root(tmp_path, monkeypatch):
     assert proposal.status is ProposalStatus.READY_FOR_REVIEW
     assert proposal.ai_status is None
 
+
+def test_watcher_ignores_lost_and_found_and_unreadable_directories(tmp_path):
+    incoming = tmp_path / 'incoming'
+    store = ProposalStore(tmp_path / 'storage')
+    _upload(incoming)
+    lost_found = incoming / 'lost+found'
+    lost_found.mkdir()
+    unreadable = incoming / 'restricted-dir'
+    unreadable.mkdir()
+    hidden = incoming / '.nfs0001'
+    hidden.mkdir()
+    lost_found.chmod(0o000)
+    unreadable.chmod(0o000)
+    try:
+        runner, calls = _runner(tmp_path, [])
+        watcher = IncomingWatcher(incoming, store, run=runner)
+        assert watcher.run_once() == 1
+        assert len(calls) == 1
+        [proposal] = store.list_proposals()
+        assert proposal.status is ProposalStatus.READY_FOR_REVIEW
+    finally:
+        lost_found.chmod(0o700)
+        unreadable.chmod(0o700)
+
+

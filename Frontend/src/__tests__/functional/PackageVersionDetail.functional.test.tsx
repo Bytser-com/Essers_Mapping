@@ -68,7 +68,7 @@ function answers(...responses: Array<VersionDetail | Error>) {
   })
 }
 
-// A path wraps after every "/" thanks to an invisible ​: leave it out to compare the text
+// A path wraps after every "/" thanks to an invisible zero-width space (U+200B): leave it out to compare the text
 function plain(text: string | null | undefined) {
   return (text ?? '').replaceAll('​', '')
 }

@@ -80,6 +80,10 @@ describe('PackageVersions', () => {
     expect(screen.getByRole('link', { name: 'Version Control' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'brevalis' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Versiegeschiedenis' })).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Zoek in versies' })).toHaveAttribute(
+      'placeholder',
+      'Waar ben je naar op zoek?...',
+    )
   })
 
   it('shows "Versies laden…" while the versions are loading', () => {
@@ -262,6 +266,102 @@ describe('PackageVersions', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('De versies konden niet geladen worden.')
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  describe('search functionality', () => {
+    it('filters versions by version name (case-insensitive)', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'V2')
+
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v2')
+    })
+
+    it('filters versions by "Actief" status', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'actief')
+
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v2')
+    })
+
+    it('filters versions by description (omschrijving)', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'toegevoegd')
+
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v2')
+    })
+
+    it('filters versions by date and by time', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, '12/11/2026')
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v3')
+
+      await userEvent.clear(searchInput)
+      await userEvent.type(searchInput, '09:30')
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v1')
+    })
+
+    it('filters versions by user (door)', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'Analist B')
+
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v2')
+    })
+
+    it('supports multi-token search across version, status, description, date, time and user', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'actief 10:00 analist b')
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v2')
+
+      await userEvent.clear(searchInput)
+      await userEvent.type(searchInput, '29/09/2026 eerste')
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v1')
+    })
+
+    it('shows empty search message when no versions match and restores rows when cleared', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'onbekend')
+
+      expect(screen.getByText('Geen versies gevonden die voldoen aan de zoekcriteria.')).toBeInTheDocument()
+
+      await userEvent.clear(searchInput)
+      expect(bodyRows()).toHaveLength(3)
+    })
   })
 
   it('"Openen" opens the page of that version', async () => {
