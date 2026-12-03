@@ -20,6 +20,7 @@ class SharedSftpConfigTest {
                     "sftp.shared.host=sftp-shared",
                     "sftp.shared.port=70000",
                     "sftp.shared.password=secret",
+                    "sftp.shared.known-hosts=classpath:application.properties",
                     "sftp.shared.packages-path=/Packages/");
 
     @Test
@@ -41,6 +42,8 @@ class SharedSftpConfigTest {
             assertEquals("sftp-shared", properties.host());
             assertEquals(SharedSftpProperties.DEFAULT_PORT, properties.port());
             assertEquals(SharedSftpProperties.DEFAULT_TIMEOUT_MS, properties.timeoutMs());
+            assertEquals(SharedSftpProperties.DEFAULT_CACHE_TTL_MS, properties.cacheTtlMs());
+            assertEquals("classpath:application.properties", properties.knownHosts());
             assertFalse(properties.toString().contains("secret"));
         });
     }

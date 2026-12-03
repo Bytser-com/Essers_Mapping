@@ -1,0 +1,72 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: essers-mapping-datacenter
+
+labels:
+  - includeSelectors: false
+    pairs:
+      environment: datacenter
+
+resources:
+  - ../../base
+  - hpa.yaml
+  - keda-scaledobject.yaml
+
+replicas:
+  - name: frontend
+    count: 3
+  - name: mapping-converter
+    count: 3
+  - name: mapping-proposal
+    count: 3
+  - name: version-control-backend
+    count: 3
+  - name: sftp-shared
+    count: 3
+  - name: runtime-backend
+    count: 3
+  - name: sftp-runtime
+    count: 3
+
+images:
+  - name: ghcr.io/bytser-com/essers_mapping/frontend
+    newTag: v1.0.0
+  - name: ghcr.io/bytser-com/essers_mapping/mapping-converter
+    newTag: v1.0.0
+  - name: ghcr.io/bytser-com/essers_mapping/mapping-proposal
+    newTag: v1.0.0
+  - name: ghcr.io/bytser-com/essers_mapping/version-control-backend
+    newTag: v1.0.0
+  - name: ghcr.io/bytser-com/essers_mapping/runtime-backend
+    newTag: v1.0.0
+
+configMapGenerator:
+  - name: common-config
+    behavior: merge
+    literals:
+      - ENVIRONMENT=production
+      - LOG_LEVEL=WARN
+      - SPRING_PROFILES_ACTIVE=production
+      # Datacenter high-throughput runtime configuration (1,000,000+ files/day)
+      - RUNTIME_WORKER_CONCURRENCY=16
+      - RUNTIME_POLLER_MAX_SCAN_ENTRIES=1000
+      - RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW=64
+      # Recover files stuck in processing/ (e.g. after a pod crash) after 5 min (or set 3600000 for 1h)
+      - RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS=300000
+      - RUNTIME_POLLER_SHUTDOWN_AWAIT_SECONDS=25
+      # Keep all processed files archived in UTC daily folders (`processed/YYYY-MM-DD/`)
+      - SFTP_RUNTIME_PROCESSED_MODE=DATE_PARTITIONED
+      - SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true
+      # Enforce SSH host key verification in enterprise datacenter (mount known_hosts Secret/ConfigMap)
+      - SFTP_ALLOW_UNKNOWN_KEYS=false
+
+patches:
+  - path: patches/resources-patch.yaml
+  - target:
+      kind: Namespace
+      name: essers-mapping
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: essers-mapping-datacenter

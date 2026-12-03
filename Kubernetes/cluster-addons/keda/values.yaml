@@ -1,0 +1,42 @@
+# ==============================================================================
+# KEDA (Kubernetes Event-Driven Autoscaling) HELM VALUES
+# Chart: kedacore/keda
+# Sized for the 8 vCPU / 8 GiB RAM MiniPC worker node while enabling
+# Prometheus backlog-driven autoscaling on `runtime_sftp_backlog_files`.
+# ==============================================================================
+operator:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+metricsServer:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+webhooks:
+  enabled: true
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+prometheus:
+  metricServer:
+    enabled: false
+  operator:
+    enabled: false

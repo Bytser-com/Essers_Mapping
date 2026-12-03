@@ -11,6 +11,7 @@ labels:
 resources:
   - ../../base
   - hpa.yaml
+  - keda-scaledobject.yaml
 
 # ==============================================================================
 # REPLICA SCALING (TESTING WITH +1 HOT SPARE)

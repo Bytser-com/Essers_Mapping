@@ -58,6 +58,15 @@ spec:
         app.kubernetes.io/tier: storage
         essers.io/zone: runtime
     spec:
+      # Spread SFTPGo replicas across physical datacenter nodes (ScheduleAnyway keeps single-node PoC compatible)
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: sftp-runtime
+              essers.io/zone: runtime
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -102,6 +111,19 @@ spec:
                 secretKeyRef:
                   name: sftp-runtime-credentials
                   key: SFTP_PASSWORD
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
           volumeMounts:
             - name: runtime-data
               mountPath: /srv/sftpgo
@@ -116,6 +138,9 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            - name: metrics
+              containerPort: 10000
+              protocol: TCP
           env:
             - name: SFTPGO_SFTPD__BINDINGS__0__PORT
               value: "2022"
@@ -129,15 +154,24 @@ spec:
               value: "/srv/sftpgo/config/loaddata.json"
             - name: SFTPGO_LOADDATA_MODE
               value: "0"
-            # Store SFTPGo SQLite DB & SSH host keys on the shared Longhorn RWX volume
+            # Use SFTPGo's lock-free in-memory data provider seeded from loaddata.json so
+            # 3-5 replicas never contend on a shared SQLite file over Longhorn RWX (NFS),
+            # while sharing identical SSH host keys on /srv/sftpgo/config.
             - name: SFTPGO_DATA_PROVIDER__DRIVER
-              value: "sqlite"
-            - name: SFTPGO_DATA_PROVIDER__NAME
-              value: "/srv/sftpgo/config/sftpgo.db"
+              value: "memory"
             - name: SFTPGO_DATA_PROVIDER__USERS_BASE_DIR
               value: "/srv/sftpgo/data"
             - name: SFTPGO_DATA_PROVIDER__BACKUP_PATH
               value: "/srv/sftpgo/backups"
+            # Raise per-host connection cap above SFTPGo's default (20) so scaled runtime-backend
+            # pods sharing a worker node NAT IP can open dedicated pooled SSH sessions freely.
+            - name: SFTPGO_COMMON__MAX_PER_HOST_CONNECTIONS
+              value: "200"
+            # Expose native SFTPGo Prometheus telemetry on port 10000 (/metrics)
+            - name: SFTPGO_TELEMETRY__BIND_PORT
+              value: "10000"
+            - name: SFTPGO_TELEMETRY__BIND_ADDRESS
+              value: "0.0.0.0"
             - name: SFTPGO_SFTPD__HOST_KEYS
               value: "/srv/sftpgo/config/id_rsa,/srv/sftpgo/config/id_ecdsa,/srv/sftpgo/config/id_ed25519"
             - name: SFTPGO_DEFAULT_ADMIN_USERNAME
@@ -205,6 +239,11 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+      protocol: TCP
+    # Internal Prometheus telemetry endpoint (scraped by Prometheus ServiceMonitor)
+    - name: metrics
+      port: 10000
+      targetPort: metrics
       protocol: TCP
   selector:
     app.kubernetes.io/name: sftp-runtime
