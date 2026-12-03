@@ -16,6 +16,20 @@ class ProposalStatus(StrEnum):
     RETURNED = 'RETURNED'                      # "Teruggestuurd"
 
 
+class StepStatus(StrEnum):
+    """Status of one step after approving a proposal: the AI review or the conversion
+    to a mapping package (story IT2627T06-63). The frontend shows the Dutch label."""
+    NOT_RUN = 'NOT_RUN'      # "Niet uitgevoerd"
+    RUNNING = 'RUNNING'      # "Bezig"
+    SUCCEEDED = 'SUCCEEDED'  # "Geslaagd"
+    FAILED = 'FAILED'        # "Mislukt"
+
+
+# Fields in proposal.json / metadata.json; a missing field means NOT_RUN.
+REVIEW_STATUS_FIELD = 'review_status'
+CONVERSION_STATUS_FIELD = 'conversion_status'
+
+
 # Version_Control writes this spelling after a reviewed Excel was uploaded again.
 LEGACY_IN_REVIEW = 'In review'
 

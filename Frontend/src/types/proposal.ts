@@ -13,6 +13,9 @@ export type AiReview = {
   checked_mappings?: number;
 };
 
+/** Status of the AI review or of the conversion after approving (story IT2627T06-63). */
+export type StepStatus = "NOT_RUN" | "RUNNING" | "SUCCEEDED" | "FAILED";
+
 export type Proposal = {
   klant: string;
   versie: number;
@@ -28,4 +31,6 @@ export type Proposal = {
   createdBy?: string | null;
   mappings: Mapping[];
   aiReview?: AiReview | null;
+  reviewStatus?: StepStatus;
+  conversionStatus?: StepStatus;
 };
