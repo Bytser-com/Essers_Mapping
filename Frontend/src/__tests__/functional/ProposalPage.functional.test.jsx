@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ProposalPage from '../../pages/ProposalPage'
@@ -207,5 +207,57 @@ describe('ProposalPage', () => {
         expect(screen.getByText('Conflict found in target fields')).toBeInTheDocument()
         expect(screen.getByText('Target field /Order/Id has multiple conflicting source paths')).toBeInTheDocument()
         expect(screen.getByText('Rule DIRECT is missing source path on row 3')).toBeInTheDocument()
+    })
+    describe('REVIEW card (story IT2627T06-63)', () => {
+        const reviewCard = () => within(screen.getByLabelText('Review'))
+
+        it('TC-63-01 shows "Niet uitgevoerd" twice for a proposal that was not submitted', () => {
+            // Arrange
+            useProposalStore.setState({ proposal: PROPOSAL })
+
+            // Act
+            renderPage()
+
+            // Assert
+            expect(reviewCard().getByText('AI-controle:', { exact: false })).toHaveTextContent('AI-controle: Niet uitgevoerd')
+            expect(reviewCard().getByText('Omzetting:', { exact: false })).toHaveTextContent('Omzetting: Niet uitgevoerd')
+        })
+
+        it('TC-63-02 shows the review running and the conversion not run yet', () => {
+            // Arrange
+            useProposalStore.setState({ proposal: { ...PROPOSAL, reviewStatus: 'RUNNING', conversionStatus: 'NOT_RUN' } })
+
+            // Act
+            renderPage()
+
+            // Assert
+            expect(reviewCard().getByText('AI-controle:', { exact: false })).toHaveTextContent('AI-controle: Bezig')
+            expect(reviewCard().getByText('Omzetting:', { exact: false })).toHaveTextContent('Omzetting: Niet uitgevoerd')
+        })
+
+        it('TC-63-03 shows a rejected review as "Mislukt" in red', () => {
+            // Arrange
+            useProposalStore.setState({ proposal: { ...PROPOSAL, reviewStatus: 'FAILED', conversionStatus: 'NOT_RUN' } })
+
+            // Act
+            renderPage()
+
+            // Assert
+            expect(reviewCard().getByText('Mislukt')).toHaveClass('text-red')
+            expect(reviewCard().getByText('Omzetting:', { exact: false })).toHaveTextContent('Omzetting: Niet uitgevoerd')
+        })
+
+        it('TC-63-04 shows a failed conversion after a successful review', () => {
+            // Arrange
+            useProposalStore.setState({ proposal: { ...PROPOSAL, reviewStatus: 'SUCCEEDED', conversionStatus: 'FAILED' } })
+
+            // Act
+            renderPage()
+
+            // Assert
+            expect(reviewCard().getByText('AI-controle:', { exact: false })).toHaveTextContent('AI-controle: Geslaagd')
+            expect(reviewCard().getByText('Omzetting:', { exact: false })).toHaveTextContent('Omzetting: Mislukt')
+            expect(reviewCard().getByText('Mislukt')).toHaveClass('text-red')
+        })
     })
 })

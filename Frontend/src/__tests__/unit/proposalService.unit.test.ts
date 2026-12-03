@@ -187,6 +187,34 @@ describe('proposalService', () => {
     })
   })
 
+  describe('review and conversion status (story IT2627T06-63)', () => {
+    const FILE_DATA = { version: 'v1', companyname: 'nouryon', status: 'AI_CHECKING_REVIEW', rows: [] }
+
+    it('TC-63-04 reads review_status and conversion_status from the file data', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, { ...FILE_DATA, review_status: 'SUCCEEDED', conversion_status: 'failed' }))
+
+      // Act
+      const proposal = await getProposal('nouryon', 'v1', 'inbound')
+
+      // Assert
+      expect(proposal.reviewStatus).toBe('SUCCEEDED')
+      expect(proposal.conversionStatus).toBe('FAILED')
+    })
+
+    it('TC-63-01 uses NOT_RUN when the file data has no status', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, FILE_DATA))
+
+      // Act
+      const proposal = await getProposal('nouryon', 'v1', 'inbound')
+
+      // Assert
+      expect(proposal.reviewStatus).toBe('NOT_RUN')
+      expect(proposal.conversionStatus).toBe('NOT_RUN')
+    })
+  })
+
   describe('getProposalFile', () => {
     it('requests the file of a company and version', async () => {
       // Arrange
