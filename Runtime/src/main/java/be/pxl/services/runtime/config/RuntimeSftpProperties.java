@@ -52,44 +52,58 @@ public record RuntimeSftpProperties(
 
     @ConstructorBinding
     public RuntimeSftpProperties {
-        if (host == null || host.isBlank()) {
-            host = DEFAULT_HOST;
-        }
+        host = defaultIfBlank(host, DEFAULT_HOST);
+        port = validatePort(port);
+        user = defaultIfBlank(user, DEFAULT_USER);
+        password = password == null ? "" : password;
+        remoteDir = defaultIfBlank(remoteDir, DEFAULT_REMOTE_DIR);
+        sessionWaitTimeoutMs = positiveLongOrDefault(
+                "session-wait-timeout-ms", sessionWaitTimeoutMs, DEFAULT_SESSION_WAIT_TIMEOUT_MS);
+        connectTimeoutMs = positiveIntOrDefault(
+                "connect-timeout-ms", connectTimeoutMs, DEFAULT_CONNECT_TIMEOUT_MS);
+        maxFileSizeBytes = positiveLongOrDefault(
+                "max-file-size-bytes", maxFileSizeBytes, DEFAULT_MAX_FILE_SIZE_BYTES);
+        processedMode = resolveProcessedMode(processedMode, partitionProcessedByDate);
+    }
+
+    private static String defaultIfBlank(String value, String fallback) {
+        return (value == null || value.isBlank()) ? fallback : value;
+    }
+
+    private static int validatePort(int port) {
         if (port <= 0 || port > MAX_PORT) {
             LOGGER.warn("Invalid sftp.runtime.port={} (expected 1..{}); falling back to {}",
                     port, MAX_PORT, DEFAULT_PORT);
-            port = DEFAULT_PORT;
+            return DEFAULT_PORT;
         }
-        if (user == null || user.isBlank()) {
-            user = DEFAULT_USER;
+        return port;
+    }
+
+    private static long positiveLongOrDefault(String propertyName, long value, long fallback) {
+        if (value <= 0) {
+            LOGGER.warn("Invalid sftp.runtime.{}={}; falling back to {}", propertyName, value, fallback);
+            return fallback;
         }
-        if (password == null) {
-            password = "";
+        return value;
+    }
+
+    private static int positiveIntOrDefault(String propertyName, int value, int fallback) {
+        if (value <= 0) {
+            LOGGER.warn("Invalid sftp.runtime.{}={}; falling back to {}", propertyName, value, fallback);
+            return fallback;
         }
-        if (remoteDir == null || remoteDir.isBlank()) {
-            remoteDir = DEFAULT_REMOTE_DIR;
+        return value;
+    }
+
+    private static ProcessedMode resolveProcessedMode(ProcessedMode mode, boolean partitionProcessedByDate) {
+        if (mode == null) {
+            return partitionProcessedByDate ? ProcessedMode.DATE_PARTITIONED : ProcessedMode.FLAT;
         }
-        if (sessionWaitTimeoutMs <= 0) {
-            LOGGER.warn("Invalid sftp.runtime.session-wait-timeout-ms={}; falling back to {}",
-                    sessionWaitTimeoutMs, DEFAULT_SESSION_WAIT_TIMEOUT_MS);
-            sessionWaitTimeoutMs = DEFAULT_SESSION_WAIT_TIMEOUT_MS;
-        }
-        if (connectTimeoutMs <= 0) {
-            LOGGER.warn("Invalid sftp.runtime.connect-timeout-ms={}; falling back to {}",
-                    connectTimeoutMs, DEFAULT_CONNECT_TIMEOUT_MS);
-            connectTimeoutMs = DEFAULT_CONNECT_TIMEOUT_MS;
-        }
-        if (maxFileSizeBytes <= 0) {
-            LOGGER.warn("Invalid sftp.runtime.max-file-size-bytes={}; falling back to {}",
-                    maxFileSizeBytes, DEFAULT_MAX_FILE_SIZE_BYTES);
-            maxFileSizeBytes = DEFAULT_MAX_FILE_SIZE_BYTES;
-        }
-        if (processedMode == null) {
-            processedMode = partitionProcessedByDate ? ProcessedMode.DATE_PARTITIONED : ProcessedMode.FLAT;
-        } else if (processedMode == ProcessedMode.FLAT && partitionProcessedByDate) {
+        if (mode == ProcessedMode.FLAT && partitionProcessedByDate) {
             // Preserve legacy SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true override
-            processedMode = ProcessedMode.DATE_PARTITIONED;
+            return ProcessedMode.DATE_PARTITIONED;
         }
+        return mode;
     }
 
     public RuntimeSftpProperties(

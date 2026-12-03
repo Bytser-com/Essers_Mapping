@@ -389,10 +389,10 @@ public class InterfacePoller implements SmartLifecycle {
             if (finalizeProcessed(claimed)) {
                 metrics.recordProcessed();
             }
-        } catch (SharedStorageException storageEx) {
-            // Transient sftp-shared failure: leave in processing/ for stale-claim recovery instead of error/.
+        } catch (SharedStorageException | RuntimeStorageException storageEx) {
+            // Transient SFTP failure (sftp-shared or downstream storage): leave in processing/ for stale-claim recovery instead of error/.
             metrics.recordStorageError();
-            LOGGER.warn("Transient shared SFTP error processing {} for customer {}; leaving in processing/ for recovery: {}",
+            LOGGER.warn("Transient SFTP error processing {} for customer {}; leaving in processing/ for recovery: {}",
                     claimed.claimedPath(), claimed.customer(), storageEx.getMessage());
         } catch (Exception ex) {
             LOGGER.error("Failed to process interface {} for customer {}: {}",
