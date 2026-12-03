@@ -18,12 +18,17 @@ module.exports = async function selectRelease({ github, context, core, env }) {
     });
     run = data.workflow_runs[0];
   }
-  // The inline CD job runs after its CI checks/gate; its enclosing workflow is still running.
-  const inline = run?.id === context.runId && run?.status === 'in_progress';
+  // The inline CD job runs after its CI checks/gate; GitHub may briefly report the
+  // enclosing run as queued/pending/waiting/requested while transitioning into CD.
+  const activeStatuses = new Set(['in_progress', 'queued', 'pending', 'waiting', 'requested']);
+  const inline = run?.id === context.runId && activeStatuses.has(run?.status) && run?.conclusion == null;
   if (!run || run.workflow_id !== workflow.id || !['push', 'workflow_dispatch'].includes(run.event) ||
       (!inline && run.conclusion !== 'success') || run.head_branch !== branch ||
       run.head_repository?.full_name !== repository) {
-    throw new Error('Refusing CD: a trusted successful CI run is required.');
+    const details = run
+      ? ` (id=${run.id}, workflow=${run.workflow_id}/${workflow.id}, event=${run.event}, status=${run.status}, conclusion=${run.conclusion}, branch=${run.head_branch}, repo=${run.head_repository?.full_name})`
+      : ' (no matching CI run found)';
+    throw new Error(`Refusing CD: a trusted successful CI run is required.${details}`);
   }
   if (run.head_sha !== ref.object.sha || (context.sha && context.sha !== ref.object.sha)) {
     core.setOutput('enabled', 'false');
