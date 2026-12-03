@@ -13,6 +13,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
+import org.apache.sshd.common.SshException;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.common.SftpConstants;
 import org.apache.sshd.sftp.common.SftpException;
@@ -61,7 +62,13 @@ class SftpRuntimeInterfaceStorageTest {
         session = mock(Session.class);
         when(template.execute(any())).thenAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> callback = invocation.getArgument(0);
-            return callback.doInSession(session);
+            try {
+                return callback.doInSession(session);
+            } catch (RuntimeException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                throw new IllegalStateException("Wrapped SFTP template error", ex);
+            }
         });
         storage = new SftpRuntimeInterfaceStorage(
                 template, "/Clients/", MAX_FILE_BYTES, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
@@ -581,6 +588,118 @@ class SftpRuntimeInterfaceStorageTest {
         assertThrows(RuntimeStorageException.class, () -> storage.deliverConvertedToProcessed(claimed, converted));
         verify(session).remove(org.mockito.ArgumentMatchers.argThat(path -> path.endsWith(".converted.tmp")));
         verify(session, never()).remove(claimed.claimedPath());
+    }
+
+    @Test
+    @DisplayName("deliverConvertedToProcessed cleans up partial temp file immediately when write fails")
+    void deliverConvertedToProcessedCleansPartialTempFileOnWriteFailure() throws Exception {
+        ClaimedInterface claimed = sampleClaimed();
+        byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        doThrow(new IOException("Disk quota exceeded"))
+                .when(session).write(any(InputStream.class), anyString());
+
+        assertThrows(RuntimeStorageException.class, () -> storage.deliverConvertedToProcessed(claimed, converted));
+
+        verify(session).remove(org.mockito.ArgumentMatchers.argThat(path -> path.endsWith(".converted.tmp")));
+        verify(session, never()).remove(claimed.claimedPath());
+    }
+
+    @Test
+    @DisplayName("deliverConvertedToProcessed preserves primary transport error when temp cleanup throws RuntimeException")
+    void deliverConvertedToProcessedPreservesPrimaryTransportErrorWhenCleanupThrowsRuntimeException() throws Exception {
+        ClaimedInterface claimed = sampleClaimed();
+        byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_1.xml")).thenReturn(false);
+
+        // First attempt: rename fails with recoverable transport error and cleanup throws RuntimeException.
+        // Second attempt (on fresh session): succeeds cleanly.
+        doThrow(new SshException("SSH channel died mid-rename"))
+                .doNothing()
+                .when(session).rename(anyString(), eq("/Clients/nouryon/outbound/processed/order_1.xml"));
+        doThrow(new IllegalStateException("Session already closed"))
+                .when(session).remove(org.mockito.ArgumentMatchers.argThat(path -> path.endsWith(".converted.tmp")));
+
+        String delivered = storage.deliverConvertedToProcessed(claimed, converted);
+
+        assertEquals("/Clients/nouryon/outbound/processed/order_1.xml", delivered);
+        verify(session, times(1)).dirty();
+        verify(session, times(2)).rename(anyString(), eq("/Clients/nouryon/outbound/processed/order_1.xml"));
+        verify(session).remove(claimed.claimedPath());
+    }
+
+    @Test
+    @DisplayName("deliverConvertedToProcessed succeeds without duplicate write when post-rename claim removal fails non-transitionally")
+    void deliverConvertedToProcessedToleratesClaimRemovalFailureWithoutDuplicateWrite() throws Exception {
+        ClaimedInterface claimed = sampleClaimed();
+        byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_1.xml")).thenReturn(false);
+        doThrow(new IllegalStateException("Unexpected removal wrapper"))
+                .when(session).remove(claimed.claimedPath());
+
+        String delivered = storage.deliverConvertedToProcessed(claimed, converted);
+
+        assertEquals("/Clients/nouryon/outbound/processed/order_1.xml", delivered);
+        verify(session, times(1)).write(any(InputStream.class), anyString());
+        verify(session, times(1)).rename(anyString(), eq("/Clients/nouryon/outbound/processed/order_1.xml"));
+        verify(session, never()).dirty();
+    }
+
+    @Test
+    @DisplayName("deliverConvertedToProcessed marks session dirty and retries claim removal on fresh session without duplicating write")
+    void deliverConvertedToProcessedRetriesClaimRemovalOnTransportErrorWithoutDuplicateWrite() throws Exception {
+        ClaimedInterface claimed = sampleClaimed();
+        byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_1.xml")).thenReturn(false);
+        when(session.remove(claimed.claimedPath()))
+                .thenThrow(new SshException("Connection reset after rename"))
+                .thenReturn(true);
+
+        String delivered = storage.deliverConvertedToProcessed(claimed, converted);
+
+        assertEquals("/Clients/nouryon/outbound/processed/order_1.xml", delivered);
+        verify(session, times(1)).write(any(InputStream.class), anyString());
+        verify(session, times(1)).rename(anyString(), eq("/Clients/nouryon/outbound/processed/order_1.xml"));
+        verify(session, times(1)).dirty();
+        verify(session, times(2)).remove(claimed.claimedPath());
+    }
+
+    @Test
+    @DisplayName("deliverConvertedToProcessed evicts stale processing/ cache and recreates directory on missing-file write error")
+    void deliverConvertedToProcessedEvictsStaleProcessingDirCacheOnWrite() throws Exception {
+        ClaimedInterface claimed1 = sampleClaimed();
+        ClaimedInterface claimed2 = new ClaimedInterface(
+                "nouryon", "outbound", "order_2.xml", "/Clients/nouryon/outbound",
+                "/Clients/nouryon/outbound/processing/order_2.xml." + FIXED_NOW.toEpochMilli() + ".654321.processing");
+        byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
+
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_1.xml")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_2.xml")).thenReturn(false);
+
+        // First delivery warms processing/ in verifiedDirectories cache
+        storage.deliverConvertedToProcessed(claimed1, converted);
+
+        // Second delivery: processing/ was removed externally -> write fails once with NO_SUCH_FILE, then succeeds
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(false);
+        doThrow(new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "No such file"))
+                .doNothing()
+                .when(session).write(any(InputStream.class),
+                        org.mockito.ArgumentMatchers.argThat(path -> path.contains("order_2.xml.")));
+
+        String delivered = storage.deliverConvertedToProcessed(claimed2, converted);
+
+        assertEquals("/Clients/nouryon/outbound/processed/order_2.xml", delivered);
+        verify(session).mkdir("/Clients/nouryon/outbound/processing");
+        verify(session, times(2)).write(any(InputStream.class),
+                org.mockito.ArgumentMatchers.argThat(path -> path.contains("order_2.xml.")));
     }
 
     @Test

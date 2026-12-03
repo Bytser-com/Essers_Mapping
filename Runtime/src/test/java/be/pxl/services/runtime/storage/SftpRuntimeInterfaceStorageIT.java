@@ -10,9 +10,17 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory;
 import org.apache.sshd.server.SshServer;
@@ -444,6 +452,98 @@ class SftpRuntimeInterfaceStorageIT {
         Optional<ClaimedInterface> claimed2 = storage.tryClaim(c2, "pod-1");
         assertTrue(claimed2.isPresent(), "tryClaim must recreate externally deleted processing/ and claim immediately");
         assertTrue(Files.exists(processingDir));
+    }
+
+    @Test
+    @DisplayName("Real SFTP concurrent deliverConvertedToProcessed with identical filename preserves all outputs without overwrite")
+    void realSftpConcurrentDeliverConvertedWithIdenticalFilenamePreservesAllOutputs() throws Exception {
+        Path processingDir = Files.createDirectories(sftpHome.resolve("Clients/nouryon/inbound/processing"));
+        int workers = 4;
+        long claimEpoch = testClock.instant().toEpochMilli();
+        List<ClaimedInterface> claims = new ArrayList<>(workers);
+        Set<String> expectedPayloads = new HashSet<>();
+
+        for (int i = 0; i < workers; i++) {
+            String claimName = "order_race.xml." + claimEpoch + ".00000" + i + ".processing";
+            Files.writeString(processingDir.resolve(claimName), "<RAW id=\"" + i + "\"/>", StandardCharsets.UTF_8);
+            claims.add(new ClaimedInterface(
+                    "nouryon", "inbound", "order_race.xml", "/Clients/nouryon/inbound",
+                    "/Clients/nouryon/inbound/processing/" + claimName));
+            expectedPayloads.add("<CONVERTED id=\"" + i + "\"/>");
+        }
+
+        ExecutorService pool = Executors.newFixedThreadPool(workers);
+        CountDownLatch ready = new CountDownLatch(workers);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<String>> futures = new ArrayList<>(workers);
+            for (int i = 0; i < workers; i++) {
+                final int idx = i;
+                final ClaimedInterface claim = claims.get(idx);
+                final byte[] payload = ("<CONVERTED id=\"" + idx + "\"/>").getBytes(StandardCharsets.UTF_8);
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    assertTrue(start.await(5, TimeUnit.SECONDS));
+                    return storage.deliverConvertedToProcessed(claim, payload);
+                }));
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            Set<String> deliveredPaths = new HashSet<>();
+            for (Future<String> future : futures) {
+                deliveredPaths.add(future.get(15, TimeUnit.SECONDS));
+            }
+            assertEquals(workers, deliveredPaths.size(),
+                    "Every concurrent delivery with identical filename must receive a distinct processed path");
+        } finally {
+            pool.shutdown();
+            assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
+        }
+
+        Path processedDir = sftpHome.resolve("Clients/nouryon/inbound/processed");
+        Set<String> actualPayloads = new HashSet<>();
+        try (var processedFiles = Files.list(processedDir)) {
+            for (Path file : processedFiles.toList()) {
+                actualPayloads.add(Files.readString(file, StandardCharsets.UTF_8));
+            }
+        }
+        assertEquals(expectedPayloads, actualPayloads,
+                "All concurrent converted XML payloads must be preserved without overwriting");
+        try (var remainingProcessing = Files.list(processingDir)) {
+            assertEquals(0L, remainingProcessing.count(), "All original claims and temp files must be cleaned up");
+        }
+    }
+
+    @Test
+    @DisplayName("Real SFTP deliverConvertedToProcessed self-heals when processing/ is deleted externally while cached")
+    void realSftpDeliverConvertedSelfHealsWhenProcessingDirDeletedExternally() throws Exception {
+        Path incomingDir = Files.createDirectories(sftpHome.resolve("Clients/nouryon/inbound/incoming"));
+        Instant oldTime = testClock.instant().minus(Duration.ofSeconds(30));
+
+        Path first = incomingDir.resolve("warm.xml");
+        Files.writeString(first, "<RAW>warm</RAW>", StandardCharsets.UTF_8);
+        Files.setLastModifiedTime(first, FileTime.from(oldTime));
+
+        ClaimedInterface claim1 = storage.tryClaim(storage.listReadyIncoming(Duration.ofSeconds(3)).get(0), "pod-1")
+                .orElseThrow();
+        storage.deliverConvertedToProcessed(claim1, "<CONVERTED>warm</CONVERTED>".getBytes(StandardCharsets.UTF_8));
+
+        // Externally remove processing/ while verifiedDirectories cache is warm
+        Path processingDir = sftpHome.resolve("Clients/nouryon/inbound/processing");
+        Files.delete(processingDir);
+        assertFalse(Files.exists(processingDir));
+
+        ClaimedInterface claim2 = new ClaimedInterface(
+                "nouryon", "inbound", "healed.xml", "/Clients/nouryon/inbound",
+                "/Clients/nouryon/inbound/processing/healed.xml." + testClock.instant().toEpochMilli() + ".abcdef.processing");
+        String delivered = storage.deliverConvertedToProcessed(
+                claim2, "<CONVERTED>healed</CONVERTED>".getBytes(StandardCharsets.UTF_8));
+
+        assertEquals("/Clients/nouryon/inbound/processed/healed.xml", delivered);
+        assertTrue(Files.exists(processingDir));
+        assertEquals("<CONVERTED>healed</CONVERTED>", Files.readString(
+                sftpHome.resolve("Clients/nouryon/inbound/processed/healed.xml"), StandardCharsets.UTF_8));
     }
 
     private static final class MutableClock extends Clock {
