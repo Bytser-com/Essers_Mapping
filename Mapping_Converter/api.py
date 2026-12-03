@@ -20,7 +20,7 @@ frontend, which proxies /api/converter/*.
 from __future__ import annotations
 
 import logging
-import re
+import string
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,7 +38,7 @@ logging.basicConfig(
 )
 
 logger = logging.getLogger(__name__)
-_SAFE_PREFIX_RE = re.compile(r"^/(?:[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)$")
+_SAFE_PREFIX_CHARS = frozenset(string.ascii_letters + string.digits + "_-")
 
 
 class _ForwardedPrefixMiddleware:
@@ -50,7 +50,7 @@ class _ForwardedPrefixMiddleware:
     async def __call__(self, scope, receive, send):
         if scope.get("type") == "http":
             prefix = dict(scope.get("headers", ())).get(b"x-forwarded-prefix", b"").decode("latin-1").strip().rstrip("/")
-            if _SAFE_PREFIX_RE.match(prefix):
+            if prefix.startswith("/") and all(seg and set(seg) <= _SAFE_PREFIX_CHARS for seg in prefix[1:].split("/")):
                 scope = {**scope, "root_path": prefix}
         await self.app(scope, receive, send)
 
