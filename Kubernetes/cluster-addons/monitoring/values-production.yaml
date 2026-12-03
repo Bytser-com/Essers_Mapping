@@ -58,6 +58,9 @@ prometheusOperator:
 grafana:
   enabled: true
   replicas: 1
+  # Detach the ReadWriteOnce Longhorn PVC before starting replacement pods on Helm upgrades
+  deploymentStrategy:
+    type: Recreate
   serviceMonitor:
     relabelings:
       - targetLabel: cluster
@@ -125,14 +128,24 @@ grafana:
     finalizers:
       - kubernetes.io/pvc-protection
 
-  # Production resource allocation tuned for 8 vCPU / 8 GiB RAM MiniPC worker
+  # Production resource allocation tuned for Grafana 13.3 + embedded grafana-apiserver
   resources:
     requests:
       cpu: 100m
-      memory: 192Mi
+      memory: 256Mi
     limits:
-      cpu: 400m
-      memory: 512Mi
+      cpu: 1000m
+      memory: 768Mi
+
+  # Avoid false 503s from 1s readiness timeout during Go GC pauses or SQLite writes
+  readinessProbe:
+    httpGet:
+      path: /api/health
+      port: 3000
+    initialDelaySeconds: 15
+    timeoutSeconds: 5
+    periodSeconds: 15
+    failureThreshold: 5
 
   # Automatic Dashboards & Datasources discovery via GitOps ConfigMaps
   sidecar:
@@ -164,6 +177,7 @@ grafana:
     analytics:
       reporting_enabled: false
       check_for_updates: false
+      check_for_plugin_updates: false
     security:
       cookie_secure: true
       cookie_samesite: lax
