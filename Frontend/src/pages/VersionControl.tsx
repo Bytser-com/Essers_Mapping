@@ -116,7 +116,7 @@ export default function VersionControl() {
       </header>
 
       {/* Search on customer name: implemented in user story 159 */}
-      <label className="flex w-120 items-center gap-2.5 rounded-small border border-line-grey bg-white px-3.5 py-[11px]">
+      <label className="flex w-120 items-center gap-2.5 rounded-small border border-line-grey bg-white px-3.5 py-2.75">
         <img src={iconSearch} alt="" width={18} height={18} />
         <input
           type="search"
@@ -137,7 +137,7 @@ export default function VersionControl() {
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-[13px] text-[13px]"
+          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-3.25 text-[13px]"
         >
           <span>De mapping packages konden niet geladen worden.</span>
           <button type="button" className="btn" onClick={() => void fetchPackages()}>

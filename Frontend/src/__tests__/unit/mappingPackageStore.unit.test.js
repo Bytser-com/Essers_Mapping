@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useMappingPackageStore } from '../../stores/mappingPackageStore'
-import { fetchPackages, fetchPackageVersions, setActivePackage } from '../../services/mappingPackageOverviewService'
+import { fetchPackages, fetchPackageVersions, fetchVersionChanges, setActivePackage } from '../../services/mappingPackageOverviewService'
 
 vi.mock('../../services/mappingPackageOverviewService')
 
@@ -16,9 +16,30 @@ const VERSIONS = [
     { version: 'v1', createdAt: '2026-09-29T09:30:00Z', createdBy: 'analist_a', description: 'Eerste versie', isActive: false },
 ]
 
+// One version with its changes compared to the previous version (user story 62)
+const VERSION_DETAIL = {
+    version: 'v3',
+    isActive: false,
+    createdAt: '2026-11-12T10:00:00',
+    createdBy: 'analist_a',
+    description: '2 mappings gewijzigd',
+    previousVersion: 'v2',
+    changes: [
+        { mapping: 'Order/Klant/Naam', oldValue: '/order/customer/name', newValue: '/order/client/name' },
+        { mapping: 'Order/Referentie', oldValue: null, newValue: '/order/reference' },
+    ],
+}
+
 describe('mappingPackageStore', () => {
     beforeEach(() => {
-        useMappingPackageStore.setState({ packages: null, loading: false, error: null })
+        useMappingPackageStore.setState({
+            packages: null,
+            loading: false,
+            error: null,
+            versionDetail: null,
+            versionDetailLoading: false,
+            versionDetailError: null,
+        })
         vi.clearAllMocks()
     })
 
@@ -279,5 +300,150 @@ describe('mappingPackageStore', () => {
         const updated = state.packages.find((p) => p.company === 'nouryon' && p.packageType === 'inbound')
         expect(updated.activeVersion).toBe('v1')
         expect(updated.activeUpdatedBy).toBe('analist_test')
+    })
+
+    //----
+
+    it('fetchVersionDetail stores the version with its changes', async () => {
+        // Arrange
+        fetchVersionChanges.mockResolvedValue(VERSION_DETAIL)
+
+        // Act
+        await useMappingPackageStore.getState().fetchVersionDetail('brevalis', 'inbound', 'v3')
+
+        // Assert
+        const state = useMappingPackageStore.getState()
+        expect(state.versionDetail).toEqual(VERSION_DETAIL)
+        expect(state.versionDetailLoading).toBe(false)
+        expect(state.versionDetailError).toBeNull()
+    })
+
+    it('fetchVersionDetail asks the service for the company, package type and version', async () => {
+        // Arrange
+        fetchVersionChanges.mockResolvedValue(VERSION_DETAIL)
+
+        // Act
+        await useMappingPackageStore.getState().fetchVersionDetail('brevalis', 'inbound', 'v3')
+
+        // Assert
+        expect(fetchVersionChanges).toHaveBeenCalledTimes(1)
+        expect(fetchVersionChanges).toHaveBeenCalledWith('brevalis', 'inbound', 'v3')
+    })
+
+    it('sets versionDetailLoading while fetching', async () => {
+        // Arrange
+        fetchVersionChanges.mockResolvedValue(VERSION_DETAIL)
+
+        // Act
+        const promise = useMappingPackageStore.getState().fetchVersionDetail('brevalis', 'inbound', 'v3')
+
+        // Assert
+        expect(useMappingPackageStore.getState().versionDetailLoading).toBe(true)
+
+        await promise
+        expect(useMappingPackageStore.getState().versionDetailLoading).toBe(false)
+    })
+
+    it('clears the previous versionDetailError when fetching again', async () => {
+        // Arrange
+        useMappingPackageStore.setState({ versionDetailError: 'down' })
+        fetchVersionChanges.mockResolvedValue(VERSION_DETAIL)
+
+        // Act
+        const promise = useMappingPackageStore.getState().fetchVersionDetail('brevalis', 'inbound', 'v3')
+
+        // Assert
+        expect(useMappingPackageStore.getState().versionDetailError).toBeNull()
+
+        await promise
+    })
+
+    it('clears the previous version as soon as another version starts loading', async () => {
+        // Arrange
+        useMappingPackageStore.setState({ versionDetail: { ...VERSION_DETAIL, version: 'v2' } })
+        fetchVersionChanges.mockResolvedValue(VERSION_DETAIL)
+
+        // Act
+        const promise = useMappingPackageStore.getState().fetchVersionDetail('brevalis', 'inbound', 'v3')
+
+        // Assert
+        expect(useMappingPackageStore.getState().versionDetail).toBeNull()
+
+        await promise
+        expect(useMappingPackageStore.getState().versionDetail).toEqual(VERSION_DETAIL)
+    })
+
+    it('stores the versionDetailError when fetching fails', async () => {
+        // Arrange
+        fetchVersionChanges.mockRejectedValue(new Error('Loading version changes failed (HTTP 502)'))
+
+        // Act
+        await useMappingPackageStore.getState().fetchVersionDetail('brevalis', 'inbound', 'v3')
+
+        // Assert
+        const state = useMappingPackageStore.getState()
+        expect(state.versionDetail).toBeNull()
+        expect(state.versionDetailLoading).toBe(false)
+        expect(state.versionDetailError).toBe('Loading version changes failed (HTTP 502)')
+    })
+
+    it('does not show the version that was shown before when fetching fails', async () => {
+        // Arrange
+        useMappingPackageStore.setState({ versionDetail: VERSION_DETAIL })
+        fetchVersionChanges.mockRejectedValue(new Error('down'))
+
+        // Act
+        await useMappingPackageStore.getState().fetchVersionDetail('brevalis', 'inbound', 'v2')
+
+        // Assert
+        const state = useMappingPackageStore.getState()
+        expect(state.versionDetail).toBeNull()
+        expect(state.versionDetailError).toBe('down')
+    })
+
+    it('shows a general versionDetailError when the failure is not an Error', async () => {
+        // Arrange
+        fetchVersionChanges.mockRejectedValue('broken')
+
+        // Act
+        await useMappingPackageStore.getState().fetchVersionDetail('brevalis', 'inbound', 'v3')
+
+        // Assert
+        const state = useMappingPackageStore.getState()
+        expect(state.versionDetailError).toBe('Onbekende fout')
+        expect(state.versionDetailLoading).toBe(false)
+    })
+
+    it('does not touch the overview or the version history when fetching a version', async () => {
+        // Arrange
+        useMappingPackageStore.setState({ packages: PACKAGES, versions: VERSIONS, versionsError: null })
+        fetchVersionChanges.mockResolvedValue(VERSION_DETAIL)
+
+        // Act
+        await useMappingPackageStore.getState().fetchVersionDetail('brevalis', 'inbound', 'v3')
+
+        // Assert
+        const state = useMappingPackageStore.getState()
+        expect(state.packages).toEqual(PACKAGES)
+        expect(state.versions).toEqual(VERSIONS)
+        expect(state.versionsError).toBeNull()
+        expect(fetchPackages).not.toHaveBeenCalled()
+        expect(fetchPackageVersions).not.toHaveBeenCalled()
+    })
+
+    it('does not touch the overview or the version history when fetching a version fails', async () => {
+        // Arrange
+        useMappingPackageStore.setState({ packages: PACKAGES, versions: VERSIONS, error: null, versionsError: null })
+        fetchVersionChanges.mockRejectedValue(new Error('down'))
+
+        // Act
+        await useMappingPackageStore.getState().fetchVersionDetail('brevalis', 'inbound', 'v3')
+
+        // Assert
+        const state = useMappingPackageStore.getState()
+        expect(state.packages).toEqual(PACKAGES)
+        expect(state.versions).toEqual(VERSIONS)
+        expect(state.error).toBeNull()
+        expect(state.versionsError).toBeNull()
     })
 })

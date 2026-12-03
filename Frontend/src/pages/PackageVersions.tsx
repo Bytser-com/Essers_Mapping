@@ -71,7 +71,7 @@ export default function PackageVersions() {
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-[13px] text-[13px]"
+          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-3.25 text-[13px]"
         >
           <span>De versies konden niet geladen worden.</span>
           <button
@@ -115,7 +115,7 @@ export default function PackageVersions() {
                       <span className="font-semibold">{version.version}</span>
                     )}
                   </td>
-                  <td className={`${DESCRIPTION_CELL} ${BODY_CELL} whitespace-normal break-words`}>
+                  <td className={`${DESCRIPTION_CELL} ${BODY_CELL} whitespace-normal wrap-break-word`}>
                     {version.description || '—'}
                   </td>
                   <td className={`${DATE_CELL} ${BODY_CELL}`}>

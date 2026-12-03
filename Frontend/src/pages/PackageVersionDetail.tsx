@@ -55,7 +55,7 @@ function sharedCharacters(text: string, other: string) {
 }
 
 // A path with the characters that differ from the other version highlighted; wraps after a "/"
-function HighlightedPath({ path, otherPath, highlight }: { path: string; otherPath: string | null; highlight: string }) {
+function HighlightedPath({ path, otherPath, highlight }: Readonly<{ path: string; otherPath: string | null; highlight: string }>) {
     //const { start, end } = otherPath ? sharedCharacters(path, otherPath) : { start: path.length, end: 0 }
     // Without a value in the other version the whole path is new or removed
 const { start, end } = otherPath ? sharedCharacters(path, otherPath) : { start: 0, end: 0 }
@@ -117,7 +117,7 @@ export default function PackageVersionDetail() {
             {error && (
                 <div
                     role="alert"
-                    className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-[13px] text-[13px]"
+                    className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-3.25 text-[13px]"
                 >
                     <span>De versie kon niet geladen worden.</span>
                     <button
@@ -134,7 +134,7 @@ export default function PackageVersionDetail() {
                 <>
                     <section className="rounded-medium border border-line-grey bg-white px-4 py-3.5">
                         <p className="m-0 text-xs text-grey">Omschrijving van de wijziging</p>
-                        <p className="m-0 mt-1.5 whitespace-normal break-words text-[13px] text-anthracite">
+                        <p className="m-0 mt-1.5 whitespace-normal wrap-break-word text-[13px] text-anthracite">
                             {detail.description || EMPTY}
                         </p>
                     </section>

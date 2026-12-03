@@ -585,7 +585,6 @@ class SftpPackageStorageServiceTest {
     }
 
     // Runs the session callback of template.execute on the given session and returns the bytes written to it
-    @SuppressWarnings("unchecked")
     private byte[][] runWritesOn(Session<SftpClient.DirEntry> session) throws IOException {
         byte[][] written = new byte[1][];
         doAnswer(inv -> {

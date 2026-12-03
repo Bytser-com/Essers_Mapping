@@ -13,7 +13,6 @@ import java.util.Map;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.integration.file.remote.session.Session;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
@@ -40,6 +39,8 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
     private static final Logger LOGGER = LoggerFactory.getLogger(SftpMappingPackageStorage.class);
     private static final String PACKAGE_FILENAME = "MPackage.json";
     private static final String ACTIVE_FILENAME = "active.json";
+    // SFTP paths always use '/', whatever OS this service runs on (so not File.separator)
+    private static final String REMOTE_SEPARATOR = "/";
     private static final int MAX_PACKAGE_BYTES = 10 * 1024 * 1024;
     private static final int MAX_ACTIVE_BYTES = 1024 * 1024;
 
@@ -52,7 +53,6 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
     private final String packagesRoot;
     private final ObjectMapper objectMapper;
 
-    @Autowired
     public SftpMappingPackageStorage(
             @Qualifier(SharedSftpConfig.SHARED_SFTP_TEMPLATE) SftpRemoteFileTemplate sftpTemplate,
             SharedSftpProperties sftpProperties,
@@ -91,13 +91,13 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
         if (customerFolder == null) {
             throw new MappingPackageNotFoundException("No mapping packages found for customer '" + customer + "'");
         }
-        String customerPath = packagesRoot + "/" + customerFolder;
+        String customerPath = remotePath(packagesRoot, customerFolder);
         ActivePackageInfo activeInfo = readActivePackages(session, customerPath).get(type);
 
         // Fast path: the version in active.json, without scanning all version folders
         if (activeInfo != null) {
             String versionFolder = findSubdirectory(session, customerPath, activeInfo.version().trim());
-            String packagePath = versionFolder == null ? null : findPackageFile(session, customerPath + "/" + versionFolder, type);
+            String packagePath = versionFolder == null ? null : findPackageFile(session, remotePath(customerPath, versionFolder), type);
             if (packagePath != null) {
                 return toActivePackage(customerFolder, type, versionFolder, activeInfo, readMappingPackage(session, packagePath));
             }
@@ -109,7 +109,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
         List<String> versions = listSubdirectories(session, customerPath);
         versions.sort(NEWEST_VERSION_FIRST);
         for (String version : versions) {
-            String packagePath = findPackageFile(session, customerPath + "/" + version, type);
+            String packagePath = findPackageFile(session, remotePath(customerPath, version), type);
             if (packagePath != null) {
                 return toActivePackage(customerFolder, type, version, null, readMappingPackage(session, packagePath));
             }
@@ -135,10 +135,10 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
         if (typeFolder == null) {
             return null;
         }
-        String typePath = versionPath + "/" + typeFolder;
+        String typePath = remotePath(versionPath, typeFolder);
         for (SftpClient.DirEntry entry : listEntries(session, typePath)) {
             if (PACKAGE_FILENAME.equalsIgnoreCase(entry.getFilename()) && isRegularFile(entry)) {
-                return typePath + "/" + entry.getFilename();
+                return remotePath(typePath, entry.getFilename());
             }
         }
         return null;
@@ -147,7 +147,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
     // Reads active.json as "type -> active version". SFTP errors are thrown; a broken file or entry is skipped.
     private Map<String, ActivePackageInfo> readActivePackages(Session<SftpClient.DirEntry> session, String customerPath)
             throws IOException {
-        String activePath = customerPath + "/" + ACTIVE_FILENAME;
+        String activePath = remotePath(customerPath, ACTIVE_FILENAME);
         Map<String, ActivePackageInfo> result = new HashMap<>();
         if (!session.exists(activePath)) {
             return result;
@@ -165,7 +165,8 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
             return result;
         }
         // Some files wrap the types in a "types" block; Version_Control accepts both
-        JsonNode types = root.has("types") && root.get("types").isObject() ? root.get("types") : root;
+        JsonNode typesBlock = root.get("types");
+        JsonNode types = typesBlock != null && typesBlock.isObject() ? typesBlock : root;
         for (var entry : types.properties()) {
             try {
                 ActivePackageInfo info = objectMapper.treeToValue(entry.getValue(), ActivePackageInfo.class);
@@ -266,10 +267,14 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
     // "/Packages/" and "/Packages" give the same root, so paths never get a double slash
     private static String normalizeRoot(String root) {
         String trimmed = root.trim();
-        while (trimmed.length() > 1 && trimmed.endsWith("/")) {
+        while (trimmed.length() > 1 && trimmed.endsWith(REMOTE_SEPARATOR)) {
             trimmed = trimmed.substring(0, trimmed.length() - 1);
         }
-        return "/".equals(trimmed) ? "" : trimmed;
+        return REMOTE_SEPARATOR.equals(trimmed) ? "" : trimmed;
+    }
+
+    private static String remotePath(String parent, String child) {
+        return parent + REMOTE_SEPARATOR + child;
     }
 
     // The value becomes a folder name on SFTP, so it may not contain path or control characters
