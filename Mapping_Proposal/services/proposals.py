@@ -181,11 +181,12 @@ class ProposalStore:
     def get_latest_package_version(
         self,
         customer: str,
+        proposal_type: str | None = None,
         session: StorageSession | None = None,
     ) -> int | None:
-        """Find the latest package version number for this customer in /Packages, if any.
+        """Find the latest package version number for this customer (and type) in /Packages, if any.
 
-        Returns None if the customer has no packages or packages storage is unavailable.
+        Returns None if the customer has no matching packages or packages storage is unavailable.
         """
         customer = customer.strip()
         if not customer:
@@ -195,7 +196,7 @@ class ProposalStore:
         if self._packages_storage is not None:
             try:
                 with self._packages_storage.session() as s:
-                    return self._find_max_package_version_in_session(s, customer)
+                    return self._find_max_package_version_in_session(s, customer, proposal_type=proposal_type)
             except Exception as e:
                 logger.warning('Failed to query configured packages storage for %r: %s', customer, e)
                 return None
@@ -207,7 +208,7 @@ class ProposalStore:
             from .storage import _SftpSession
             try:
                 pkg_session = _SftpSession(session.client, pkg_root)
-                return self._find_max_package_version_in_session(pkg_session, customer)
+                return self._find_max_package_version_in_session(pkg_session, customer, proposal_type=proposal_type)
             except Exception as e:
                 logger.warning('Failed to check packages on SFTP for %r: %s', customer, e)
                 return None
@@ -226,7 +227,7 @@ class ProposalStore:
                 if pkg_dir.is_dir():
                     try:
                         with LocalStorage(pkg_dir).session() as s:
-                            return self._find_max_package_version_in_session(s, customer)
+                            return self._find_max_package_version_in_session(s, customer, proposal_type=proposal_type)
                     except Exception as e:
                         logger.warning('Failed to check local packages for %r: %s', customer, e)
                         return None
@@ -237,14 +238,19 @@ class ProposalStore:
         if pkg_store is not None:
             try:
                 with pkg_store.session() as s:
-                    return self._find_max_package_version_in_session(s, customer)
+                    return self._find_max_package_version_in_session(s, customer, proposal_type=proposal_type)
             except Exception as e:
                 logger.warning('Failed to query fallback packages storage for %r: %s', customer, e)
                 return None
 
         return None
 
-    def _find_max_package_version_in_session(self, s: StorageSession, customer: str) -> int | None:
+    def _find_max_package_version_in_session(
+        self,
+        s: StorageSession,
+        customer: str,
+        proposal_type: str | None = None,
+    ) -> int | None:
         target_name = customer.strip().lower()
         target_slug = customer_folder_name(customer).lower()
         try:
@@ -270,21 +276,51 @@ class ProposalStore:
         except Exception:
             return None
 
-        versions = [
-            int(m.group(1))
-            for name in version_dirs
-            if (m := re.match(r'^[vV](\d+)$', name))
-        ]
+        target_type = proposal_type_folder_name(proposal_type) if proposal_type and proposal_type.strip() else None
+        versions: list[int] = []
+        for name in version_dirs:
+            match = re.match(r'^[vV](\d+)$', name)
+            if not match:
+                continue
+            ver_num = int(match.group(1))
+            if target_type is not None:
+                type_subdirs = s.list_dirs(f'{matched_dir}/{name}')
+                if type_subdirs:
+                    if not any(proposal_type_folder_name(t) == target_type for t in type_subdirs):
+                        continue
+            versions.append(ver_num)
         return max(versions) if versions else None
+
+    def _resolve_customer_dir(self, s: StorageSession, customer: str) -> str | None:
+        customer_slug = customer_folder_name(customer)
+        if s.exists(customer_slug):
+            return customer_slug
+        for existing in s.list_dirs(''):
+            if existing.lower() == customer_slug.lower() or customer_folder_name(existing) == customer_slug:
+                return existing
+        return None
+
+    def _matching_type_proposals(
+        self,
+        proposals: list[ProposalSummary],
+        proposal_type: str,
+    ) -> list[ProposalSummary]:
+        target_type = proposal_type_folder_name(proposal_type)
+        return [
+            p for p in proposals
+            if p.proposal_type and proposal_type_folder_name(p.proposal_type) == target_type
+        ]
 
     # -- Writing (used by the AI run, see services/proposal_runner.py) -----------------
 
     def create_proposal(self, customer: str, proposal_type: str = 'inbound', created_by: str = 'Analist A') -> ProposalRef:
         """Create the next version and proposal type folder for this customer with status 'AI is generating'.
 
-        The overview shows the new row immediately, while the AI is still working.
-        If the customer exists in /Packages, the proposal starts at latest package version + 1.
-        Otherwise it starts at v1.
+        Versioning is tracked per (customer, proposal_type):
+        - If the latest proposal for this customer + type failed (ai_status == FAILED), that version
+          number is reused and overwritten in place (story IT2627T06-157).
+        - Otherwise, it starts at max(existing proposals of this type, latest package of this type) + 1
+          (story IT2627T06-188).
         """
         customer = customer.strip()
         if not customer:
@@ -293,21 +329,60 @@ class ProposalStore:
             raise ValueError('proposal type is empty')
         prop_type = str(proposal_type).strip().lower()
         type_dir = proposal_type_folder_name(prop_type)
-        customer_dir = customer_folder_name(customer)
+        default_customer_dir = customer_folder_name(customer)
         with self.storage.session() as s:
-            latest_pkg = self.get_latest_package_version(customer, session=s)
+            customer_dir = self._resolve_customer_dir(s, customer) or default_customer_dir
+            all_existing = self._read_customer(s, customer_dir) if s.exists(customer_dir) else []
+            same_type = self._matching_type_proposals(all_existing, prop_type)
+
+            # Reuse version number when the latest attempt for this customer + type failed
+            if same_type:
+                latest_same_type = max(same_type, key=lambda p: p.version)
+                if latest_same_type.ai_status is AiStatus.FAILED:
+                    version = latest_same_type.version
+                    folder = f'{customer_dir}/v{version}/{type_dir}'
+                    s.make_dirs(folder)
+                    if hasattr(s, 'list_files') and hasattr(s, 'remove_file'):
+                        for fname in s.list_files(folder):
+                            if fname != METADATA_FILE:
+                                s.remove_file(f'{folder}/{fname}')
+                    now = datetime.now(UTC).isoformat(timespec='seconds')
+                    _write_metadata(s, folder, {
+                        'customer': customer,
+                        'company': customer,
+                        'version': f'v{version}',
+                        'proposal_type': prop_type,
+                        'proposalType': prop_type,
+                        'uploaded_at': now,
+                        'createdDate': now,
+                        'status': ProposalStatus.AI_GENERATING.value,
+                        'ai_status': AiStatus.RUNNING.value,
+                        'createdBy': created_by,
+                    })
+                    return ProposalRef(customer=customer, version=version, folder=folder, proposal_type=prop_type)
+
+            latest_pkg = self.get_latest_package_version(customer, proposal_type=prop_type, session=s)
             s.make_dirs(customer_dir)
-            existing = [int(m.group(1)) for name in s.list_dirs(customer_dir)
-                        if (m := _VERSION_FOLDER.fullmatch(name))]
+            existing_versions = [p.version for p in same_type]
+            for name in s.list_dirs(customer_dir):
+                match = _VERSION_FOLDER.fullmatch(name)
+                if not match:
+                    continue
+                v_num = int(match.group(1))
+                subdirs = s.list_dirs(f'{customer_dir}/{name}')
+                if any(proposal_type_folder_name(sub) == type_dir for sub in subdirs):
+                    existing_versions.append(v_num)
             if latest_pkg is not None:
-                version = max(existing + [latest_pkg], default=0) + 1
+                version = max(existing_versions + [latest_pkg], default=0) + 1
             else:
-                version = max(existing, default=0) + 1
-            # Creating a folder that exists fails: if another run took this number, try the next.
-            while not s.make_dir(f'{customer_dir}/v{version}'):
+                version = max(existing_versions, default=0) + 1
+
+            # Create v<version>/<type_dir> atomically per type so multiple types can share v<version>
+            s.make_dirs(f'{customer_dir}/v{version}')
+            while not s.make_dir(f'{customer_dir}/v{version}/{type_dir}'):
                 version += 1
+                s.make_dirs(f'{customer_dir}/v{version}')
             folder = f'{customer_dir}/v{version}/{type_dir}'
-            s.make_dirs(folder)
             now = datetime.now(UTC).isoformat(timespec='seconds')
             _write_metadata(s, folder, {
                 'customer': customer,
@@ -352,17 +427,30 @@ class ProposalStore:
             except Exception as e:
                 logger.warning('Failed to update filename in metadata: %s', e)
 
-    def has_proposal(self, customer: str) -> bool:
-        """Whether a proposal folder already exists on SFTP for this company."""
+    def has_proposal(self, customer: str, proposal_type: str | None = None) -> bool:
+        """Whether an active (non-failed) proposal already exists for this company (and type)."""
         customer = customer.strip()
         if not customer:
             return False
-        customer_dir = customer_folder_name(customer)
         with self.storage.session() as s:
-            if s.exists(customer_dir):
-                return True
-            existing_dirs = {d.lower() for d in s.list_dirs('')}
-            return customer_dir.lower() in existing_dirs
+            customer_dir = self._resolve_customer_dir(s, customer)
+            if not customer_dir:
+                return False
+            versions = self._read_customer(s, customer_dir)
+            if not versions:
+                return False
+            if proposal_type is not None and proposal_type.strip():
+                same_type = self._matching_type_proposals(versions, proposal_type)
+                if not same_type:
+                    return False
+                latest = max(same_type, key=lambda p: p.version)
+                return latest.ai_status is not AiStatus.FAILED
+            by_type: dict[str, ProposalSummary] = {}
+            for p in versions:
+                key = proposal_type_folder_name(p.proposal_type) if p.proposal_type else ''
+                if key not in by_type or p.version > by_type[key].version:
+                    by_type[key] = p
+            return any(p.ai_status is not AiStatus.FAILED for p in by_type.values())
 
     def exists(self, ref: ProposalRef) -> bool:
         """Whether the proposal.json of ``ref`` exists on the storage."""
@@ -392,7 +480,12 @@ class ProposalStore:
                 if all_versions:
                     proposals.extend(versions)
                 else:
-                    proposals.append(max(versions, key=lambda p: p.version))
+                    by_type: dict[str, ProposalSummary] = {}
+                    for p in versions:
+                        key = proposal_type_folder_name(p.proposal_type) if p.proposal_type else ''
+                        if key not in by_type or p.version > by_type[key].version:
+                            by_type[key] = p
+                    proposals.extend(by_type.values())
 
         # Newest first; customer name and version make the order stable.
         proposals.sort(key=lambda p: (p.uploaded_at, p.customer.casefold(), p.version), reverse=True)

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useProposalStore } from "../stores/proposalStore";
 import iconUpload from "../assets/home/icon-upload.svg";
 import iconError from "../assets/home/icon-error.svg";
@@ -139,6 +139,8 @@ function Confidence({ value }: Readonly<ConfidenceProps>) {
 export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete }: Readonly<ProposalPageProps>) {
   const navigate = useNavigate();
   const { company } = useParams();
+  const [searchParams] = useSearchParams();
+  const proposalTypeParam = searchParams.get("proposalType") || undefined;
   const proposal = useProposalStore((state) => state.proposal);
   const loading = useProposalStore((state) => state.loading);
   const error = useProposalStore((state) => state.error);
@@ -192,17 +194,27 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
 
   useEffect(() => {
     if (company) {
-      void fetchProposal(company);
+      if (proposalTypeParam) {
+        void fetchProposal(company, proposalTypeParam);
+      } else {
+        void fetchProposal(company);
+      }
     }
-  }, [company, fetchProposal]);
+  }, [company, proposalTypeParam, fetchProposal]);
 
   // While the AI review or the conversion is "Bezig", refresh quietly so the REVIEW card updates by itself
   const stepRunning = proposal?.reviewStatus === "RUNNING" || proposal?.conversionStatus === "RUNNING";
   useEffect(() => {
     if (!company || !stepRunning) return;
-    const timer = setTimeout(() => void refreshProposal(company), POLL_INTERVAL_MS);
+    const timer = setTimeout(() => {
+      if (proposalTypeParam) {
+        void refreshProposal(company, proposalTypeParam);
+      } else {
+        void refreshProposal(company);
+      }
+    }, POLL_INTERVAL_MS);
     return () => clearTimeout(timer);
-  }, [company, stepRunning, proposal, refreshProposal]);
+  }, [company, proposalTypeParam, stepRunning, proposal, refreshProposal]);
 
   async function handleDownload() {
     if (onDownload) {

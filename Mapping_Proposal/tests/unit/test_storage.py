@@ -277,11 +277,22 @@ def test_next_upload_of_the_same_customer_gets_the_next_version(disk):
     store = ProposalStore(FakeSftpStorage(disk))
     store.create_proposal('Ostavel', 'inbound')
 
-    ref = store.create_proposal('Ostavel', 'outbound')
+    ref = store.create_proposal('Ostavel', 'inbound')
 
     assert ref.version == 2
-    assert ref.folder == 'ostavel/v2/outbound'
+    assert ref.folder == 'ostavel/v2/inbound'
     assert [row.version for row in store.list_proposals(all_versions=True)] == [2, 1]
+
+
+def test_different_proposal_types_get_independent_versions_on_sftp(disk):
+    store = ProposalStore(FakeSftpStorage(disk))
+    ref_in = store.create_proposal('Ostavel', 'inbound')
+    ref_out = store.create_proposal('Ostavel', 'outbound')
+
+    assert (ref_in.version, ref_in.folder) == (1, 'ostavel/v1/inbound')
+    assert (ref_out.version, ref_out.folder) == (1, 'ostavel/v1/outbound')
+    rows = {(r.proposal_type, r.version) for r in store.list_proposals()}
+    assert rows == {('inbound', 1), ('outbound', 1)}
 
 
 def test_proposal_version_increments_from_packages_on_sftp(disk):

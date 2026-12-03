@@ -71,10 +71,15 @@ export const POLL_INTERVAL_MS = 2000
 
 // Page of one customer's mapping proposal, opened with "Openen" (built in another user story,
 // which loads the latest version from SFTP). Uses the customer's folder name on SFTP,
-// e.g. "/proposals/ostavel" for the proposal with id "ostavel/v1".
-export function proposalPath(proposal: Pick<Proposal, 'id'>): string {
+// e.g. "/proposals/ostavel" or "/proposals/kelmont?proposalType=inbound" when a type is present.
+export function proposalPath(proposal: Pick<Proposal, 'id'> & { proposal_type?: string | null }): string {
   const customerFolder = proposal.id.split('/')[0] ?? proposal.id
-  return `/proposals/${encodeURIComponent(customerFolder)}`
+  const basePath = `/proposals/${encodeURIComponent(customerFolder)}`
+  const proposalType = proposal.proposal_type?.trim()
+  if (proposalType) {
+    return `${basePath}?proposalType=${encodeURIComponent(proposalType)}`
+  }
+  return basePath
 }
 
 export function normalizeStatus(rawStatus?: string | null): ProposalStatus {
@@ -129,7 +134,7 @@ export function toProposal(item: CompanyProposalOverview | Proposal): Proposal {
   const aiStatus: AiStatus | null = (ov.aiStatus as AiStatus) || null
 
   return {
-    id: `${ov.company}/${ov.latestVersion}`,
+    id: ov.proposalType ? `${ov.company}/${ov.latestVersion}/${ov.proposalType}` : `${ov.company}/${ov.latestVersion}`,
     customer: ov.customerName || ov.company,
     proposal_type: ov.proposalType ?? null,
     version: versionNum,
