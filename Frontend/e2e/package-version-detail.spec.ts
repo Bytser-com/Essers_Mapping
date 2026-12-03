@@ -72,9 +72,9 @@ async function mockVersionDetail(page: Page, ...responses: Array<PackageVersionD
   return () => calls
 }
 
-// A path wraps after every "/" thanks to an invisible ​: leave it out to compare the text
+// A path wraps after every "/" thanks to an invisible : leave it out to compare the text
 async function plainText(locator: Locator) {
-  return (await locator.textContent())?.replaceAll('​', '') ?? ''
+  return (await locator.textContent())?.replaceAll('', '') ?? ''
 }
 
 function breadcrumb(page: Page) {
