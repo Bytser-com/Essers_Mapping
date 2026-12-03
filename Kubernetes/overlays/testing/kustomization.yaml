@@ -12,6 +12,7 @@ resources:
   - ../../base
   - hpa.yaml
   - keda-scaledobject.yaml
+  - testing-public-exposure.yaml
 
 # ==============================================================================
 # REPLICA SCALING (TESTING WITH +1 HOT SPARE)

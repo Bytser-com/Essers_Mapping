@@ -20,8 +20,9 @@ frontend, which proxies /api/converter/*.
 from __future__ import annotations
 
 import logging
+import re
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
@@ -37,6 +38,21 @@ logging.basicConfig(
 )
 
 logger = logging.getLogger(__name__)
+_SAFE_PREFIX_RE = re.compile(r"^/(?:[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)$")
+
+
+class _ForwardedPrefixMiddleware:
+    """Propagate reverse-proxy X-Forwarded-Prefix to ASGI root_path for Swagger/OpenAPI."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            prefix = dict(scope.get("headers", ())).get(b"x-forwarded-prefix", b"").decode("latin-1").strip().rstrip("/")
+            if _SAFE_PREFIX_RE.match(prefix):
+                scope = {**scope, "root_path": prefix}
+        await self.app(scope, receive, send)
 
 
 def create_app() -> FastAPI:
@@ -58,6 +74,7 @@ def create_app() -> FastAPI:
             allow_methods=["GET", "POST"],
             allow_headers=["*"],
         )
+    application.add_middleware(_ForwardedPrefixMiddleware)
 
     application.include_router(approve.router)
     application.include_router(convert.router)
@@ -66,8 +83,9 @@ def create_app() -> FastAPI:
 
     if swagger_on:
         @application.get("/swagger", include_in_schema=False)
-        def swagger_redirect():
-            return RedirectResponse(url="/docs")
+        def swagger_redirect(request: Request):
+            root_path = request.scope.get("root_path", "").rstrip("/")
+            return RedirectResponse(url=f"{root_path}/docs")
 
     @application.get("/health")
     def health() -> dict:

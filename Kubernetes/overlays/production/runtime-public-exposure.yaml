@@ -1,0 +1,64 @@
+# ==============================================================================
+# PRODUCTION RUNTIME PUBLIC EXPOSURE
+# Exposes ONLY `runtime-backend` on:
+#   https://runtime-production-essers.shystack.com
+# Routed through the Production NGINX Ingress Controller (192.168.100.201) and
+# Cloudflare Tunnel (`essers-k8s-production`).
+#
+# Swagger (/docs, /swagger, /v3/api-docs) remains strictly disabled (404) via
+# ENVIRONMENT=production. SFTPGo Web UIs remain private (no public Ingress).
+# ==============================================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: essers-runtime-production-ingress
+  labels:
+    app.kubernetes.io/name: runtime-backend
+    app.kubernetes.io/component: ingress
+    essers.io/zone: runtime
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "60"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - runtime-production-essers.shystack.com
+      secretName: essers-runtime-production-tls
+  rules:
+    - host: runtime-production-essers.shystack.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: runtime-backend
+                port:
+                  number: 8080
+---
+# Allow ingress-nginx to reach runtime-backend on port 8080 in Production
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-runtime-backend-production
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: runtime-backend
+      essers.io/zone: runtime
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080

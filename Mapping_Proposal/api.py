@@ -14,9 +14,10 @@ While the API runs, the incoming watcher starts the AI automatically for every c
 upload in INCOMING_DIR (see services/incoming_watcher.py). WATCH_INCOMING=0 turns it off.
 """
 import logging
+import re
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
@@ -26,6 +27,21 @@ from scripts.config import cors_origins, is_swagger_enabled, watch_incoming_enab
 from services import incoming_watcher
 
 logger = logging.getLogger(__name__)
+_SAFE_PREFIX_RE = re.compile(r'^/(?:[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)$')
+
+
+class _ForwardedPrefixMiddleware:
+    """Propagate reverse-proxy X-Forwarded-Prefix to ASGI root_path for Swagger/OpenAPI."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get('type') == 'http':
+            prefix = dict(scope.get('headers', ())).get(b'x-forwarded-prefix', b'').decode('latin-1').strip().rstrip('/')
+            if _SAFE_PREFIX_RE.match(prefix):
+                scope = {**scope, 'root_path': prefix}
+        await self.app(scope, receive, send)
 
 
 @asynccontextmanager
@@ -55,14 +71,16 @@ def create_app() -> FastAPI:
     _origins = cors_origins()
     if _origins:
         application.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=['GET', 'POST'], allow_headers=['*'])
+    application.add_middleware(_ForwardedPrefixMiddleware)
 
     application.include_router(upload.router)
     application.include_router(metrics_router.router)
 
     if swagger_on:
         @application.get('/swagger', include_in_schema=False)
-        def swagger_redirect():
-            return RedirectResponse(url='/docs')
+        def swagger_redirect(request: Request):
+            root_path = request.scope.get('root_path', '').rstrip('/')
+            return RedirectResponse(url=f'{root_path}/docs')
 
     @application.get('/health')
     def health() -> dict:

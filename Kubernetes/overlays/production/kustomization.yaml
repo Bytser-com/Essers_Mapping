@@ -12,6 +12,7 @@ resources:
   - ../../base
   - hpa.yaml
   - keda-scaledobject.yaml
+  - runtime-public-exposure.yaml
 
 # ==============================================================================
 # REPLICA SCALING (PRODUCTION WITH +1 HOT SPARE)
