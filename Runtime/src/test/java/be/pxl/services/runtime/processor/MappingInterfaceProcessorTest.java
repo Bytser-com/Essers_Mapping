@@ -206,6 +206,15 @@ class MappingInterfaceProcessorTest {
                 "3.0.0",
                 "<SHP/>".getBytes(StandardCharsets.UTF_8));
         assertThatCode(() -> dispatcher.dispatch(converted)).doesNotThrowAnyException();
+        assertThat(dispatcher.handlesProcessedFinalization()).isFalse();
+    }
+
+    @Test
+    void handlesProcessedFinalization_delegatesToDispatcher() {
+        when(convertedInterfaceDispatcher.handlesProcessedFinalization()).thenReturn(false, true);
+
+        assertThat(processor.handlesProcessedFinalization()).isFalse();
+        assertThat(processor.handlesProcessedFinalization()).isTrue();
     }
 
     private static ClaimedInterface sampleClaimedInterface() {
