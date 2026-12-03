@@ -47,6 +47,12 @@ public class SftpProposalStorageService implements ProposalStorageService {
     private static final Set<String> PROPOSAL_STATUSES =
             Set.of("AI_GENERATING", "READY_FOR_REVIEW", "IN_REVIEW", "In review", "AI_CHECKING_REVIEW", "RETURNED");
     private static final Set<String> AI_STATUSES = Set.of("RUNNING", "FAILED");
+    // Status of the AI review and of the conversion (story IT2627T06-63)
+    private static final Set<String> STEP_STATUSES = Set.of("NOT_RUN", "RUNNING", "SUCCEEDED", "FAILED");
+    // Written by the AI review and the conversion of an earlier Excel; cleared on a new upload
+    private static final List<String> REVIEW_RESULT_FIELDS = List.of(
+            "review_status", "conversion_status", "ai_status", "ai_review",
+            "ai_review_error", "conversion_error", "cleanup_error");
 
     private final SftpRemoteFileTemplate template;
     private final SftpProperties properties;
@@ -339,7 +345,9 @@ public class SftpProposalStorageService implements ProposalStorageService {
                     createdBy,
                     status,
                     rows,
-                    aiReview
+                    aiReview,
+                    stepStatus(metadata != null ? metadata.reviewStatus() : null),
+                    stepStatus(metadata != null ? metadata.conversionStatus() : null)
             );
         } catch (EntityNotFoundException | IllegalArgumentException e) {
             throw e;
@@ -468,6 +476,8 @@ public class SftpProposalStorageService implements ProposalStorageService {
             }
 
             rootNode.put("status", "In review");
+            // The new Excel has not been checked yet, so earlier results no longer apply
+            REVIEW_RESULT_FIELDS.forEach(rootNode::remove);
             rootNode.put("updated_at", nowIso);
             rootNode.put("updated_date", nowDate);
             rootNode.put("updated_time", nowTime);
@@ -967,6 +977,15 @@ public class SftpProposalStorageService implements ProposalStorageService {
                 customerName,
                 finalProposalType
         );
+    }
+
+    // A known step status, or null (the frontend then shows "Niet uitgevoerd")
+    private static String stepStatus(String value) {
+        if (value == null) {
+            return null;
+        }
+        String upper = value.trim().toUpperCase(Locale.ROOT);
+        return STEP_STATUSES.contains(upper) ? upper : null;
     }
 
     private ProposalMetadata readMetadata(String versionPath, SftpClient.DirEntry[] versionEntries) {

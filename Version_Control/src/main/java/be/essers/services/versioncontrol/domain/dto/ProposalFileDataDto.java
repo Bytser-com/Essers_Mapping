@@ -49,10 +49,33 @@ public record ProposalFileDataDto(
         List<ProposalRowDto> rows,
 
         @JsonProperty("ai_review")
-        Object aiReview
+        Object aiReview,
+
+        // Story IT2627T06-63: NOT_RUN, RUNNING, SUCCEEDED or FAILED; null when not known
+        @JsonProperty("review_status")
+        String reviewStatus,
+
+        @JsonProperty("conversion_status")
+        String conversionStatus
 ) {
     public ProposalFileDataDto {
         proposalType = (proposalType != null) ? proposalType.toLowerCase() : null;
+    }
+
+    public ProposalFileDataDto(
+            String version,
+            String companyName,
+            String proposalType,
+            String uploadDate,
+            String uploadTime,
+            String updatedTime,
+            String updatedDate,
+            String createdBy,
+            String status,
+            List<ProposalRowDto> rows,
+            Object aiReview
+    ) {
+        this(version, companyName, proposalType, uploadDate, uploadTime, updatedTime, updatedDate, createdBy, status, rows, aiReview, null, null);
     }
 
     public ProposalFileDataDto(
