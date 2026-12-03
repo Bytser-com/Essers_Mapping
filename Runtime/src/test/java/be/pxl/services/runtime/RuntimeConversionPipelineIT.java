@@ -40,6 +40,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Fallback;
+import org.springframework.context.annotation.Primary;
 import org.springframework.integration.file.remote.session.CachingSessionFactory;
 import org.springframework.integration.sftp.session.DefaultSftpSessionFactory;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
@@ -65,6 +66,7 @@ import be.pxl.services.runtime.processor.InterfaceProcessor;
 import be.pxl.services.runtime.processor.LoggingConvertedInterfaceDispatcher;
 import be.pxl.services.runtime.processor.MappingInterfaceProcessor;
 import be.pxl.services.runtime.processor.MappingPackageInterfaceProcessor;
+import be.pxl.services.runtime.processor.SftpConvertedInterfaceDispatcher;
 import be.pxl.services.runtime.storage.SftpMappingPackageStorage;
 import be.pxl.services.runtime.storage.SftpRuntimeInterfaceStorage;
 import tools.jackson.databind.ObjectMapper;
@@ -311,8 +313,116 @@ class RuntimeConversionPipelineIT {
     }
 
     @Test
-    @DisplayName("Spring wiring: MappingInterfaceProcessor is primary InterfaceProcessor and LoggingConvertedInterfaceDispatcher is @Fallback")
-    void springWiresMappingInterfaceProcessorAsPrimaryAndLoggingDispatcherAsFallback() {
+    @DisplayName("E2E Production Delivery (US 55): SftpConvertedInterfaceDispatcher writes converted XML into processed/ and preserves duplicates")
+    void endToEndPipelineWithSftpDispatcherWritesConvertedXmlIntoProcessedAndHandlesDuplicates() throws Exception {
+        EmbeddedSftpServer sharedServer = startSftpServer("sftp-shared-us55", SHARED_SFTP_USER);
+        Path nouryonV3Dir = Files.createDirectories(sharedServer.home.resolve("Packages/nouryon/v3/inbound"));
+        Files.writeString(nouryonV3Dir.resolve("MPackage.json"), loadConversionV3Json(), StandardCharsets.UTF_8);
+        Files.writeString(sharedServer.home.resolve("Packages/nouryon/active.json"), """
+                {
+                  "inbound": {
+                    "version": "v3",
+                    "updated_at": "2026-11-27T14:00:00Z",
+                    "updated_by": "qa_lead"
+                  }
+                }
+                """, StandardCharsets.UTF_8);
+
+        EmbeddedSftpServer runtimeServer = startSftpServer("sftp-runtime-us55", RUNTIME_SFTP_USER);
+        Path nouryonIncoming = Files.createDirectories(runtimeServer.home.resolve("Clients/nouryon/inbound/incoming"));
+        Instant readyTimestamp = Instant.now().minus(Duration.ofSeconds(30));
+
+        Path incomingOrder = nouryonIncoming.resolve("order_valid.xml");
+        Files.writeString(incomingOrder, validMultiLineDelvry03Xml(), StandardCharsets.UTF_8);
+        Files.setLastModifiedTime(incomingOrder, FileTime.from(readyTimestamp));
+
+        SharedSftpProperties sharedProps = new SharedSftpProperties(
+                "127.0.0.1", sharedServer.port(), SHARED_SFTP_USER, sharedServer.password, "/Packages", true, 5_000, 4);
+        SftpMappingPackageStorage packageStorage = new SftpMappingPackageStorage(
+                sharedServer.template, sharedProps, new ObjectMapper(), Clock.systemUTC());
+
+        RuntimeSftpProperties runtimeProps = new RuntimeSftpProperties(
+                "127.0.0.1", runtimeServer.port(), RUNTIME_SFTP_USER, runtimeServer.password,
+                null, null, null, "/Clients", true, 5_000L, 5_000, 5 * 1024 * 1024L);
+        SftpRuntimeInterfaceStorage interfaceStorage = new SftpRuntimeInterfaceStorage(
+                runtimeServer.template, runtimeProps, Clock.systemUTC());
+
+        MappingPackageParser packageParser = new MappingPackageParser();
+        XmlConversionEngine conversionEngine = new XmlConversionEngine(
+                new XmlDocumentSupport(),
+                new ExpressionEvaluator(new FormulaEvaluator()),
+                packageParser);
+
+        // Real production dispatcher (US 55) — writes converted XML into processed/ and cleans up processing/
+        SftpConvertedInterfaceDispatcher sftpDispatcher = new SftpConvertedInterfaceDispatcher(interfaceStorage);
+        MappingInterfaceProcessor processor = new MappingInterfaceProcessor(
+                packageStorage, packageParser, conversionEngine, sftpDispatcher);
+
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        RuntimeMetrics metrics = new RuntimeMetrics(meterRegistry);
+
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(2);
+        scheduler.setThreadNamePrefix("it-us55-poller-");
+        scheduler.initialize();
+        closeables.add(scheduler::shutdown);
+
+        ExecutorService workerExecutor = Executors.newThreadPerTaskExecutor(
+                Thread.ofVirtual().name("it-us55-worker-", 0).factory());
+        closeables.add(() -> {
+            workerExecutor.shutdown();
+            workerExecutor.awaitTermination(5, TimeUnit.SECONDS);
+        });
+
+        RuntimePollerProperties pollerProperties = new RuntimePollerProperties(
+                true, 50L, 0L, 1_000L, 2, 300_000L, 60_000L, 10, "it-us55-pod-1");
+        InterfacePoller poller = new InterfacePoller(
+                interfaceStorage, processor, pollerProperties, metrics, scheduler, workerExecutor, Clock.systemUTC());
+        closeables.add(poller::stop);
+
+        Path processedDir = runtimeServer.home.resolve("Clients/nouryon/inbound/processed");
+        Path firstProcessed = processedDir.resolve("order_valid.xml");
+
+        poller.start();
+        awaitCondition(Duration.ofSeconds(15), () ->
+                Files.isRegularFile(firstProcessed)
+                        && meterRegistry.counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count() >= 1.0);
+
+        // Verify processed/order_valid.xml contains the CONVERTED H. Essers XML, not raw DELVRY03
+        byte[] deliveredBytes = Files.readAllBytes(firstProcessed);
+        Document deliveredDoc = parseOutputDom(deliveredBytes);
+        Element root = deliveredDoc.getDocumentElement();
+        assertThat(root.getTagName()).isEqualTo("SHP_OBDLV_SAVE_REPLICA05");
+        Element replica = singleChild(singleChild(root, "IDOC"), "E1SHP_OBDLV_SAVE_REPLICA");
+        assertThat(directChildren(replica, "E1BPADR1")).hasSize(2);
+        assertThat(directChildren(replica, "E1BPOBDLVITEM")).hasSize(3);
+        assertThat(singleChildText(singleChild(replica, "E1BPOBDLVHDR"), "DELIV_NUMB")).isEqualTo("0080077777");
+        assertDirectoryEmpty(runtimeServer.home.resolve("Clients/nouryon/inbound/processing"));
+
+        // Drop a second order with the exact same filename and verify collision-free preservation
+        Files.writeString(incomingOrder, validMultiLineDelvry03Xml(), StandardCharsets.UTF_8);
+        Files.setLastModifiedTime(incomingOrder, FileTime.from(readyTimestamp));
+
+        awaitCondition(Duration.ofSeconds(15), () ->
+                meterRegistry.counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count() >= 2.0);
+        poller.stop();
+
+        try (var entries = Files.list(processedDir)) {
+            List<Path> processedFiles = entries.toList();
+            assertThat(processedFiles).hasSize(2);
+            for (Path delivered : processedFiles) {
+                Document doc = parseOutputDom(Files.readAllBytes(delivered));
+                assertThat(doc.getDocumentElement().getTagName()).isEqualTo("SHP_OBDLV_SAVE_REPLICA05");
+            }
+        }
+        assertDirectoryEmpty(runtimeServer.home.resolve("Clients/nouryon/inbound/processing"));
+        assertThat(meterRegistry.counter(RuntimeMetrics.FILES_FAILED_METRIC).count()).isZero();
+        assertThat(meterRegistry.counter(RuntimeMetrics.STORAGE_ERRORS_METRIC).count()).isZero();
+    }
+
+    @Test
+    @DisplayName("Spring wiring: MappingInterfaceProcessor and SftpConvertedInterfaceDispatcher are primary while fallbacks stay @Fallback")
+    void springWiresMappingInterfaceProcessorAndSftpDispatcherAsPrimary() {
         assertThat(MappingPackageInterfaceProcessor.class.isAnnotationPresent(Fallback.class)).isTrue();
         assertThat(LoggingConvertedInterfaceDispatcher.class.isAnnotationPresent(Fallback.class)).isTrue();
 
@@ -323,12 +433,14 @@ class RuntimeConversionPipelineIT {
 
             InterfaceProcessor processor = defaultContext.getBean(InterfaceProcessor.class);
             assertThat(processor).isInstanceOf(MappingInterfaceProcessor.class);
+            assertThat(processor.handlesProcessedFinalization()).isTrue();
 
             ConvertedInterfaceDispatcher dispatcher = defaultContext.getBean(ConvertedInterfaceDispatcher.class);
-            assertThat(dispatcher).isInstanceOf(LoggingConvertedInterfaceDispatcher.class);
+            assertThat(dispatcher).isInstanceOf(SftpConvertedInterfaceDispatcher.class);
+            assertThat(dispatcher.handlesProcessedFinalization()).isTrue();
         }
 
-        // Verify a custom ConvertedInterfaceDispatcher overrides the @Fallback default cleanly
+        // Verify a @Primary custom ConvertedInterfaceDispatcher overrides cleanly when needed
         try (ConfigurableApplicationContext overrideContext = new SpringApplicationBuilder(
                 RuntimeApplication.class, CustomDispatcherTestConfig.class)
                 .web(WebApplicationType.NONE)
@@ -345,6 +457,7 @@ class RuntimeConversionPipelineIT {
     static class CustomDispatcherTestConfig {
 
         @Bean
+        @Primary
         ConvertedInterfaceDispatcher customConvertedInterfaceDispatcher() {
             return new CustomConvertedInterfaceDispatcher();
         }
