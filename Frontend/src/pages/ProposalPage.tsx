@@ -5,6 +5,21 @@ import iconUpload from "../assets/home/icon-upload.svg";
 import iconError from "../assets/home/icon-error.svg";
 import iconSuccess from "../assets/home/icon-success.svg";
 import ApproveProposalDialog from "../components/ApproveProposalDialog";
+import { STEP_STATUS_LABELS } from "../services/stepStatus";
+import type { StepStatus } from "../types/proposal";
+
+// One line of the REVIEW card; a failed step is red so it stands out (story IT2627T06-63)
+function StepStatusLine({ label, status }: Readonly<{ label: string; status?: StepStatus | undefined }>) {
+  const value = status ?? "NOT_RUN";
+  return (
+    <span className="text-xs text-anthracite">
+      {label}:{" "}
+      <span className={`font-semibold ${value === "FAILED" ? "text-red" : "text-anthracite"}`}>
+        {STEP_STATUS_LABELS[value]}
+      </span>
+    </span>
+  );
+}
 
 
 type ProposalPageProps = {
@@ -351,7 +366,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
       </header>
 
       {/* Info / Metadata Card Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
         <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small">
           <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">Totaal velden</span>
           <span className="font-title text-xl font-bold text-anthracite">{totalMappings}</span>
@@ -379,6 +394,12 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
           {proposal.createdBy && (
             <span className="text-[11px] text-grey truncate">Door: {proposal.createdBy}</span>
           )}
+        </div>
+
+        <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small" aria-label="Review">
+          <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">Review</span>
+          <StepStatusLine label="AI-controle" status={proposal.reviewStatus} />
+          <StepStatusLine label="Omzetting" status={proposal.conversionStatus} />
         </div>
       </div>
 
