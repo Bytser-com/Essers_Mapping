@@ -275,18 +275,18 @@ export async function approveProposal(
     body: JSON.stringify({ description }),
   });
 
-  if (res.status === 502 || res.status === 503) {
-    throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
-  }
-
   if (!res.ok) {
     let errorDetail = "";
     try {
       const data = await res.json();
       // FastAPI returns {"detail": "<message>"}; validation errors (422) have a list instead.
-      errorDetail = typeof data.detail === "string" ? data.detail : data.title || "";
+      errorDetail = typeof data?.detail === "string" ? data.detail : data?.title || "";
     } catch {
       // not JSON
+    }
+    // A 502 can be a failed conversion (story IT2627T06-63): show the converter's message when there is one
+    if ((res.status === 502 || res.status === 503) && !errorDetail) {
+      throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
     }
     throw new Error(errorDetail || `Voorstel kon niet worden goedgekeurd (status ${res.status})`);
   }
