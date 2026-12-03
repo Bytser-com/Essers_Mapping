@@ -1,0 +1,189 @@
+# ==============================================================================
+# TESTING-ONLY PUBLIC EXPOSURE (NEVER INCLUDED IN PRODUCTION OR STAGING)
+# Exposes:
+#   - Runtime backend API & Swagger UI:
+#       https://runtime-testing-essers.shystack.com
+#   - Shared SFTPGo Web Admin (/web/admin) & Web Client (/web/client):
+#       https://sftp-shared-testing-essers.shystack.com
+#   - Runtime SFTPGo Web Admin (/web/admin) & Web Client (/web/client):
+#       https://sftp-runtime-testing-essers.shystack.com
+#
+# All three are routed through the Testing NGINX Ingress Controller
+# (192.168.100.101) and Cloudflare Tunnel (`essers-k8s-testing`).
+# Production and Staging overlays do NOT include this file, keeping Runtime and
+# both SFTPGo Web UIs private from public domains.
+# ==============================================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: essers-runtime-testing-ingress
+  labels:
+    app.kubernetes.io/name: runtime-backend
+    app.kubernetes.io/component: ingress
+    essers.io/zone: runtime
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "60"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - runtime-testing-essers.shystack.com
+      secretName: essers-runtime-testing-tls
+  rules:
+    - host: runtime-testing-essers.shystack.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: runtime-backend
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: essers-sftp-shared-testing-ingress
+  labels:
+    app.kubernetes.io/name: sftp-shared
+    app.kubernetes.io/component: ingress
+    essers.io/zone: shared-storage
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "60"
+    # Pin browser sessions to one SFTPGo replica (in-memory JWT signing keys per pod)
+    nginx.ingress.kubernetes.io/affinity: "cookie"
+    nginx.ingress.kubernetes.io/session-cookie-name: "sftpgo_shared_route"
+    nginx.ingress.kubernetes.io/session-cookie-samesite: "Lax"
+    nginx.ingress.kubernetes.io/session-cookie-path: "/"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - sftp-shared-testing-essers.shystack.com
+      secretName: essers-sftp-shared-testing-tls
+  rules:
+    - host: sftp-shared-testing-essers.shystack.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sftp-shared
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: essers-sftp-runtime-testing-ingress
+  labels:
+    app.kubernetes.io/name: sftp-runtime
+    app.kubernetes.io/component: ingress
+    essers.io/zone: runtime
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "60"
+    # Pin browser sessions to one SFTPGo replica (in-memory JWT signing keys per pod)
+    nginx.ingress.kubernetes.io/affinity: "cookie"
+    nginx.ingress.kubernetes.io/session-cookie-name: "sftpgo_runtime_route"
+    nginx.ingress.kubernetes.io/session-cookie-samesite: "Lax"
+    nginx.ingress.kubernetes.io/session-cookie-path: "/"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - sftp-runtime-testing-essers.shystack.com
+      secretName: essers-sftp-runtime-testing-tls
+  rules:
+    - host: sftp-runtime-testing-essers.shystack.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sftp-runtime
+                port:
+                  number: 8080
+---
+# Allow ingress-nginx to reach runtime-backend on port 8080 (Testing ONLY)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-runtime-backend-testing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: runtime-backend
+      essers.io/zone: runtime
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Allow ingress-nginx to reach sftp-shared Web UI on port 8080 (Testing ONLY)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-sftp-shared-web-testing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sftp-shared
+      essers.io/zone: shared-storage
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Allow ingress-nginx to reach sftp-runtime Web UI on port 8080 (Testing ONLY)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-sftp-runtime-web-testing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sftp-runtime
+      essers.io/zone: runtime
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080

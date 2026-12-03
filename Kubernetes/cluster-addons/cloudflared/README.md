@@ -46,8 +46,8 @@ Log in to [Cloudflare Zero Trust Dashboard](https://one.dash.cloudflare.com/) an
 1. Click **Create a tunnel**.
 2. Name: `essers-k8s-testing` → Click **Save tunnel**.
 3. Select **Docker** environment and copy the tunnel token (string after `--token`).
-4. In the **Public Hostname** tab, add two routes:
-   - **Route 1: Application Frontend**
+4. In the **Public Hostname** tab, add the Testing routes:
+   - **Route 1: Application Frontend (and `/api/*` Swagger docs)**
      - **Subdomain**: `testing-essers`
      - **Domain**: `shystack.com`
      - **Service URL**: `http://192.168.100.101:80`
@@ -59,6 +59,26 @@ Log in to [Cloudflare Zero Trust Dashboard](https://one.dash.cloudflare.com/) an
      - **Service URL**: `http://192.168.100.101:80`
      - Under **Additional application settings** → **HTTP Settings**:
        - **HTTP Host Header**: `monitor-testing.shystack.com`
+   - **Route 3: Runtime Backend & Swagger UI (Testing ONLY)**
+     - **Subdomain**: `runtime-testing-essers`
+     - **Domain**: `shystack.com`
+     - **Service URL**: `http://192.168.100.101:80`
+     - Under **Additional application settings** → **HTTP Settings**:
+       - **HTTP Host Header**: `runtime-testing-essers.shystack.com`
+   - **Route 4: Shared SFTPGo Web UI (Testing ONLY)**
+     - **Subdomain**: `sftp-shared-testing-essers`
+     - **Domain**: `shystack.com`
+     - **Service URL**: `http://192.168.100.101:80`
+     - Under **Additional application settings** → **HTTP Settings**:
+       - **HTTP Host Header**: `sftp-shared-testing-essers.shystack.com`
+   - **Route 5: Runtime SFTPGo Web UI (Testing ONLY)**
+     - **Subdomain**: `sftp-runtime-testing-essers`
+     - **Domain**: `shystack.com`
+     - **Service URL**: `http://192.168.100.101:80`
+     - Under **Additional application settings** → **HTTP Settings**:
+       - **HTTP Host Header**: `sftp-runtime-testing-essers.shystack.com`
+
+   > **Security note:** Never add Routes 3, 4, or 5 to **Tunnel 2 (`essers-k8s-production`)** — Runtime and SFTPGo Web UIs must remain private in production/staging.
 
 ### Tunnel 2: Production Cluster
 1. Click **Create a tunnel**.
