@@ -21,7 +21,16 @@ spec:
         app.kubernetes.io/part-of: essers-mapping
     spec:
       serviceAccountName: alloy-k8s
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 15
+      # Control-plane nodes also have pod logs, but normally reject workloads.
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
       containers:
         - name: alloy
           image: grafana/alloy:v1.5.1
@@ -36,10 +45,27 @@ spec:
               containerPort: 12345
               protocol: TCP
           env:
+            - name: CLUSTER_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: monitoring-environment
+                  key: CLUSTER_NAME
             - name: HOSTNAME
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http-metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http-metrics
+            initialDelaySeconds: 30
+            periodSeconds: 15
           resources:
             requests:
               cpu: 50m

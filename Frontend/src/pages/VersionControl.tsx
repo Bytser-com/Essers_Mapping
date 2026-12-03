@@ -61,23 +61,17 @@ export default function VersionControl() {
       </header>
 
       {/* Search on customer name: implemented in user story 159 */}
-      <div role="search">
-        <label className="flex w-120 items-center gap-2.5 rounded-small border border-line-grey bg-white px-3.5 py-[11px] focus-within:ring-2 focus-within:ring-anthracite/30">
-          <img src={iconSearch} alt="" width={18} height={18} />
-          <input
-            type="search"
-            name="packageSearch"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Waar ben je naar op zoek?..."
-            aria-label="Zoek een klant op naam"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            className="flex-1 bg-transparent text-[13px] text-anthracite placeholder:text-grey focus:outline-none"
-          />
-        </label>
-      </div>
+      <label className="flex w-120 items-center gap-2.5 rounded-small border border-line-grey bg-white px-3.5 py-2.75">
+        <img src={iconSearch} alt="" width={18} height={18} />
+        <input
+          type="search"
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          placeholder="Waar ben je naar op zoek?..."
+          aria-label="Zoek een klant op naam"
+          className="flex-1 bg-transparent text-[13px] text-anthracite placeholder:text-grey focus:outline-none"
+        />
+      </label>
 
       {loading && (
         <div className="rounded-medium border border-line-grey bg-white px-4 py-6 text-[13px] text-grey">
@@ -88,7 +82,7 @@ export default function VersionControl() {
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-[13px] text-[13px]"
+          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-3.25 text-[13px]"
         >
           <span>De mapping packages konden niet geladen worden.</span>
           <button type="button" className="btn" onClick={() => void fetchPackages()}>

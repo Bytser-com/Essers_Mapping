@@ -1,5 +1,6 @@
 package be.pxl.services.runtime.storage;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
@@ -187,28 +188,71 @@ final class SftpDirectoryOperations {
         return false;
     }
 
-    void removeBestEffort(Session<SftpClient.DirEntry> session, String remotePath) {
+    void writeIntoEnsuredDirectory(
+            Session<SftpClient.DirEntry> session,
+            String targetDir,
+            String targetPath,
+            byte[] payload
+    ) throws IOException {
+        boolean usedCache = ensureDirectoryExists(session, targetDir);
+        try {
+            session.write(new ByteArrayInputStream(payload), targetPath);
+        } catch (IOException ex) {
+            if (usedCache && isMissingFileError(ex)) {
+                verifiedDirectories.remove(targetDir);
+                ensureDirectoryExists(session, targetDir);
+                session.write(new ByteArrayInputStream(payload), targetPath);
+                return;
+            }
+            throw ex;
+        }
+    }
+
+    void removeBestEffort(
+            Session<SftpClient.DirEntry> session,
+            String remotePath,
+            Throwable primaryFailure
+    ) {
         try {
             session.remove(remotePath);
-        } catch (IOException ex) {
+        } catch (IOException | RuntimeException ex) {
             if (!isMissingFileError(ex)) {
                 LOGGER.debug("Best-effort cleanup failed for {}: {}", remotePath, ex.getMessage());
+                if (primaryFailure != null && primaryFailure != ex) {
+                    primaryFailure.addSuppressed(ex);
+                }
             }
         }
     }
 
-    void removeClaimedBestEffort(
+    /**
+     * Attempts to remove the original claimed file after converted delivery succeeded.
+     *
+     * @return {@code true} when removal failed due to a recoverable transport error (the dead
+     *         session has been marked dirty and the caller should retry removal once on a fresh
+     *         session), {@code false} otherwise.
+     */
+    boolean removeClaimedBestEffort(
             Session<SftpClient.DirEntry> session,
             String claimedPath,
             String deliveredPath
     ) {
         try {
             session.remove(claimedPath);
-        } catch (IOException ex) {
-            if (!isMissingFileError(ex)) {
-                LOGGER.warn("Delivered converted XML to {} but failed to remove original claim {}: {}",
-                        deliveredPath, claimedPath, ex.getMessage());
+            return false;
+        } catch (IOException | RuntimeException ex) {
+            if (isMissingFileError(ex)) {
+                return false;
             }
+            if (SftpSessionRetrySupport.isRecoverableTransportError(ex)) {
+                session.dirty();
+                LOGGER.debug("SFTP session failed while removing original claim {} after delivering {} ({}); "
+                        + "retrying claim removal on a fresh session", claimedPath, deliveredPath, ex.getMessage());
+                return true;
+            }
+            LOGGER.warn("Delivered converted XML to {} but failed to remove original claim {}: {}",
+                    deliveredPath, claimedPath, ex.getMessage());
+            return false;
         }
     }
 

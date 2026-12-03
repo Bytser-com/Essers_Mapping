@@ -3,6 +3,8 @@ import {
   fetchPackages as fetchPackagesRequest,
   fetchPackageVersions as fetchPackageVersionsRequest,
   setActivePackage as setActivePackageRequest,
+  fetchVersionChanges as fetchVersionChangesRequest,
+  type PackageVersionDetail,
   type MappingPackageOverview,
   type PackageVersion,
 } from "../services/mappingPackageOverviewService";
@@ -15,6 +17,10 @@ type MappingPackageState = {
   versions: PackageVersion[] | null;
   versionsLoading: boolean;
   versionsError: string | null;
+  versionDetail: PackageVersionDetail | null
+  versionDetailLoading: boolean
+  versionDetailError: string | null
+  fetchVersionDetail: (company: string, packageType: string, version: string) => Promise<void>
   fetchPackages: (company?: string) => Promise<void>;
   fetchVersions: (company: string, packageType: string) => Promise<void>;
   setActivePackage: (
@@ -32,6 +38,9 @@ export const useMappingPackageStore = create<MappingPackageState>()((set, get) =
   versions: null,
   versionsLoading: false,
   versionsError: null,
+  versionDetail: null,
+  versionDetailLoading: false,
+  versionDetailError: null,
 
   // Loads the latest package(s) of every customer, or of one customer when `company` is given
   fetchPackages: async (company) => {
@@ -78,6 +87,17 @@ export const useMappingPackageStore = create<MappingPackageState>()((set, get) =
         return pkg;
       });
       set({ packages: updatedList });
+    }
+  },
+
+  fetchVersionDetail: async (company, packageType, version) => {
+    // Clear the previous version, so it is never shown under the title of another one
+    set({ versionDetail: null, versionDetailLoading: true, versionDetailError: null })
+    try {
+      const versionDetail = await fetchVersionChangesRequest(company, packageType, version)
+      set({ versionDetail, versionDetailLoading: false, versionDetailError: null })
+    } catch (err) {
+      set({ versionDetailLoading: false, versionDetailError: err instanceof Error ? err.message : 'Onbekende fout' })
     }
   },
 }));

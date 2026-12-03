@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from routers import upload as upload_router
 from scripts.errors import StorageError
 from services.incoming_watcher import IncomingWatcher
-from services.proposals import ProposalStatus, ProposalStore
+from services.proposals import AiStatus, ProposalStatus, ProposalStore
 
 
 @pytest.fixture
@@ -87,14 +87,52 @@ def test_upload_rejected_if_company_already_has_active_proposal(client, incoming
     resp1 = client.post('/upload', data={'customer_name': 'Ostavel', 'proposal_type': 'inbound'}, files=[xml('order.xml')])
     assert resp1.status_code == 201
 
+    # Different proposal type for the same customer is allowed (IT2627T06-188 / TC-188-01)
     resp2 = client.post('/upload', data={'customer_name': 'Ostavel', 'proposal_type': 'outbound'}, files=[xml('order.xml')])
-    assert resp2.status_code == 400
-    assert 'al een voorstel actief' in resp2.json()['detail']
+    assert resp2.status_code == 201
 
-    # Case-insensitive check also rejects
-    resp3 = client.post('/upload', data={'customer_name': 'ostavel', 'proposal_type': 'inbound'}, files=[xml('order.xml')])
+    # Same customer + same proposal type (case-insensitive) is rejected while active
+    resp3 = client.post('/upload', data={'customer_name': 'ostavel', 'proposal_type': 'INBOUND'}, files=[xml('order.xml')])
     assert resp3.status_code == 400
     assert 'al een voorstel actief' in resp3.json()['detail']
+
+
+def test_tc_188_01_upload_different_type_creates_v1_and_keeps_existing_untouched(client, incoming, store):
+    # Precondition: Kelmont already has outbound v2
+    ref_v1 = store.create_proposal('Kelmont', 'outbound')
+    store.set_status(ref_v1, ProposalStatus.READY_FOR_REVIEW, None)
+    ref_v2 = store.create_proposal('Kelmont', 'outbound')
+    store.set_status(ref_v2, ProposalStatus.READY_FOR_REVIEW, None)
+    outbound_meta_path = store.root / 'kelmont' / 'v2' / 'outbound' / 'proposal.json'
+    outbound_before = outbound_meta_path.read_bytes()
+
+    resp = client.post('/upload', data={'customer_name': 'Kelmont', 'proposal_type': 'inbound'}, files=[xml('order.xml')])
+
+    assert resp.status_code == 201
+    assert (store.root / 'kelmont' / 'v1' / 'inbound' / 'proposal.json').is_file()
+    assert outbound_meta_path.read_bytes() == outbound_before
+    rows = {(p.customer, p.proposal_type, p.version) for p in store.list_proposals()}
+    assert ('Kelmont', 'inbound', 1) in rows
+    assert ('Kelmont', 'outbound', 2) in rows
+
+
+def test_tc_157_01_upload_after_failed_proposal_reuses_same_version(client, incoming, store):
+    ref = store.create_proposal('Klant A', 'inbound')
+    assert ref.version == 1
+    stale_xlsx = store.root / ref.folder / 'MProposal-KlantA_V1.xlsx'
+    stale_xlsx.write_bytes(b'old-broken-file')
+    store.set_status(ref, ProposalStatus.AI_GENERATING, AiStatus.FAILED, error='AI failed')
+
+    resp = client.post('/upload', data={'customer_name': 'Klant A', 'proposal_type': 'inbound'}, files=[xml('order.xml')])
+
+    assert resp.status_code == 201
+    assert not stale_xlsx.exists()
+    all_rows = store.list_proposals(all_versions=True)
+    assert len(all_rows) == 1
+    assert (all_rows[0].customer, all_rows[0].version, all_rows[0].proposal_type) == ('Klant A', 1, 'inbound')
+    assert (all_rows[0].status, all_rows[0].ai_status) == (ProposalStatus.AI_GENERATING, AiStatus.RUNNING)
+    data = json.loads((store.root / 'klant-a' / 'v1' / 'inbound' / 'proposal.json').read_text(encoding='utf-8'))
+    assert 'error' not in data
 
 
 def test_upload_without_customer_is_refused(client, incoming):

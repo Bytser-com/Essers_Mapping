@@ -412,7 +412,7 @@ data:
           },
           "targets": [
             {
-              "expr": "{namespace=~\"$namespace\", pod=~\"$pod\"} |= \"$log_filter\"",
+              "expr": "{cluster=~\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\"} |= \"$log_filter\"",
               "legendFormat": "",
               "refId": "A"
             }

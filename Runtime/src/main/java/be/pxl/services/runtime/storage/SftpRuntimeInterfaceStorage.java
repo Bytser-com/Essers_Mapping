@@ -249,31 +249,40 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         String targetDir = resolveProcessedTargetDir(processedRoot, partitioned);
         String processingDir = joinPath(claimed.baseDir(), PROCESSING_DIR);
 
+        AtomicBoolean retryClaimRemoval = new AtomicBoolean(false);
+        String deliveredPath;
         try {
-            return SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+            deliveredPath = SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+                retryClaimRemoval.set(false);
                 String tempPath = joinPath(
                         processingDir, buildConvertedTempFilename(claimed.filename(), clock.instant()));
-                directoryOps.ensureDirectoryExists(session, processingDir);
-                session.write(new ByteArrayInputStream(convertedXml), tempPath);
                 Optional<String> destination;
                 try {
+                    directoryOps.writeIntoEnsuredDirectory(session, processingDir, tempPath, convertedXml);
                     destination = directoryOps.renameIntoEnsuredDirectory(
                             session, tempPath, partitioned ? processedRoot : null, targetDir, claimed.filename());
                 } catch (IOException | RuntimeException ex) {
-                    directoryOps.removeBestEffort(session, tempPath);
+                    directoryOps.removeBestEffort(session, tempPath, ex);
                     throw ex;
                 }
                 if (destination.isEmpty()) {
-                    directoryOps.removeBestEffort(session, tempPath);
+                    directoryOps.removeBestEffort(session, tempPath, null);
                     throw new IOException("Converted temp file disappeared before rename into " + targetDir);
                 }
-                directoryOps.removeClaimedBestEffort(session, claimed.claimedPath(), destination.get());
+                boolean needsFreshSessionRetry = directoryOps.removeClaimedBestEffort(
+                        session, claimed.claimedPath(), destination.get());
+                retryClaimRemoval.set(needsFreshSessionRetry);
                 return destination.get();
             });
         } catch (Exception ex) {
             throw new RuntimeStorageException(
                     "Failed to deliver converted XML for " + claimed.claimedPath() + " to processed/", ex);
         }
+
+        if (retryClaimRemoval.get()) {
+            removeClaimedOnFreshSessionBestEffort(claimed.claimedPath(), deliveredPath);
+        }
+        return deliveredPath;
     }
 
     @Override
@@ -348,6 +357,29 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         return 8_192;
     }
 
+    private void removeClaimedOnFreshSessionBestEffort(String claimedPath, String deliveredPath) {
+        try {
+            sftpTemplate.execute(session -> {
+                try {
+                    session.remove(claimedPath);
+                } catch (IOException | RuntimeException ex) {
+                    if (isMissingFileError(ex)) {
+                        return null;
+                    }
+                    if (SftpSessionRetrySupport.isRecoverableTransportError(ex)) {
+                        session.dirty();
+                    }
+                    LOGGER.warn("Delivered converted XML to {} but failed to remove original claim {} on retry: {}",
+                            deliveredPath, claimedPath, ex.getMessage());
+                }
+                return null;
+            });
+        } catch (RuntimeException ex) {
+            LOGGER.warn("Delivered converted XML to {} but failed to obtain fresh SFTP session to remove original claim {}: {}",
+                    deliveredPath, claimedPath, ex.getMessage());
+        }
+    }
+
     private void writeErrorNoteBestEffort(
             Session<SftpClient.DirEntry> session,
             ClaimedInterface claimed,
@@ -357,7 +389,10 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         try {
             byte[] noteBytes = buildErrorNote(claimed, reason, clock.instant()).getBytes(StandardCharsets.UTF_8);
             session.write(new ByteArrayInputStream(noteBytes), destination + ERROR_NOTE_SUFFIX);
-        } catch (IOException noteEx) {
+        } catch (IOException | RuntimeException noteEx) {
+            if (SftpSessionRetrySupport.isRecoverableTransportError(noteEx)) {
+                session.dirty();
+            }
             LOGGER.warn("Moved {} to {} in error/, but failed to write companion error note: {}",
                     claimed.claimedPath(), destination, noteEx.getMessage());
         }

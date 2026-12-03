@@ -41,7 +41,7 @@ public class SftpConvertedInterfaceDispatcher implements ConvertedInterfaceDispa
                 source.customer(),
                 source.messageType(),
                 convertedInterface.packageVersion(),
-                convertedInterface.convertedXml().length);
+                convertedInterface.convertedXmlLength());
     }
 
     @Override

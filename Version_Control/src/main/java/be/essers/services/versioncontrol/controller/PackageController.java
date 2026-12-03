@@ -1,6 +1,7 @@
 package be.essers.services.versioncontrol.controller;
 
 import be.essers.services.versioncontrol.domain.dto.MappingPackageOverviewDto;
+import be.essers.services.versioncontrol.domain.dto.PackageVersionDetailDto;
 import be.essers.services.versioncontrol.domain.dto.PackageVersionDto;
 import be.essers.services.versioncontrol.domain.dto.SetActivePackageRequest;
 import be.essers.services.versioncontrol.service.PackageStorageService;
@@ -15,6 +16,9 @@ import java.util.List;
 public class PackageController {
 
     private static final int MAX_LENGTH = 20;
+    private static final String COMPANY = "company";
+    private static final String PACKAGE_TYPE = "packageType";
+    private static final String VERSION = "version";
     private final PackageStorageService packageStorageService;
 
     public PackageController(PackageStorageService packageStorageService) {
@@ -26,7 +30,7 @@ public class PackageController {
             @RequestParam(required = false) String company
     ) {
         if (company != null) {
-            validateParam("company", company);
+            validateParam(COMPANY, company);
         }
         List<MappingPackageOverviewDto> packages = packageStorageService.listPackages(company);
         return ResponseEntity.ok(packages);
@@ -37,9 +41,21 @@ public class PackageController {
             @RequestParam String company,
             @RequestParam String packageType
     ) {
-        validateParam("company", company);
-        validateParam("packageType", packageType);
+        validateParam(COMPANY, company);
+        validateParam(PACKAGE_TYPE, packageType);
         return ResponseEntity.ok(packageStorageService.listVersions(company, packageType));
+    }
+
+    @GetMapping("/versions/changes")
+    public ResponseEntity<PackageVersionDetailDto> getVersionChanges(
+            @RequestParam String company,
+            @RequestParam String packageType,
+            @RequestParam String version
+    ) {
+        validateParam(COMPANY, company);
+        validateParam(PACKAGE_TYPE, packageType);
+        validateParam(VERSION, version);
+        return ResponseEntity.ok(packageStorageService.getVersionChanges(company, packageType, version));
     }
 
     @PutMapping("/active")
@@ -55,9 +71,9 @@ public class PackageController {
         String effectiveVersion = request != null && request.version() != null ? request.version() : version;
         String effectiveUser = request != null && request.user() != null ? request.user() : user;
 
-        validateParam("company", effectiveCompany);
-        validateParam("packageType", effectiveType);
-        validateParam("version", effectiveVersion);
+        validateParam(COMPANY, effectiveCompany);
+        validateParam(PACKAGE_TYPE, effectiveType);
+        validateParam(VERSION, effectiveVersion);
 
         MappingPackageOverviewDto updated = packageStorageService.setActivePackage(
                 effectiveCompany, effectiveType, effectiveVersion, effectiveUser
