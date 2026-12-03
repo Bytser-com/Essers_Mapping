@@ -1,0 +1,228 @@
+package be.pxl.services.runtime.processor;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import be.pxl.services.runtime.domain.ActiveMappingPackage;
+import be.pxl.services.runtime.domain.ClaimedInterface;
+import be.pxl.services.runtime.domain.ConvertedInterface;
+import be.pxl.services.runtime.exception.InvalidMappingPackageException;
+import be.pxl.services.runtime.exception.InvalidXmlException;
+import be.pxl.services.runtime.mapping.MappingPackageParser;
+import be.pxl.services.runtime.mapping.XmlConversionEngine;
+import be.pxl.services.runtime.mapping.model.DataType;
+import be.pxl.services.runtime.mapping.model.MappingExpression.FieldExpression;
+import be.pxl.services.runtime.mapping.model.MappingPackageDefinition;
+import be.pxl.services.runtime.mapping.model.MappingRule;
+import be.pxl.services.runtime.mapping.model.XmlPath;
+import be.pxl.services.runtime.storage.MappingPackageStorage;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@ExtendWith(MockitoExtension.class)
+class MappingInterfaceProcessorTest {
+
+    @Mock
+    private MappingPackageStorage mappingPackageStorage;
+
+    @Mock
+    private MappingPackageParser mappingPackageParser;
+
+    @Mock
+    private XmlConversionEngine xmlConversionEngine;
+
+    @Mock
+    private ConvertedInterfaceDispatcher convertedInterfaceDispatcher;
+
+    private MappingInterfaceProcessor processor;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @BeforeEach
+    void setUp() {
+        processor = new MappingInterfaceProcessor(
+                mappingPackageStorage,
+                mappingPackageParser,
+                xmlConversionEngine,
+                convertedInterfaceDispatcher);
+    }
+
+    @Test
+    void process_fetchesActivePackageParsesConvertsAndDispatchesInOrder() {
+        ClaimedInterface claimed = sampleClaimedInterface();
+        byte[] inputXml = "<DELVRY03><CITY1>Hasselt</CITY1></DELVRY03>".getBytes(StandardCharsets.UTF_8);
+        byte[] outputXml = "<SHP><CITY>Hasselt</CITY></SHP>".getBytes(StandardCharsets.UTF_8);
+        JsonNode rawJson = objectMapper.readTree("{\"schema_version\":\"3.0\",\"mappings\":[]}");
+
+        ActiveMappingPackage activePackage = new ActiveMappingPackage(
+                "nouryon",
+                "inbound",
+                "3.0.0",
+                ActiveMappingPackage.STATUS_ACTIVE,
+                "2026-12-01T10:00:00Z",
+                "analist_a",
+                rawJson);
+        MappingPackageDefinition definition = new MappingPackageDefinition("3.0", List.of(
+                new MappingRule(
+                        "1:1",
+                        XmlPath.parse("/SHP/CITY"),
+                        DataType.STRING,
+                        new FieldExpression(XmlPath.parse("/DELVRY03/CITY1")))
+        ));
+
+        when(mappingPackageStorage.getActivePackage("nouryon", "inbound")).thenReturn(activePackage);
+        when(mappingPackageParser.parse(rawJson)).thenReturn(definition);
+        when(xmlConversionEngine.convert(inputXml, definition)).thenReturn(outputXml);
+
+        processor.process(claimed, inputXml);
+
+        ArgumentCaptor<ConvertedInterface> captor = ArgumentCaptor.forClass(ConvertedInterface.class);
+        InOrder order = inOrder(
+                mappingPackageStorage,
+                mappingPackageParser,
+                xmlConversionEngine,
+                convertedInterfaceDispatcher);
+        order.verify(mappingPackageStorage).getActivePackage("nouryon", "inbound");
+        order.verify(mappingPackageParser).parse(rawJson);
+        order.verify(xmlConversionEngine).convert(inputXml, definition);
+        order.verify(convertedInterfaceDispatcher).dispatch(captor.capture());
+
+        ConvertedInterface dispatched = captor.getValue();
+        assertThat(dispatched.source()).isEqualTo(claimed);
+        assertThat(dispatched.packageVersion()).isEqualTo("3.0.0");
+        assertThat(dispatched.convertedXml()).isEqualTo(outputXml);
+    }
+
+    @Test
+    void process_rejectsNullClaimedInterfaceWithoutCallingDependencies() {
+        byte[] inputXml = "<DELVRY03/>".getBytes(StandardCharsets.UTF_8);
+
+        assertThatThrownBy(() -> processor.process(null, inputXml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("claimedInterface");
+
+        verifyNoInteractions(
+                mappingPackageStorage,
+                mappingPackageParser,
+                xmlConversionEngine,
+                convertedInterfaceDispatcher);
+    }
+
+    @Test
+    void process_rejectsNullOrEmptyXmlPayloadWithInvalidXmlException() {
+        ClaimedInterface claimed = sampleClaimedInterface();
+
+        assertThatThrownBy(() -> processor.process(claimed, null))
+                .isInstanceOf(InvalidXmlException.class)
+                .hasMessageContaining("order-001.xml");
+        assertThatThrownBy(() -> processor.process(claimed, new byte[0]))
+                .isInstanceOf(InvalidXmlException.class)
+                .hasMessageContaining("order-001.xml");
+
+        verifyNoInteractions(
+                mappingPackageStorage,
+                mappingPackageParser,
+                xmlConversionEngine,
+                convertedInterfaceDispatcher);
+    }
+
+    @Test
+    void process_rejectsNullActivePackageFromStorage() {
+        ClaimedInterface claimed = sampleClaimedInterface();
+        byte[] inputXml = "<DELVRY03/>".getBytes(StandardCharsets.UTF_8);
+        when(mappingPackageStorage.getActivePackage("nouryon", "inbound")).thenReturn(null);
+
+        assertThatThrownBy(() -> processor.process(claimed, inputXml))
+                .isInstanceOf(InvalidMappingPackageException.class);
+
+        verifyNoInteractions(mappingPackageParser, xmlConversionEngine, convertedInterfaceDispatcher);
+    }
+
+    @Test
+    void process_propagatesParserExceptionWithoutDispatching() {
+        ClaimedInterface claimed = sampleClaimedInterface();
+        byte[] inputXml = "<DELVRY03/>".getBytes(StandardCharsets.UTF_8);
+        JsonNode rawJson = objectMapper.readTree("{}");
+        ActiveMappingPackage activePackage = new ActiveMappingPackage(
+                "nouryon", "inbound", "1.0.0", ActiveMappingPackage.STATUS_ACTIVE,
+                "2026-12-01T10:00:00Z", "analist_a", rawJson);
+
+        when(mappingPackageStorage.getActivePackage("nouryon", "inbound")).thenReturn(activePackage);
+        when(mappingPackageParser.parse(rawJson)).thenThrow(new InvalidMappingPackageException("bad package"));
+
+        assertThatThrownBy(() -> processor.process(claimed, inputXml))
+                .isInstanceOf(InvalidMappingPackageException.class)
+                .hasMessage("bad package");
+
+        verifyNoInteractions(xmlConversionEngine, convertedInterfaceDispatcher);
+    }
+
+    @Test
+    void process_propagatesConversionExceptionWithoutDispatching() {
+        ClaimedInterface claimed = sampleClaimedInterface();
+        byte[] inputXml = "<BROKEN".getBytes(StandardCharsets.UTF_8);
+        JsonNode rawJson = objectMapper.readTree("{\"schema_version\":\"3.0\",\"mappings\":[]}");
+        ActiveMappingPackage activePackage = new ActiveMappingPackage(
+                "nouryon", "inbound", "1.0.0", ActiveMappingPackage.STATUS_ACTIVE,
+                "2026-12-01T10:00:00Z", "analist_a", rawJson);
+        MappingPackageDefinition definition = new MappingPackageDefinition("3.0", List.of());
+
+        when(mappingPackageStorage.getActivePackage("nouryon", "inbound")).thenReturn(activePackage);
+        when(mappingPackageParser.parse(rawJson)).thenReturn(definition);
+        when(xmlConversionEngine.convert(any(byte[].class), any(MappingPackageDefinition.class)))
+                .thenThrow(new InvalidXmlException("Interface is geen geldige XML"));
+
+        assertThatThrownBy(() -> processor.process(claimed, inputXml))
+                .isInstanceOf(InvalidXmlException.class);
+
+        verifyNoInteractions(convertedInterfaceDispatcher);
+    }
+
+    @Test
+    void loggingConvertedInterfaceDispatcher_validatesAndLogs() {
+        LoggingConvertedInterfaceDispatcher dispatcher = new LoggingConvertedInterfaceDispatcher();
+
+        assertThatThrownBy(() -> dispatcher.dispatch(null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("convertedInterface");
+
+        ConvertedInterface converted = new ConvertedInterface(
+                sampleClaimedInterface(),
+                "3.0.0",
+                "<SHP/>".getBytes(StandardCharsets.UTF_8));
+        assertThatCode(() -> dispatcher.dispatch(converted)).doesNotThrowAnyException();
+        assertThat(dispatcher.handlesProcessedFinalization()).isFalse();
+    }
+
+    @Test
+    void handlesProcessedFinalization_delegatesToDispatcher() {
+        when(convertedInterfaceDispatcher.handlesProcessedFinalization()).thenReturn(false, true);
+
+        assertThat(processor.handlesProcessedFinalization()).isFalse();
+        assertThat(processor.handlesProcessedFinalization()).isTrue();
+    }
+
+    private static ClaimedInterface sampleClaimedInterface() {
+        return new ClaimedInterface(
+                "nouryon",
+                "inbound",
+                "order-001.xml",
+                "/nouryon/inbound",
+                "/nouryon/inbound/processing/order-001.xml");
+    }
+}

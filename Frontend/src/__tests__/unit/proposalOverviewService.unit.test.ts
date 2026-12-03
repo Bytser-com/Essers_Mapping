@@ -143,6 +143,30 @@ describe('proposalPath', () => {
     expect(proposalPath({ id: 'a b/v1' })).toBe('/proposals/a%20b')
     expect(proposalPath({ id: 'ostavel' })).toBe('/proposals/ostavel')
   })
+
+  it('TC-188-01 keeps separate ids and query param per proposalType for the same customer', () => {
+    const inbound = toProposal({
+      company: 'kelmont',
+      customerName: 'Kelmont',
+      latestVersion: 'v1',
+      proposalType: 'inbound',
+      status: 'AI_GENERATING',
+      createdDate: '2026-12-03T11:00:00+01:00',
+    })
+    const outbound = toProposal({
+      company: 'kelmont',
+      customerName: 'Kelmont',
+      latestVersion: 'v2',
+      proposalType: 'outbound',
+      status: 'READY_FOR_REVIEW',
+      createdDate: '2026-12-03T10:00:00+01:00',
+    })
+
+    expect(inbound.id).toBe('kelmont/v1/inbound')
+    expect(outbound.id).toBe('kelmont/v2/outbound')
+    expect(proposalPath(inbound)).toBe('/proposals/kelmont?proposalType=inbound')
+    expect(proposalPath(outbound)).toBe('/proposals/kelmont?proposalType=outbound')
+  })
 })
 
 describe('refresh interval', () => {

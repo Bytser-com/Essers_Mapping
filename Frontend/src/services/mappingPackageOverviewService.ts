@@ -23,6 +23,22 @@ export type PackageVersion = {
   description: string | null
 }
 
+export type MappingChange = {
+  mapping: string
+  oldValue: string | null
+  newValue: string | null
+}
+
+export type PackageVersionDetail = {
+  version: string
+  isActive: boolean
+  createdAt: string | null
+  createdBy: string | null
+  description: string | null
+  previousVersion: string | null // null for the first version
+  changes: MappingChange[]
+}
+
 // Loads the latest package(s) of every customer, or only of one customer when `company` is given.
 export async function fetchPackages(
   company?: string,
@@ -77,4 +93,19 @@ export async function setActivePackage(
     throw new Error(`Setting active package failed (HTTP ${response.status})`)
   }
   return (await response.json()) as MappingPackageOverview
+}
+
+// Loads one version with its changes compared to the previous version.
+export async function fetchVersionChanges(
+  company: string,
+  packageType: string,
+  version: string,
+  signal?: AbortSignal,
+): Promise<PackageVersionDetail> {
+  const query = new URLSearchParams({ company, packageType, version }).toString()
+  const response = await fetch(`${VERSION_CONTROL_API}/packages/versions/changes?${query}`, { signal: signal ?? null })
+  if (!response.ok) {
+    throw new Error(`Loading version changes failed (HTTP ${response.status})`)
+  }
+  return (await response.json()) as PackageVersionDetail
 }

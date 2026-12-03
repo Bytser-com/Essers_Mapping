@@ -74,7 +74,10 @@ describe('VersionControl', () => {
 
     expect(screen.getByRole('heading', { name: 'Version Control' })).toBeInTheDocument()
     expect(screen.getByText('Alle klanten en hun mapping packages.')).toBeInTheDocument()
-    expect(screen.getByRole('searchbox', { name: 'Zoek een klant op naam' })).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Zoek een klant op naam' })).toHaveAttribute(
+      'placeholder',
+      'Waar ben je naar op zoek?...',
+    )
   })
 
   it('shows "Mapping packages laden…" while the list is loading', () => {

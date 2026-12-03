@@ -434,6 +434,9 @@ jobs:
 
             if [ -d "cluster-addons/monitoring/alloy" ]; then
               echo "Deploying Grafana Alloy Kubernetes container log collector DaemonSet..."
+              kubectl create configmap monitoring-environment --namespace monitoring \
+                --from-literal=CLUSTER_NAME="${OVERLAY}" \
+                --dry-run=client -o yaml | kubectl apply -f -
               kubectl apply -k "cluster-addons/monitoring/alloy/"
               kubectl rollout status daemonset/alloy-k8s -n monitoring --timeout=180s
             fi

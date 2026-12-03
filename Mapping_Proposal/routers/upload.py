@@ -76,13 +76,13 @@ async def upload_xml(
 
     file_contents = [(name, await file.read()) for name, file in zip(names, files)]
 
-    # Check on SFTP if a proposal folder already exists for this company (only 1 proposal per company allowed)
+    # Check on SFTP if an active (non-failed) proposal already exists for this company + type
     try:
-        if store.has_proposal(customer):
+        if store.has_proposal(customer, proposal_type=prop_type):
             metrics.record_upload('rejected_active')
             raise HTTPException(
                 status_code=400,
-                detail=f'Upload mislukt: er is momenteel al een voorstel actief voor {customer}. Dit voorstel moet eerst afgerond worden.',
+                detail=f'Upload mislukt: er is momenteel al een voorstel actief voor {customer} ({prop_type}). Dit voorstel moet eerst afgerond worden.',
             )
     except HTTPException:
         raise

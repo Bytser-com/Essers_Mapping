@@ -4,9 +4,12 @@ import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.util.List;
+import java.util.Objects;
+
 /**
- * A mapping package (MPackage.json). Only the {@code meta} block is read here;
- * the {@code mappings} are not needed for the overview and are skipped.
+ * A mapping package (MPackage.json): the {@code meta} block and the {@code mappings}
+ * (pairs of {@code source_path} / {@code target_path}).
  *
  * <pre>
  * {
@@ -31,8 +34,33 @@ public record MappingPackage(
 
         @JsonProperty("meta")
         @JsonAlias("metadata")
-        Meta meta
+        Meta meta,
+
+        @JsonProperty("mappings")
+        List<Mapping> mappings
 ) {
+
+    // Missing "mappings" or null entries must not make the meta block unreadable
+    public MappingPackage {
+        mappings = mappings != null ? mappings.stream().filter(Objects::nonNull).toList() : List.of();
+    }
+
+    /**
+     * One mapping rule: the {@code target_path} gets its value from {@code source_path} (may be null).
+     * When comparing versions a mapping is identified by its {@code source_path} and its value is the
+     * {@code target_path}; mappings without {@code source_path} are not compared.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Mapping(
+            @JsonProperty("source_path")
+            @JsonAlias("sourcePath")
+            String sourcePath,
+
+            @JsonProperty("target_path")
+            @JsonAlias("targetPath")
+            String targetPath
+    ) {
+    }
 
     /**
      * The {@code meta} block of a mapping package.

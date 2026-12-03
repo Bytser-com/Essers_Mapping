@@ -26,7 +26,8 @@ type ProposalState = {
   approvalMessage: ApprovalMessage | null;
   setApprovalMessage: (message: ApprovalMessage | null) => void;
   clearApprovalMessage: () => void;
-  fetchProposal: (company: string) => Promise<void>;
+  fetchProposal: (company: string, proposalType?: string) => Promise<void>;
+  refreshProposal: (company: string, proposalType?: string) => Promise<void>;
   downloadProposal: (company: string, version: string) => Promise<ProposalFileDetailsDto | null>;
   uploadProposal: (company: string, version: string, file: File) => Promise<boolean>;
   approveProposal: (company: string, version: string, description: string) => Promise<boolean>;
@@ -46,13 +47,28 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
   setApprovalMessage: (message) => set({ approvalMessage: message }),
   clearApprovalMessage: () => set({ approvalMessage: null }),
 
-  fetchProposal: async (company) => {
+  fetchProposal: async (company, proposalType) => {
     set({ loading: true, error: null });
     try {
-      const proposal = await getProposal(company);
+      const proposal = proposalType
+        ? await getProposal(company, undefined, proposalType)
+        : await getProposal(company);
       set({ proposal: proposal, loading: false });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : "Onbekende fout", loading: false });
+    }
+  },
+
+  // Reload without the "loading" screen, used while a step is "Bezig". When the proposal
+  // is gone (e.g. converted and removed), the page shows the error instead of the old data.
+  refreshProposal: async (company, proposalType) => {
+    try {
+      const proposal = proposalType
+        ? await getProposal(company, undefined, proposalType)
+        : await getProposal(company);
+      set({ proposal });
+    } catch (err) {
+      set({ proposal: null, error: err instanceof Error ? err.message : "Onbekende fout" });
     }
   },
 
@@ -73,7 +89,11 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
     try {
       const proposalType = get().proposal?.proposalType ?? "";
       await uploadProposalFile(company, version, proposalType, file);
-      await get().fetchProposal(company);
+      if (proposalType) {
+        await get().fetchProposal(company, proposalType);
+      } else {
+        await get().fetchProposal(company);
+      }
       return true;
     } catch (err) {
       set({ actionError: err instanceof Error ? err.message : "Onbekende fout" });

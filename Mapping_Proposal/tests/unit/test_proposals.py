@@ -386,4 +386,37 @@ def test_create_proposal_stores_proposal_type_in_lowercase(root, store):
     assert data['proposalType'] == 'inbound'
 
 
+def test_tc_188_01_separate_version_numbering_per_customer_and_type(root, tmp_path):
+    pkg_dir = tmp_path / 'packages' / 'nouryon'
+    (pkg_dir / 'v1' / 'inbound').mkdir(parents=True)
+    (pkg_dir / 'v3' / 'inbound').mkdir(parents=True)
+    (pkg_dir / 'v1' / 'outbound').mkdir(parents=True)
+
+    store = ProposalStore(root)
+    ref_in = store.create_proposal('Nouryon', 'inbound')
+    ref_out = store.create_proposal('Nouryon', 'outbound')
+    ref_acc = store.create_proposal('Nouryon', 'inboud-accept')
+
+    assert (ref_in.version, ref_in.folder) == (4, 'nouryon/v4/inbound')
+    assert (ref_out.version, ref_out.folder) == (2, 'nouryon/v2/outbound')
+    assert (ref_acc.version, ref_acc.folder) == (1, 'nouryon/v1/inboud-accept')
+    rows = {(r.proposal_type, r.version) for r in store.list_proposals()}
+    assert rows == {('inbound', 4), ('outbound', 2), ('inboud-accept', 1)}
+
+
+def test_tc_157_01_failed_proposal_version_is_reused_and_has_proposal_allows_retry(root, store):
+    ref1 = store.create_proposal('Klant A', 'inbound')
+    assert store.has_proposal('Klant A', 'inbound') is True
+    assert store.has_proposal('Klant A', 'outbound') is False
+
+    store.set_status(ref1, ProposalStatus.AI_GENERATING, AiStatus.FAILED, error='boom')
+    assert store.has_proposal('Klant A', 'inbound') is False
+
+    ref_retry = store.create_proposal('Klant A', 'inbound')
+    assert (ref_retry.version, ref_retry.folder) == (1, 'klant-a/v1/inbound')
+    assert len(store.list_proposals(all_versions=True)) == 1
+    assert store.has_proposal('Klant A', 'inbound') is True
+
+
+
 

@@ -6,6 +6,7 @@ import be.essers.services.versioncontrol.domain.dto.ProposalFileDataDto;
 import be.essers.services.versioncontrol.domain.dto.ProposalFileDetailsDto;
 import be.essers.services.versioncontrol.domain.dto.ProposalRowDto;
 import be.essers.services.versioncontrol.exception.EntityNotFoundException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.common.SftpConstants;
@@ -227,6 +228,7 @@ class SftpProposalStorageServiceTest {
 
         // VanRoey has v1 and v10 -> v10 is latest
         mockVersions("VanRoey", "v1", "v10");
+        mockVersionWithProposalJson("/Proposals/VanRoey/v1", proposalJson("2026-11-01T10:00:00+01:00", "READY_FOR_REVIEW"));
         mockVersionWithProposalJson("/Proposals/VanRoey/v10", proposalJson("2026-11-10T10:00:00+01:00", "READY_FOR_REVIEW"));
 
         // Google has v2 -> v2 is latest
@@ -661,6 +663,81 @@ class SftpProposalStorageServiceTest {
         assertEquals("Review required", row2.comment());
     }
 
+    // A proposal folder with the given metadata.json and a small Excel (story IT2627T06-63 tests)
+    private void mockProposalWithMetadata(String metaJson) throws Exception {
+        String versionPath = "/Proposals/VanRoey/v3";
+        when(template.exists("/Proposals/VanRoey")).thenReturn(true);
+        when(template.exists(versionPath)).thenReturn(true);
+        when(template.list(versionPath)).thenReturn(new SftpClient.DirEntry[]{
+                createEntry("mappingproposal.xlsx", false), createEntry("metadata.json", false)});
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream(metaJson.getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq(versionPath + "/metadata.json"), any(InputStreamCallback.class));
+
+        byte[] excelBytes;
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+            org.apache.poi.ss.usermodel.Row header = wb.createSheet("Mapping Proposal").createRow(0);
+            header.createCell(0).setCellValue("source_field");
+            header.createCell(1).setCellValue("target_field");
+            wb.write(baos);
+            excelBytes = baos.toByteArray();
+        }
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream(excelBytes)) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq(versionPath + "/mappingproposal.xlsx"), any(InputStreamCallback.class));
+    }
+
+    @Test
+    @DisplayName("TC-63-04 getProposalFileData returns the status of the AI review and of the conversion")
+    void getProposalFileData_returnsReviewAndConversionStatus() throws Exception {
+        mockProposalWithMetadata("""
+                {"company": "VanRoey", "status": "AI_CHECKING_REVIEW",
+                 "review_status": "SUCCEEDED", "conversion_status": "FAILED"}
+                """);
+
+        ProposalFileDataDto result = service.getProposalFileData("VanRoey", "v3");
+
+        assertEquals("SUCCEEDED", result.reviewStatus());
+        assertEquals("FAILED", result.conversionStatus());
+    }
+
+    @Test
+    @DisplayName("TC-63-01 getProposalFileData returns no step status for a proposal that was not submitted")
+    void getProposalFileData_withoutStepStatus_returnsNull() throws Exception {
+        mockProposalWithMetadata("""
+                {"company": "VanRoey", "status": "READY_FOR_REVIEW"}
+                """);
+
+        ProposalFileDataDto result = service.getProposalFileData("VanRoey", "v3");
+
+        // The frontend shows "Niet uitgevoerd" for a missing status
+        assertNull(result.reviewStatus());
+        assertNull(result.conversionStatus());
+    }
+
+    @Test
+    @DisplayName("getProposalFileData ignores an unknown step status and accepts lower case")
+    void getProposalFileData_unknownStepStatus_returnsNull() throws Exception {
+        mockProposalWithMetadata("""
+                {"company": "VanRoey", "status": "AI_CHECKING_REVIEW",
+                 "review_status": "running", "conversion_status": "HALF_DONE"}
+                """);
+
+        ProposalFileDataDto result = service.getProposalFileData("VanRoey", "v3");
+
+        assertEquals("RUNNING", result.reviewStatus());
+        assertNull(result.conversionStatus());
+    }
+
     @Test
     @DisplayName("getProposalFileData throws EntityNotFoundException when company does not exist")
     void getProposalFileData_companyNotFound_throwsEntityNotFound() {
@@ -919,6 +996,67 @@ class SftpProposalStorageServiceTest {
         assertTrue(savedMeta.contains("\"status\" : \"In review\"") || savedMeta.contains("\"status\":\"In review\""));
         assertTrue(savedMeta.contains("updated_time"));
         assertTrue(savedMeta.contains("updated_date"));
+    }
+
+    @Test
+    @DisplayName("overwriteProposalFile clears the review and conversion results of the previous Excel")
+    void overwriteProposalFile_clearsPreviousReviewResults() throws Exception {
+        String savedMeta = overwriteAndReadMetadata("""
+                {
+                  "company": "vanroey",
+                  "version": "v3",
+                  "status": "IN_REVIEW",
+                  "ai_status": "FAILED",
+                  "review_status": "SUCCEEDED",
+                  "conversion_status": "FAILED",
+                  "ai_review": { "decision": "REJECTED" },
+                  "ai_review_error": "timeout",
+                  "conversion_error": "Packages storage not reachable",
+                  "approval_description": "Eerste versie"
+                }
+                """);
+
+        JsonNode meta = objectMapper.readTree(savedMeta);
+        for (String field : List.of("review_status", "conversion_status", "ai_status", "ai_review",
+                "ai_review_error", "conversion_error")) {
+            assertFalse(meta.has(field), field + " should be removed");
+        }
+        assertEquals("In review", meta.get("status").asString());
+        assertEquals("Eerste versie", meta.get("approval_description").asString());
+    }
+
+    /** Uploads a new Excel over a proposal with the given proposal.json and returns the saved metadata. */
+    private String overwriteAndReadMetadata(String initialJson) throws Exception {
+        when(template.exists("/Proposals/vanroey")).thenReturn(true);
+        when(template.exists("/Proposals/vanroey/v3")).thenReturn(true);
+        when(template.list("/Proposals/vanroey/v3")).thenReturn(new SftpClient.DirEntry[]{
+                createEntry("mappingproposal.xlsx", false), createEntry("proposal.json", false)});
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream(initialJson.getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq("/Proposals/vanroey/v3/proposal.json"), any(InputStreamCallback.class));
+
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        doAnswer(invocation -> {
+            SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
+            return action.doInSession(session);
+        }).when(template).execute(any());
+
+        byte[] excel;
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            wb.createSheet("Sheet1");
+            wb.write(out);
+            excel = out.toByteArray();
+        }
+        service.overwriteProposalFile("vanroey", "v3", excel, "new_name.xlsx");
+
+        ArgumentCaptor<InputStream> metaCaptor = ArgumentCaptor.forClass(InputStream.class);
+        org.mockito.Mockito.verify(session).write(metaCaptor.capture(), eq("/Proposals/vanroey/v3/proposal.json"));
+        return new String(metaCaptor.getValue().readAllBytes(), StandardCharsets.UTF_8);
     }
 
     @Test
@@ -1572,5 +1710,62 @@ class SftpProposalStorageServiceTest {
         String savedMeta = new String(metaStream.readAllBytes(), StandardCharsets.UTF_8);
         assertTrue(savedMeta.contains("\"proposal_type\" : \"inbound\"") || savedMeta.contains("\"proposal_type\":\"inbound\""));
         assertTrue(savedMeta.contains("\"proposalType\" : \"inbound\"") || savedMeta.contains("\"proposalType\":\"inbound\""));
+    }
+
+    @Test
+    @DisplayName("TC-188-01 listProposals returns latest version per proposalType across different versions for same company")
+    void listProposals_returnsLatestVersionPerTypeAcrossDifferentVersions() throws Exception {
+        when(template.exists("/Proposals")).thenReturn(true);
+        when(template.list("/Proposals")).thenReturn(new SftpClient.DirEntry[]{createEntry("kelmont", true)});
+        when(template.list("/Proposals/kelmont")).thenReturn(new SftpClient.DirEntry[]{
+                createEntry("v1", true),
+                createEntry("v2", true)
+        });
+        when(template.list("/Proposals/kelmont/v2")).thenReturn(new SftpClient.DirEntry[]{createEntry("outbound", true)});
+        when(template.list("/Proposals/kelmont/v1")).thenReturn(new SftpClient.DirEntry[]{createEntry("inbound", true)});
+        when(template.list("/Proposals/kelmont/v2/outbound")).thenReturn(new SftpClient.DirEntry[]{createEntry("proposal.json", false)});
+        when(template.list("/Proposals/kelmont/v1/inbound")).thenReturn(new SftpClient.DirEntry[]{createEntry("proposal.json", false)});
+
+        String outboundJson = """
+                {
+                  "customer": "Kelmont",
+                  "company": "Kelmont",
+                  "version": "v2",
+                  "proposal_type": "outbound",
+                  "uploaded_at": "2026-12-03T10:00:00+01:00",
+                  "status": "READY_FOR_REVIEW"
+                }
+                """;
+        String inboundJson = """
+                {
+                  "customer": "Kelmont",
+                  "company": "Kelmont",
+                  "version": "v1",
+                  "proposal_type": "inbound",
+                  "uploaded_at": "2026-12-03T11:00:00+01:00",
+                  "status": "AI_GENERATING",
+                  "ai_status": "RUNNING"
+                }
+                """;
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream(outboundJson.getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq("/Proposals/kelmont/v2/outbound/proposal.json"), any(InputStreamCallback.class));
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream(inboundJson.getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq("/Proposals/kelmont/v1/inbound/proposal.json"), any(InputStreamCallback.class));
+
+        List<CompanyProposalOverviewDto> result = service.listProposals(null);
+
+        assertEquals(2, result.size());
+        assertTrue(result.stream().anyMatch(p -> "inbound".equals(p.proposalType()) && "v1".equals(p.latestVersion())));
+        assertTrue(result.stream().anyMatch(p -> "outbound".equals(p.proposalType()) && "v2".equals(p.latestVersion())));
     }
 }

@@ -238,7 +238,7 @@ class RuntimePipelineSftpIT {
         Path unknownError = runtimeHome.resolve("Clients/unknown-client/inbound/error");
         assertTrue(Files.exists(unknownError.resolve("orphan.xml")));
         String errorNote = Files.readString(unknownError.resolve("orphan.xml.error.txt"), StandardCharsets.UTF_8);
-        assertTrue(errorNote.contains("MappingPackageNotFoundException"));
+        assertTrue(errorNote.contains("reason=Geen actief mapping package voor deze klant en dit type"));
     }
 
     @Test

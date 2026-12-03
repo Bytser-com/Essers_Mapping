@@ -1,0 +1,61 @@
+# Optional test sources for TC-165-01/02. Not deployed by the pipeline.
+# Apply in the intended cluster; the two pods disappear after ten minutes.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: monitoring-log-check-a
+  namespace: monitoring
+spec:
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: marker
+          image: busybox:1.37.0
+          command: [sh, -c, 'echo "ESSERS-LOG-CHECK-A $(date -u +%Y-%m-%dT%H:%M:%SZ)"; sleep 15']
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 16Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: monitoring-log-check-b
+  namespace: monitoring
+spec:
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: marker
+          image: busybox:1.37.0
+          command: [sh, -c, 'echo "ESSERS-LOG-CHECK-B $(date -u +%Y-%m-%dT%H:%M:%SZ)"; sleep 15']
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 16Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

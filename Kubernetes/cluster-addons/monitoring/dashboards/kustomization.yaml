@@ -8,3 +8,4 @@ resources:
   - k8s-cluster-overview-cm.yaml
   - essers-proposals-ai-pipeline-cm.yaml
   - essers-services-overview-cm.yaml
+  - essers-pod-logs-cm.yaml

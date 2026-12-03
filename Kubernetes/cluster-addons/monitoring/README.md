@@ -1,4 +1,4 @@
-# Kubernetes Monitoring, Dashboards & Discord Alerting (`IT2627T06-164`)
+# Kubernetes Monitoring & Pod Logs (`IT2627T06-164` / `IT2627T06-165`)
 
 Declarative, GitOps-managed observability stack for **Essers Mapping** across the **Testing** and **Production** MiniPC Kubernetes clusters using **Prometheus Operator (`kube-prometheus-stack`)**, **Grafana**, **Alertmanager (Discord)**, **Loki**, **Grafana Alloy**, and **Calico Zero-Trust NetworkPolicies**.
 
@@ -26,7 +26,7 @@ Declarative, GitOps-managed observability stack for **Essers Mapping** across th
                │           │ GitOps sidecar                         │ Alerts (:9093)│
                │           ▼                                        ▼               │
                │  ┌─────────────────┐                  ┌─────────────────────────┐  │
-               │  │  3 Dashboards   │                  │ Alertmanager -> Discord │  │
+               │  │  4 Dashboards   │                  │ Alertmanager -> Discord │  │
                │  │  (ConfigMaps)   │                  └─────────────────────────┘  │
                │  └─────────────────┘                                               │
                └────────────────────────────────────────────────────┬───────────────┘
@@ -51,13 +51,18 @@ Declarative, GitOps-managed observability stack for **Essers Mapping** across th
 
 ### Prometheus Scrape Targets
 
-Prometheus scrapes the following targets with `cluster="testing"` or `cluster="production"` attached via `metricRelabelings` / `relabelings`:
+Prometheus scrapes the following targets with `cluster="testing"` or `cluster="production"` attached via target `relabelings`:
 
 * **Kubernetes & Pods:** `kubelet` (`/metrics` & `/metrics/cadvisor`), `kube-state-metrics`, `kube-apiserver`, `coredns`.
 * **Host / MiniPC VMs:** `node-exporter` pushed via Grafana Alloy (`remote_write`) with `cluster` and `environment` labels.
 * **Ingress:** `ingress-nginx` controller metrics (`port 10254`, enabled via `controller.metrics.enabled: true`).
 * **Essers Application Metrics:** `mapping-proposal` (`:8000/metrics`), `mapping-converter` (`:8000/metrics`), `runtime-backend` (`:8080/actuator/prometheus`, 15s interval for KEDA backlog autoscaling), `version-control-backend` (`:8080/actuator/prometheus`), and SFTPGo telemetryd on `sftp-runtime` / `sftp-shared` (`:10000/metrics`).
 * **Self-monitoring:** `prometheus`, `alertmanager`.
+
+Target labels also apply to `up`, which is used by the target-health dashboard.
+Metric relabeling alone does not label that automatically generated series
+([Prometheus documentation](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#metric_relabel_configs)).
+The kubelet endpoints keep the chart's `metrics_path` label as well.
 
 > **Intentionally disabled targets (to keep `/targets` 100% UP):**
 > * `kubeEtcd`, `kubeControllerManager`, `kubeScheduler`, `kubeProxy`: kubeadm binds these control-plane daemons to `127.0.0.1` by default, so scraping them remotely causes permanent `DOWN` targets.
@@ -122,16 +127,19 @@ Every pod CPU, RAM, throttling, network, disk, restart, and log panel filters on
 | **Loki CPU / RAM** | `100m / 400m`, `192Mi / 512Mi` | `100m / 400m`, `192Mi / 512Mi` |
 | **Alloy DaemonSet (per node) CPU / RAM** | `50m / 200m`, `64Mi / 256Mi` | `50m / 200m`, `64Mi / 256Mi` |
 | **Total Monitoring Storage (PVC)** | **`32 GiB`** (+ 20 GiB SFTP = **52 GiB / 128 GB**) | **`37 GiB`** (+ 70 GiB SFTP = **107 GiB / 128 GB**) |
-| **Total Monitoring CPU (req / limit)** | `~470m` req / `~2.15 cores` max limit (of 8 vCPU) | `~645m` req / `~2.65 cores` max limit (of 8 vCPU) |
-| **Total Monitoring RAM (req / limit)** | `~1.09 GiB` req / `~3.06 GiB` max limit (of 8 GiB) | `~1.44 GiB` req / `~3.56 GiB` max limit (of 8 GiB) |
 
-> **Upgrade note for existing Production PVCs:** Kubernetes does not allow shrinking an already-bound PVC in place. If the Production cluster previously provisioned larger `50Gi` Prometheus / `20Gi` Grafana / `5Gi` Alertmanager PVCs, delete and recreate those PVCs during a maintenance window before running `helm upgrade` with the tighter MiniPC sizes.
+Alloy has one pod per node; count its resources separately on the control plane
+and worker. Grafana sidecars and Prometheus/Alertmanager config reloaders also
+consume resources. Use the actual podspecs when checking the total capacity,
+including the application pods; the table gives the configured component limits.
+
+> **Existing PVCs:** Kubernetes cannot shrink an already-bound PVC. Keep a larger existing volume until a separately planned migration with a backup is possible. Do not delete stored metrics or logs just to match the smaller requested size. Check the actual PVC sizes when testing.
 
 ---
 
 ## 5. GitOps Dashboards (`Kubernetes/cluster-addons/monitoring/dashboards/`)
 
-All three dashboards are auto-discovered by the Grafana sidecar (`grafana_dashboard: "1"`) into the **Essers** folder:
+All four dashboards are auto-discovered by the Grafana sidecar (`grafana_dashboard: "1"`) into the **Essers** folder:
 
 1. **Kubernetes Pod & Cluster Resource Health (`essers-k8s-cluster-overview`)**
    * Primary dashboard for **Issue 164** (`TC-164-01`, `TC-164-02`, `TC-164-03`).
@@ -141,6 +149,35 @@ All three dashboards are auto-discovered by the Grafana sidecar (`grafana_dashbo
    * Incoming upload queue depth (`pending`, `processing`, `failed`), upload outcomes, AI generation & AI review decisions (`Mapping_Converter` `/metrics`), Excel→JSON conversion counts, average AI processing duration, Ingress traffic/latency, and live logs filtered on `mapping-proposal` & `mapping-converter`.
 3. **Essers Mapping End-to-End Zone Telemetry (`essers-services-overview`)**
    * Zone 1 (Preparation), Zone 2 (Shared Storage), and Zone 3 (Runtime) deployment availability, CPU/RAM, SFTP PVC fill %, pod network I/O, restarts, and application logs — with `cluster`, `namespace`, and `pod` filters.
+4. **Essers Mapping — Podlogs (`essers-pod-logs`)**
+   * Dashboard for **Issue 165** with environment, namespace, pod and text filters.
+   * Its dropdowns use Loki labels directly, so log searches do not depend on Prometheus being available.
+
+### Pod log collection and retention (Issue 165)
+
+Alloy reads `/var/log/pods` on each node, including the control plane. It extracts
+the namespace, pod and container from the file path and removes the CRI envelope.
+Every log stream also receives `cluster`, `environment` and `node` labels.
+The pipeline creates the `monitoring-environment` ConfigMap with
+`CLUSTER_NAME=testing` or `CLUSTER_NAME=production` before deploying Alloy.
+Alloy and Grafana use `http://loki.monitoring:3100`. This namespace-qualified
+service name works with both custom cluster DNS domains; hardcoding
+`.svc.cluster.local` caused DNS failures on the Testing cluster.
+
+Loki keeps logs for **168 hours (7 days)** in a **15Gi Longhorn PVC** per cluster.
+It requests **100m CPU / 192Mi RAM** and is limited to **400m / 512Mi**.
+Alloy requests **50m / 64Mi** per node and is limited to **200m / 256Mi**.
+The TSDB compactor performs retention, with a **24h index**, a **10-minute
+compaction interval** and a **2h delay** before deleting marked chunks. Retention
+does not mean the disk usage drops immediately at exactly seven days.
+
+The plain configuration files are `alloy/config.alloy` and `loki/loki.yaml`.
+Kustomize generates versioned ConfigMaps from them. A config change updates the
+pod's ConfigMap reference and therefore triggers a rollout; existing Loki data
+remains on its PVC. Alloy's read positions use an `emptyDir`, so a collector pod
+replacement can replay retained local log files. This is a PoC, not an exactly-once log archive.
+
+See [TESTPLAN.md](TESTPLAN.md) for the existing Jira tests and the local Docker smoke test.
 
 ---
 
@@ -170,6 +207,9 @@ kubectl apply -f Kubernetes/cluster-addons/monitoring/network-policies.yaml
 kubectl apply -f Kubernetes/cluster-addons/monitoring/service-monitors/
 kubectl apply -k Kubernetes/cluster-addons/monitoring/alerts/
 kubectl apply -k Kubernetes/cluster-addons/monitoring/loki/
+# Set production instead when connected to that cluster.
+kubectl create configmap monitoring-environment -n monitoring \
+  --from-literal=CLUSTER_NAME=testing --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -k Kubernetes/cluster-addons/monitoring/alloy/
 kubectl apply -k Kubernetes/cluster-addons/monitoring/datasources/
 kubectl apply -k Kubernetes/cluster-addons/monitoring/dashboards/

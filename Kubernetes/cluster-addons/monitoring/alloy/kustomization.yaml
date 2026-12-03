@@ -5,5 +5,15 @@ namespace: monitoring
 
 resources:
   - alloy-rbac.yaml
-  - alloy-config.yaml
   - alloy-daemonset.yaml
+
+# A changed configuration gets a new name, which rolls out the DaemonSet.
+configMapGenerator:
+  - name: alloy-k8s-config
+    files:
+      - config.alloy
+
+generatorOptions:
+  labels:
+    app.kubernetes.io/name: alloy-k8s
+    app.kubernetes.io/part-of: essers-mapping

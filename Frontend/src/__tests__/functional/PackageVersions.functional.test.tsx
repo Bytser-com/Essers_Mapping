@@ -4,7 +4,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import PackageVersions from '../../pages/PackageVersions'
 import { fetchPackageVersions, type PackageVersion } from '../../services/mappingPackageOverviewService'
 import { useMappingPackageStore } from '../../stores/mappingPackageStore'
@@ -33,11 +33,17 @@ const LONG_DESCRIPTION =
   'postcodes toegevoegd en de standaardwaarde voor het land gewijzigd van BE naar NL voor alle zendingen ' +
   'die via het depot in Venlo vertrekken'
 
-function renderPage() {
+// Stands in for the page of one version: shows the path it was opened with
+function OpenedVersion() {
+  return <p data-testid="opened-version">{useLocation().pathname}</p>
+}
+
+function renderPage(path = '/package-versions/brevalis/inbound') {
   return render(
-    <MemoryRouter initialEntries={['/package-versions/brevalis/inbound']}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/package-versions/:company/:packageType" element={<PackageVersions />} />
+        <Route path="/package-versions/:company/:packageType/:version" element={<OpenedVersion />} />
         <Route path="/version-control" element={<p>Overzicht</p>} />
       </Routes>
     </MemoryRouter>,
@@ -74,6 +80,10 @@ describe('PackageVersions', () => {
     expect(screen.getByRole('link', { name: 'Version Control' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'brevalis' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Versiegeschiedenis' })).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Zoek in versies' })).toHaveAttribute(
+      'placeholder',
+      'Waar ben je naar op zoek?...',
+    )
   })
 
   it('shows "Versies laden…" while the versions are loading', () => {
@@ -256,5 +266,123 @@ describe('PackageVersions', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('De versies konden niet geladen worden.')
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  describe('search functionality', () => {
+    it('filters versions by version name (case-insensitive)', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'V2')
+
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v2')
+    })
+
+    it('filters versions by "Actief" status', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'actief')
+
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v2')
+    })
+
+    it('filters versions by description (omschrijving)', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'toegevoegd')
+
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v2')
+    })
+
+    it('filters versions by date and by time', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, '12/11/2026')
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v3')
+
+      await userEvent.clear(searchInput)
+      await userEvent.type(searchInput, '09:30')
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v1')
+    })
+
+    it('filters versions by user (door)', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'Analist B')
+
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v2')
+    })
+
+    it('supports multi-token search across version, status, description, date, time and user', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'actief 10:00 analist b')
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v2')
+
+      await userEvent.clear(searchInput)
+      await userEvent.type(searchInput, '29/09/2026 eerste')
+      expect(bodyRows()).toHaveLength(1)
+      expect(within(bodyRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('v1')
+    })
+
+    it('shows empty search message when no versions match and restores rows when cleared', async () => {
+      answers([v3, v2, v1])
+      renderPage()
+      await screen.findByText('v3')
+
+      const searchInput = screen.getByRole('searchbox', { name: 'Zoek in versies' })
+      await userEvent.type(searchInput, 'onbekend')
+
+      expect(screen.getByText('Geen versies gevonden die voldoen aan de zoekcriteria.')).toBeInTheDocument()
+
+      await userEvent.clear(searchInput)
+      expect(bodyRows()).toHaveLength(3)
+    })
+  })
+
+  it('"Openen" opens the page of that version', async () => {
+    answers([v3, v2, v1])
+    renderPage()
+
+    await screen.findByText('v3')
+    await userEvent.click(within(bodyRows()[1]!).getByRole('button', { name: 'Openen' }))
+
+    expect(screen.getByTestId('opened-version')).toHaveTextContent('/package-versions/brevalis/inbound/v2')
+  })
+
+  it('"Openen" encodes the company, type and version in the URL', async () => {
+    answers([{ ...v3, version: 'v3 #1' }])
+    renderPage('/package-versions/Brevalis%20%26%20Co%2FBE/inbound')
+
+    await screen.findByText('v3 #1')
+    await userEvent.click(screen.getByRole('button', { name: 'Openen' }))
+
+    expect(screen.getByTestId('opened-version')).toHaveTextContent(
+      '/package-versions/Brevalis%20%26%20Co%2FBE/inbound/v3%20%231',
+    )
   })
 })

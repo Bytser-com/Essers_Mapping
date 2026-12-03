@@ -34,10 +34,33 @@ public record ProposalMetadata(
         String proposalType,
 
         @JsonAlias({"ai_review", "aiReview"})
-        Object aiReview
+        Object aiReview,
+
+        // Story IT2627T06-63: status of the AI review and of the conversion (written by Mapping_Converter)
+        @JsonAlias({"review_status", "reviewStatus"})
+        String reviewStatus,
+
+        @JsonAlias({"conversion_status", "conversionStatus"})
+        String conversionStatus
 ) {
     public ProposalMetadata {
         proposalType = (proposalType != null) ? proposalType.toLowerCase() : null;
+    }
+
+    public ProposalMetadata(
+            String company,
+            String version,
+            String filename,
+            String createdDate,
+            String createdBy,
+            String description,
+            String status,
+            String aiStatus,
+            String updatedAt,
+            String proposalType,
+            Object aiReview
+    ) {
+        this(company, version, filename, createdDate, createdBy, description, status, aiStatus, updatedAt, proposalType, aiReview, null, null);
     }
 
     public ProposalMetadata(

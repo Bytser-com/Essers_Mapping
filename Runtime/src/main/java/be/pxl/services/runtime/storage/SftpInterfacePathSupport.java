@@ -25,6 +25,7 @@ final class SftpInterfacePathSupport {
     static final String PROCESSED_DIR = "processed";
     static final String ERROR_DIR = "error";
     static final String PROCESSING_SUFFIX = ".processing";
+    static final String CONVERTED_TEMP_SUFFIX = ".converted.tmp";
     static final String ERROR_NOTE_SUFFIX = ".error.txt";
     private static final String XML_EXTENSION = ".xml";
     private static final long MIN_CLAIM_EPOCH_MILLIS = 1_000_000_000_000L; // 2001-09-09 UTC (13 digits)
@@ -60,6 +61,15 @@ final class SftpInterfacePathSupport {
         return filename + "." + claimedAt.toEpochMilli() + "." + shortToken() + PROCESSING_SUFFIX;
     }
 
+    /**
+     * Format: {@code <filename>.<epochMs>.<6-char-token>.converted.tmp}.
+     * Written inside {@code processing/} and atomically renamed into {@code processed/}
+     * so downstream consumers never observe partial XML writes.
+     */
+    static String buildConvertedTempFilename(String filename, Instant timestamp) {
+        return filename + "." + timestamp.toEpochMilli() + "." + shortToken() + CONVERTED_TEMP_SUFFIX;
+    }
+
     static String buildCollisionFreeName(String filename, long epochMillis, String token) {
         String suffix = "_" + epochMillis + "_" + token;
         int dotIndex = filename.lastIndexOf('.');
@@ -88,19 +98,23 @@ final class SftpInterfacePathSupport {
     }
 
     static Optional<Instant> extractClaimTimestamp(SftpClient.DirEntry entry) {
+        return extractEmbeddedTimestamp(entry, PROCESSING_SUFFIX);
+    }
+
+    static Optional<Instant> extractEmbeddedTimestamp(SftpClient.DirEntry entry, String suffix) {
         if (entry == null || entry.getFilename() == null) {
             return Optional.empty();
         }
-        String body = stripProcessingSuffix(entry.getFilename());
+        String body = stripSuffix(entry.getFilename(), suffix);
         int tokenDot = body.lastIndexOf('.');
         int prevDot = tokenDot > 0 ? body.lastIndexOf('.', tokenDot - 1) : -1;
         if (prevDot > 0) {
-            // Current format: <filename>.<epochMs>.<token>.processing
+            // Current format: <filename>.<epochMs>.<token><suffix>
             Optional<Long> currentEpochMs = parsePlausibleEpochMillis(body.substring(prevDot + 1, tokenDot));
             if (currentEpochMs.isPresent()) {
                 return Optional.of(Instant.ofEpochMilli(currentEpochMs.get()));
             }
-            // Legacy format: <filename>.<epochMs>.<instanceId>.<token>.processing
+            // Legacy format (rolling-upgrade compatibility): <filename>.<epochMs>.<instanceId>.<token><suffix>
             int timestampDot = body.lastIndexOf('.', prevDot - 1);
             if (timestampDot > 0) {
                 Optional<Long> legacyEpochMs = parsePlausibleEpochMillis(body.substring(timestampDot + 1, prevDot));
@@ -136,14 +150,22 @@ final class SftpInterfacePathSupport {
     }
 
     static boolean isStaleProcessingFile(SftpClient.DirEntry entry, Instant staleCutoff) {
+        return isStaleSuffixedFile(entry, PROCESSING_SUFFIX, staleCutoff);
+    }
+
+    static boolean isStaleConvertedTempFile(SftpClient.DirEntry entry, Instant staleCutoff) {
+        return isStaleSuffixedFile(entry, CONVERTED_TEMP_SUFFIX, staleCutoff);
+    }
+
+    private static boolean isStaleSuffixedFile(SftpClient.DirEntry entry, String suffix, Instant staleCutoff) {
         if (!isRegularFile(entry)) {
             return false;
         }
         String filename = entry.getFilename();
-        if (!isSafeSegment(filename) || !filename.endsWith(PROCESSING_SUFFIX)) {
+        if (!isSafeSegment(filename) || !filename.endsWith(suffix)) {
             return false;
         }
-        return extractClaimTimestamp(entry).map(claimedAt -> !claimedAt.isAfter(staleCutoff)).orElse(false);
+        return extractEmbeddedTimestamp(entry, suffix).map(timestamp -> !timestamp.isAfter(staleCutoff)).orElse(false);
     }
 
     static boolean isSafeSegment(String segment) {
@@ -225,9 +247,13 @@ final class SftpInterfacePathSupport {
     }
 
     private static String stripProcessingSuffix(String claimedFilename) {
-        return claimedFilename.endsWith(PROCESSING_SUFFIX)
-                ? claimedFilename.substring(0, claimedFilename.length() - PROCESSING_SUFFIX.length())
-                : claimedFilename;
+        return stripSuffix(claimedFilename, PROCESSING_SUFFIX);
+    }
+
+    private static String stripSuffix(String filename, String suffix) {
+        return filename.endsWith(suffix)
+                ? filename.substring(0, filename.length() - suffix.length())
+                : filename;
     }
 
     private static Optional<Long> parsePlausibleEpochMillis(String candidate) {

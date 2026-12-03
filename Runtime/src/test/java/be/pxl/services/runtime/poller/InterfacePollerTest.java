@@ -107,6 +107,27 @@ class InterfacePollerTest {
     }
 
     @Test
+    @DisplayName("drainOnce skips redundant moveToProcessed when processor already finalized converted output")
+    void drainOnceSkipsMoveToProcessedWhenProcessorHandlesFinalization() {
+        IncomingInterface incoming = incomingFile("order_converted.xml");
+        ClaimedInterface claimed = claimedFile("order_converted.xml");
+
+        when(processor.handlesProcessedFinalization()).thenReturn(true);
+        when(storage.listReadyIncoming(Duration.ofMillis(3_000L))).thenReturn(List.of(incoming));
+        when(storage.tryClaim(incoming, INSTANCE_ID)).thenReturn(Optional.of(claimed));
+        when(storage.readBytes(claimed)).thenReturn(SAMPLE_XML);
+
+        DrainOutcome outcome = poller.drainOnce();
+        poller.stop();
+
+        assertEquals(DrainOutcome.IDLE, outcome);
+        verify(processor).process(claimed, SAMPLE_XML);
+        verify(storage, never()).moveToProcessed(any());
+        assertEquals(1.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
+        assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
+    }
+
+    @Test
     @DisplayName("WORKERS_BUSY skips SFTP scans immediately, but refreshes backlog gauge after baseIntervalMs")
     void workersBusySkipsImmediateScanAndRefreshesBacklogAfterBaseInterval() throws Exception {
         InterfacePoller singleWorkerPoller = new InterfacePoller(
@@ -162,7 +183,7 @@ class InterfacePollerTest {
     }
 
     @Test
-    @DisplayName("drainOnce isolates processing errors, includes exception type and quarantines oversized files")
+    @DisplayName("drainOnce isolates processing errors, writes a readable reason and quarantines oversized files")
     void drainOnceIsolatesFailuresPerFile() {
         IncomingInterface badIncoming = incomingFile("bad.xml");
         IncomingInterface oversizedIncoming = incomingFile("huge.xml");
@@ -184,8 +205,8 @@ class InterfacePollerTest {
         poller.drainOnce();
         poller.stop();
 
-        verify(storage).moveToError(badClaimed, "NullPointerException");
-        verify(storage).moveToError(oversizedClaimed, "InterfacePayloadTooLargeException: Exceeds 25MB limit");
+        verify(storage).moveToError(badClaimed, "Onverwachte fout bij het verwerken (NullPointerException)");
+        verify(storage).moveToError(oversizedClaimed, "Interface is te groot om te verwerken (Exceeds 25MB limit)");
         verify(storage).moveToProcessed(goodClaimed);
         assertEquals(2.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
         assertEquals(1.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
@@ -240,7 +261,7 @@ class InterfacePollerTest {
         verify(storage, never()).moveToError(eq(outageClaimed), any());
         verify(storage, never()).moveToProcessed(outageClaimed);
         verify(storage).moveToError(missingPkgClaimed,
-                "MappingPackageNotFoundException: No outbound mapping package found");
+                "Geen actief mapping package voor deze klant en dit type (No outbound mapping package found)");
         assertEquals(1.0, meterRegistry.get(RuntimeMetrics.STORAGE_ERRORS_METRIC).counter().count());
         assertEquals(1.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
         assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
@@ -326,6 +347,26 @@ class InterfacePollerTest {
 
         assertEquals(2, poller.recoverStaleOnce());
         verify(storage).recoverStaleClaims(Duration.ofMillis(300_000L));
+    }
+
+    @Test
+    @DisplayName("Transient RuntimeStorageException during processing leaves file in processing/ for recovery")
+    void transientRuntimeStorageErrorDuringProcessingLeavesFileInProcessing() {
+        IncomingInterface incoming = incomingFile("order_downstream_glitch.xml");
+        ClaimedInterface claimed = claimedFile("order_downstream_glitch.xml");
+        when(storage.listReadyIncoming(any())).thenReturn(List.of(incoming));
+        when(storage.tryClaim(incoming, INSTANCE_ID)).thenReturn(Optional.of(claimed));
+        when(storage.readBytes(claimed)).thenReturn(SAMPLE_XML);
+        doThrow(new RuntimeStorageException("downstream SFTP temporarily unreachable"))
+                .when(processor).process(eq(claimed), any());
+
+        poller.drainOnce();
+        poller.stop();
+
+        verify(storage, never()).moveToProcessed(any());
+        verify(storage, never()).moveToError(any(), any());
+        assertEquals(1.0, meterRegistry.get(RuntimeMetrics.STORAGE_ERRORS_METRIC).counter().count());
+        assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
     }
 
     @Test

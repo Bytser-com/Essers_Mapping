@@ -3,10 +3,10 @@ name: Pipeline Validation
 on:
   pull_request:
     branches: [main, Testing, Development]
-    paths: ['.github/**', 'Scripts/**']
+    paths: ['.github/**', 'Scripts/**', 'Kubernetes/cluster-addons/monitoring/**']
   push:
     branches: [main, Testing, Development]
-    paths: ['.github/**', 'Scripts/**']
+    paths: ['.github/**', 'Scripts/**', 'Kubernetes/cluster-addons/monitoring/**']
   workflow_dispatch:
 
 permissions:
