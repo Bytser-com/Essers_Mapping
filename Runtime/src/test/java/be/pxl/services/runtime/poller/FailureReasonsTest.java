@@ -135,11 +135,18 @@ class FailureReasonsTest {
     @Test
     @DisplayName("Unicode line separators, C1 controls and bidi overrides cannot fake a line or reorder text")
     void unicodeLineBreaksAndBidiAreRemoved() {
-        String reason = FailureReasons.describe(new XmlConversionException(
-                "bad reason=forged x\u0085y‮z​end"));
+        char lineSep = (char) 0x2028;
+        char paraSep = (char) 0x2029;
+        char nextLine = (char) 0x0085;
+        char bidiOverride = (char) 0x202E;
+        char zeroWidth = (char) 0x200B;
+
+        String raw = "bad" + lineSep + "reason=forged" + paraSep
+                + "x" + nextLine + "y" + bidiOverride + "z" + zeroWidth + "end";
+        String reason = FailureReasons.describe(new XmlConversionException(raw));
 
         assertEquals("Fout tijdens de conversie (bad reason=forged x y z end)", reason);
-        for (char unsafe : new char[] {' ', ' ', '\u0085', '‮', '​'}) {
+        for (char unsafe : new char[] {lineSep, paraSep, nextLine, bidiOverride, zeroWidth}) {
             assertFalse(reason.indexOf(unsafe) >= 0, "unsafe character U+" + Integer.toHexString(unsafe));
         }
     }
