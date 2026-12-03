@@ -661,6 +661,81 @@ class SftpProposalStorageServiceTest {
         assertEquals("Review required", row2.comment());
     }
 
+    // A proposal folder with the given metadata.json and a small Excel (story IT2627T06-63 tests)
+    private void mockProposalWithMetadata(String metaJson) throws Exception {
+        String versionPath = "/Proposals/VanRoey/v3";
+        when(template.exists("/Proposals/VanRoey")).thenReturn(true);
+        when(template.exists(versionPath)).thenReturn(true);
+        when(template.list(versionPath)).thenReturn(new SftpClient.DirEntry[]{
+                createEntry("mappingproposal.xlsx", false), createEntry("metadata.json", false)});
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream(metaJson.getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq(versionPath + "/metadata.json"), any(InputStreamCallback.class));
+
+        byte[] excelBytes;
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+            org.apache.poi.ss.usermodel.Row header = wb.createSheet("Mapping Proposal").createRow(0);
+            header.createCell(0).setCellValue("source_field");
+            header.createCell(1).setCellValue("target_field");
+            wb.write(baos);
+            excelBytes = baos.toByteArray();
+        }
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream(excelBytes)) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq(versionPath + "/mappingproposal.xlsx"), any(InputStreamCallback.class));
+    }
+
+    @Test
+    @DisplayName("TC-63-04 getProposalFileData returns the status of the AI review and of the conversion")
+    void getProposalFileData_returnsReviewAndConversionStatus() throws Exception {
+        mockProposalWithMetadata("""
+                {"company": "VanRoey", "status": "AI_CHECKING_REVIEW",
+                 "review_status": "SUCCEEDED", "conversion_status": "FAILED"}
+                """);
+
+        ProposalFileDataDto result = service.getProposalFileData("VanRoey", "v3");
+
+        assertEquals("SUCCEEDED", result.reviewStatus());
+        assertEquals("FAILED", result.conversionStatus());
+    }
+
+    @Test
+    @DisplayName("TC-63-01 getProposalFileData returns no step status for a proposal that was not submitted")
+    void getProposalFileData_withoutStepStatus_returnsNull() throws Exception {
+        mockProposalWithMetadata("""
+                {"company": "VanRoey", "status": "READY_FOR_REVIEW"}
+                """);
+
+        ProposalFileDataDto result = service.getProposalFileData("VanRoey", "v3");
+
+        // The frontend shows "Niet uitgevoerd" for a missing status
+        assertNull(result.reviewStatus());
+        assertNull(result.conversionStatus());
+    }
+
+    @Test
+    @DisplayName("getProposalFileData ignores an unknown step status and accepts lower case")
+    void getProposalFileData_unknownStepStatus_returnsNull() throws Exception {
+        mockProposalWithMetadata("""
+                {"company": "VanRoey", "status": "AI_CHECKING_REVIEW",
+                 "review_status": "running", "conversion_status": "HALF_DONE"}
+                """);
+
+        ProposalFileDataDto result = service.getProposalFileData("VanRoey", "v3");
+
+        assertEquals("RUNNING", result.reviewStatus());
+        assertNull(result.conversionStatus());
+    }
+
     @Test
     @DisplayName("getProposalFileData throws EntityNotFoundException when company does not exist")
     void getProposalFileData_companyNotFound_throwsEntityNotFound() {
