@@ -488,6 +488,18 @@ jobs:
           APPLY_LOG="$RUNNER_TEMP/k8s-apply.log"
           rm -f "$APPLY_LOG"
 
+          # Migrate legacy standalone runtime-backend-hpa so KEDA ScaledObject can take ownership
+          if kubectl get hpa runtime-backend-hpa -n "$NAMESPACE" >/dev/null 2>&1; then
+            HPA_OWNER=$(kubectl get hpa runtime-backend-hpa -n "$NAMESPACE" \
+              -o jsonpath='{.metadata.ownerReferences[?(@.kind=="ScaledObject")].name}' 2>/dev/null || true)
+            HPA_MANAGER=$(kubectl get hpa runtime-backend-hpa -n "$NAMESPACE" \
+              -o jsonpath='{.metadata.labels.app\.kubernetes\.io/managed-by}' 2>/dev/null || true)
+            if [ "$HPA_OWNER" != "runtime-backend-scaler" ] && [ "$HPA_MANAGER" != "keda-operator" ]; then
+              echo "Deleting legacy unmanaged HPA runtime-backend-hpa so KEDA ScaledObject can take over..."
+              kubectl delete hpa runtime-backend-hpa -n "$NAMESPACE" --ignore-not-found --wait=true
+            fi
+          fi
+
           echo "Applying Kustomize overlay: overlays/${OVERLAY} (Namespace: ${NAMESPACE})..."
           kubectl apply -f "$RUNNER_TEMP/rendered-deploy.json" 2>&1 | tee "$APPLY_LOG"
 
