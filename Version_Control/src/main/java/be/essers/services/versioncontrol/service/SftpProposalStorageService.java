@@ -811,7 +811,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
                 }
             }
 
-            if (!latestByType.isEmpty()) {
+            if (proposalTypeFilter != null && !latestByType.isEmpty()) {
                 break;
             }
         }

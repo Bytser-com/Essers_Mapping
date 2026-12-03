@@ -228,6 +228,7 @@ class SftpProposalStorageServiceTest {
 
         // VanRoey has v1 and v10 -> v10 is latest
         mockVersions("VanRoey", "v1", "v10");
+        mockVersionWithProposalJson("/Proposals/VanRoey/v1", proposalJson("2026-11-01T10:00:00+01:00", "READY_FOR_REVIEW"));
         mockVersionWithProposalJson("/Proposals/VanRoey/v10", proposalJson("2026-11-10T10:00:00+01:00", "READY_FOR_REVIEW"));
 
         // Google has v2 -> v2 is latest
@@ -1709,5 +1710,62 @@ class SftpProposalStorageServiceTest {
         String savedMeta = new String(metaStream.readAllBytes(), StandardCharsets.UTF_8);
         assertTrue(savedMeta.contains("\"proposal_type\" : \"inbound\"") || savedMeta.contains("\"proposal_type\":\"inbound\""));
         assertTrue(savedMeta.contains("\"proposalType\" : \"inbound\"") || savedMeta.contains("\"proposalType\":\"inbound\""));
+    }
+
+    @Test
+    @DisplayName("TC-188-01 listProposals returns latest version per proposalType across different versions for same company")
+    void listProposals_returnsLatestVersionPerTypeAcrossDifferentVersions() throws Exception {
+        when(template.exists("/Proposals")).thenReturn(true);
+        when(template.list("/Proposals")).thenReturn(new SftpClient.DirEntry[]{createEntry("kelmont", true)});
+        when(template.list("/Proposals/kelmont")).thenReturn(new SftpClient.DirEntry[]{
+                createEntry("v1", true),
+                createEntry("v2", true)
+        });
+        when(template.list("/Proposals/kelmont/v2")).thenReturn(new SftpClient.DirEntry[]{createEntry("outbound", true)});
+        when(template.list("/Proposals/kelmont/v1")).thenReturn(new SftpClient.DirEntry[]{createEntry("inbound", true)});
+        when(template.list("/Proposals/kelmont/v2/outbound")).thenReturn(new SftpClient.DirEntry[]{createEntry("proposal.json", false)});
+        when(template.list("/Proposals/kelmont/v1/inbound")).thenReturn(new SftpClient.DirEntry[]{createEntry("proposal.json", false)});
+
+        String outboundJson = """
+                {
+                  "customer": "Kelmont",
+                  "company": "Kelmont",
+                  "version": "v2",
+                  "proposal_type": "outbound",
+                  "uploaded_at": "2026-12-03T10:00:00+01:00",
+                  "status": "READY_FOR_REVIEW"
+                }
+                """;
+        String inboundJson = """
+                {
+                  "customer": "Kelmont",
+                  "company": "Kelmont",
+                  "version": "v1",
+                  "proposal_type": "inbound",
+                  "uploaded_at": "2026-12-03T11:00:00+01:00",
+                  "status": "AI_GENERATING",
+                  "ai_status": "RUNNING"
+                }
+                """;
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream(outboundJson.getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq("/Proposals/kelmont/v2/outbound/proposal.json"), any(InputStreamCallback.class));
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream(inboundJson.getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq("/Proposals/kelmont/v1/inbound/proposal.json"), any(InputStreamCallback.class));
+
+        List<CompanyProposalOverviewDto> result = service.listProposals(null);
+
+        assertEquals(2, result.size());
+        assertTrue(result.stream().anyMatch(p -> "inbound".equals(p.proposalType()) && "v1".equals(p.latestVersion())));
+        assertTrue(result.stream().anyMatch(p -> "outbound".equals(p.proposalType()) && "v2".equals(p.latestVersion())));
     }
 }
