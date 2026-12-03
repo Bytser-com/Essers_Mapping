@@ -34,12 +34,15 @@ public record ConvertedInterface(
         if (this == o) {
             return true;
         }
-        if (!(o instanceof ConvertedInterface other)) {
+        if (!(o instanceof ConvertedInterface(
+                ClaimedInterface otherSource,
+                String otherPackageVersion,
+                byte[] otherConvertedXml))) {
             return false;
         }
-        return source.equals(other.source)
-                && packageVersion.equals(other.packageVersion)
-                && Arrays.equals(convertedXml, other.convertedXml);
+        return source.equals(otherSource)
+                && packageVersion.equals(otherPackageVersion)
+                && Arrays.equals(convertedXml, otherConvertedXml);
     }
 
     @Override

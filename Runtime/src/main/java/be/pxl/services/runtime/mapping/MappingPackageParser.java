@@ -26,6 +26,9 @@ public class MappingPackageParser {
     private static final String DEFAULT_SCHEMA_VERSION = "3.0";
     private static final String DEFAULT_MAPPING_TYPE = "1:1";
     private static final String DROPPED_MAPPING_TYPE = "1:0";
+    private static final String FIELD_SCHEMA_VERSION = "schema_version";
+    private static final String FIELD_DATA_TYPE = "data_type";
+    private static final String CONTEXT_DATA_TYPE = "." + FIELD_DATA_TYPE;
     private static final int MAX_EXPRESSION_DEPTH = 64;
 
     public MappingPackageParser() {
@@ -41,10 +44,11 @@ public class MappingPackageParser {
             throw new InvalidMappingPackageException("Mapping package must contain a 'mappings' array");
         }
 
-        String schemaVersion = parseSchemaVersion(rootNode.path("schema_version"));
-        boolean explicitSchemaVersion = !rootNode.path("schema_version").isMissingNode()
-                && !rootNode.path("schema_version").isNull()
-                && !rootNode.path("schema_version").asString().isBlank();
+        JsonNode schemaVersionNode = rootNode.path(FIELD_SCHEMA_VERSION);
+        String schemaVersion = parseSchemaVersion(schemaVersionNode);
+        boolean explicitSchemaVersion = !schemaVersionNode.isMissingNode()
+                && !schemaVersionNode.isNull()
+                && !schemaVersionNode.asString().isBlank();
         List<MappingRule> rules = new ArrayList<>();
         for (int i = 0; i < mappingsNode.size(); i++) {
             parseMappingEntry(mappingsNode.get(i), i, schemaVersion, explicitSchemaVersion, rules);
@@ -88,7 +92,7 @@ public class MappingPackageParser {
 
     private void parseV3Entry(JsonNode entry, String context, List<MappingRule> rules) {
         String mappingType = parseOptionalString(entry.path("mapping_type"), DEFAULT_MAPPING_TYPE, context + ".mapping_type");
-        DataType explicitDataType = parseExplicitDataType(entry.path("data_type"), context + ".data_type");
+        DataType explicitDataType = parseExplicitDataType(entry.path(FIELD_DATA_TYPE), context + CONTEXT_DATA_TYPE);
         DataType effectiveRuleDataType = explicitDataType != null ? explicitDataType : DataType.STRING;
         DataType defaultFormulaDataType = explicitDataType != null ? explicitDataType : DataType.FLOAT;
 
@@ -226,7 +230,7 @@ public class MappingPackageParser {
 
     private MappingExpression.ConstantExpression parseConstantExpression(JsonNode exprNode, String context) {
         String value = readScalarAsString(exprNode.path("value"), context + ".value");
-        DataType explicitType = parseExplicitDataType(exprNode.path("data_type"), context + ".data_type");
+        DataType explicitType = parseExplicitDataType(exprNode.path(FIELD_DATA_TYPE), context + CONTEXT_DATA_TYPE);
         DataType dataType = explicitType != null ? explicitType : DataType.STRING;
         return new MappingExpression.ConstantExpression(value, dataType);
     }
@@ -289,7 +293,7 @@ public class MappingPackageParser {
             throw new InvalidMappingPackageException(context + ".formula must be a non-blank string");
         }
 
-        DataType explicitType = parseExplicitDataType(exprNode.path("data_type"), context + ".data_type");
+        DataType explicitType = parseExplicitDataType(exprNode.path(FIELD_DATA_TYPE), context + CONTEXT_DATA_TYPE);
         DataType dataType = explicitType != null ? explicitType : defaultFormulaDataType;
 
         Map<String, MappingExpression> variables = parseFormulaVariables(exprNode.path("variables"), context + ".variables", depth);
