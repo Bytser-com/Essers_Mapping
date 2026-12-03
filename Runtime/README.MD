@@ -19,7 +19,7 @@ The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime
    - `DefaultSftpSessionFactory(false)` wrapped in `CachingSessionFactory` (`poolSize = max(4, workerConcurrency + 2)`, `testSession = false`) opens dedicated SSH connections across `sftp-runtime` replicas without paying a per-borrow `testSession` round-trip; `SftpSessionRetrySupport` transparently evicts dead sessions via `session.dirty()` and retries once on transport errors.
    - Transient `RuntimeStorageException` (on `sftp-runtime`) and `SharedStorageException` (on `sftp-shared`) errors are **not** quarantined into `error/`; files remain in `processing/` for stale-claim recovery. Only permanent failures (empty/invalid XML, missing mapping package, or size-limit exceeded) move a file to `error/`.
 3. **Atomic Claim, Zero-Copy Sizing & Date-Partitioned Archive (`SftpRuntimeInterfaceStorage`):**
-   - Files are claimed atomically via SFTP `rename` into `processing/<filename>.<claimedEpochMs>.<instanceId>.<token>.processing`. Only one pod can win the kernel-level rename.
+   - Files are claimed atomically via SFTP `rename` into `processing/<filename>.<claimedEpochMs>.<token>.processing` (6-char hex token). Only one pod can win the kernel-level rename.
    - Stale-claim recovery inspects the embedded `<claimedEpochMs>` timestamp rather than POSIX `mtime` (which SFTP `rename` does not update), preventing active files from being stolen during backlogs longer than `RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS` (default `5 min`).
    - XML payloads are pre-sized from SFTP `stat()` and streamed into a zero-copy exact-sized buffer capped at `SFTP_RUNTIME_MAX_FILE_SIZE_BYTES` (default `25 MiB`) to cut peak heap in half and prevent OOM poison-pill crash loops while staying compatible with `readOnlyRootFilesystem: true`.
    - When `SFTP_RUNTIME_PROCESSED_MODE=DATE_PARTITIONED` (enabled in Kubernetes), processed files are retained indefinitely in UTC daily subdirectories (`processed/YYYY-MM-DD/`) to keep directory sizes manageable while preserving full auditability.
@@ -39,7 +39,7 @@ Under `SFTP_RUNTIME_REMOTE_DIR` (default `/Clients`):
 └── <customer>/                  # e.g. nouryon
     └── <message-type>/          # e.g. inbound, outbound
         ├── incoming/            # customer drops .xml files here (ignores .tmp/.part/dotfiles)
-        ├── processing/          # atomically claimed: <file>.<epochMs>.<instanceId>.<token>.processing
+        ├── processing/          # atomically claimed: <file>.<epochMs>.<token>.processing
         ├── processed/           # successfully processed files (collision-safe naming)
         └── error/               # failed files + single-line companion <file>.error.txt
 ```
@@ -78,7 +78,7 @@ All settings are configured via environment variables (see the root `.env.exampl
 | `RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS` | `300000` | Claim age after which stuck `processing/` files return to `incoming/` |
 | `RUNTIME_POLLER_STALE_RECOVERY_INTERVAL_MS` | `60000` | Interval for stale-claim recovery scans |
 | `RUNTIME_POLLER_SHUTDOWN_AWAIT_SECONDS` | `20` (`25` in K8s) | Shared graceful shutdown budget (kept below K8s `terminationGracePeriodSeconds: 35`) |
-| `RUNTIME_POLLER_INSTANCE_ID` | `${HOSTNAME}` or random | Pod/instance identifier embedded in `.processing` claims (capped at 64 chars) |
+| `RUNTIME_POLLER_INSTANCE_ID` | `${HOSTNAME}` or random | Pod/instance identifier used in poller logs (capped at 64 chars) |
 
 ---
 

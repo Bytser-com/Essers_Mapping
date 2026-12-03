@@ -185,7 +185,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         Objects.requireNonNull(candidate, "candidate must not be null");
         String processingDir = joinPath(candidate.baseDir(), PROCESSING_DIR);
         String claimedPath = joinPath(
-                processingDir, buildClaimedFilename(candidate.filename(), instanceId, clock.instant()));
+                processingDir, buildClaimedFilename(candidate.filename(), clock.instant()));
         try {
             boolean claimed = Boolean.TRUE.equals(
                     SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {

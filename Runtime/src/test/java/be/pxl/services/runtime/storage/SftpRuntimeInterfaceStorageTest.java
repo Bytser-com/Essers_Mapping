@@ -131,7 +131,7 @@ class SftpRuntimeInterfaceStorageTest {
     }
 
     @Test
-    @DisplayName("tryClaim embeds claim epochMillis in processing filename and tolerates mkdir race")
+    @DisplayName("tryClaim embeds claim epochMillis and 6-char token without pod name and tolerates mkdir race")
     void tryClaimRenamesFileWithClaimTimestampAndToleratesMkdirRace() throws Exception {
         IncomingInterface candidate = sampleIncoming();
         when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(false, true);
@@ -146,9 +146,12 @@ class SftpRuntimeInterfaceStorageTest {
         verify(session).rename(eq(candidate.remotePath()), targetCaptor.capture());
         String claimedPath = targetCaptor.getValue();
         String expectedPrefix = "/Clients/nouryon/outbound/processing/order_1.xml."
-                + FIXED_NOW.toEpochMilli() + ".runtime-pod-1.";
+                + FIXED_NOW.toEpochMilli() + ".";
         assertTrue(claimedPath.startsWith(expectedPrefix), "Unexpected claimedPath: " + claimedPath);
         assertTrue(claimedPath.endsWith(".processing"));
+        assertFalse(claimedPath.contains("runtime-pod"), "Pod name must not be embedded in claimedPath: " + claimedPath);
+        String token = claimedPath.substring(expectedPrefix.length(), claimedPath.length() - ".processing".length());
+        assertTrue(token.matches("[0-9a-f]{6}"), "Expected 6-char hex token, got: " + token);
         assertEquals(claimedPath, claimed.get().claimedPath());
     }
 
@@ -331,29 +334,48 @@ class SftpRuntimeInterfaceStorageTest {
         when(session.list("/Clients")).thenReturn(new SftpClient.DirEntry[] { dirEntry("nouryon") });
         when(session.list("/Clients/nouryon")).thenReturn(new SftpClient.DirEntry[] { dirEntry("outbound") });
         when(session.list("/Clients/nouryon/outbound/processing")).thenReturn(new SftpClient.DirEntry[] {
-                // Stale claim timestamp (10m ago), even with fresh mtime -> MUST recover
-                fileEntry("order_1.xml." + staleClaimMs + ".pod-dead.a1b2c3d4.processing", FIXED_NOW),
-                // Fresh claim timestamp (1m ago), even with OLD upload mtime (30m ago) -> MUST NOT recover!
-                fileEntry("order_2.xml." + freshClaimMs + ".pod-live.e5f6g7h8.processing",
+                // Current short format: stale claim timestamp (10m ago), even with fresh mtime -> MUST recover
+                fileEntry("order_1.xml." + staleClaimMs + ".a1b2c3.processing", FIXED_NOW),
+                // Current short format: fresh claim timestamp (1m ago), even with OLD upload mtime (30m ago) -> MUST NOT recover!
+                fileEntry("order_2.xml." + freshClaimMs + ".e5f6a7.processing",
                         FIXED_NOW.minus(Duration.ofMinutes(30))),
+                // Legacy format (with pod name): stale claim timestamp -> MUST also recover during rolling updates
+                fileEntry("order_legacy.xml." + staleClaimMs + ".pod-dead.a1b2c3d4.processing", FIXED_NOW),
                 // Extracted original filename has trailing space ("bad.xml ") -> MUST be skipped safely
-                fileEntry("bad.xml ." + staleClaimMs + ".pod-dead.deadbeef.processing", FIXED_NOW)
+                fileEntry("bad.xml ." + staleClaimMs + ".deadbe.processing", FIXED_NOW)
         });
         when(session.exists("/Clients/nouryon/outbound/incoming")).thenReturn(true);
         when(session.exists("/Clients/nouryon/outbound/incoming/order_1.xml")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/incoming/order_legacy.xml")).thenReturn(false);
 
         int recovered = storage.recoverStaleClaims(Duration.ofMinutes(5));
 
-        assertEquals(1, recovered);
+        assertEquals(2, recovered);
         verify(session).rename(
-                "/Clients/nouryon/outbound/processing/order_1.xml." + staleClaimMs + ".pod-dead.a1b2c3d4.processing",
+                "/Clients/nouryon/outbound/processing/order_1.xml." + staleClaimMs + ".a1b2c3.processing",
                 "/Clients/nouryon/outbound/incoming/order_1.xml"
+        );
+        verify(session).rename(
+                "/Clients/nouryon/outbound/processing/order_legacy.xml." + staleClaimMs + ".pod-dead.a1b2c3d4.processing",
+                "/Clients/nouryon/outbound/incoming/order_legacy.xml"
         );
     }
 
     @Test
-    @DisplayName("extractOriginalFilename ignores small numeric segments and parses both formats cleanly")
+    @DisplayName("extractOriginalFilename ignores small numeric segments and parses short + legacy formats cleanly")
     void extractOriginalFilenameParsesFormatsSafely() {
+        // Current short format: <filename>.<epochMs>.<6-char-token>.processing
+        assertEquals(
+                "order_1.xml",
+                SftpInterfacePathSupport.extractOriginalFilename(
+                        "order_1.xml.1764244800000.12ab34.processing")
+        );
+        assertEquals(
+                "order..1.xml",
+                SftpInterfacePathSupport.extractOriginalFilename(
+                        "order..1.xml.1764244800000.12ab34.processing")
+        );
+        // Legacy format with pod name (rolling-upgrade compatibility)
         assertEquals(
                 "order_1.xml",
                 SftpInterfacePathSupport.extractOriginalFilename(
@@ -476,8 +498,8 @@ class SftpRuntimeInterfaceStorageTest {
         when(session.exists("/Clients/nouryon/outbound/incoming")).thenReturn(true);
         when(sftpClient.openDir("/Clients/nouryon/outbound/processing")).thenReturn(handle);
         when(sftpClient.listDir(handle)).thenReturn(List.of(
-                fileEntry("stale_1.xml." + staleEpoch + ".pod-a.11111111.processing", FIXED_NOW.minusSeconds(600)),
-                fileEntry("stale_2.xml." + staleEpoch + ".pod-a.22222222.processing", FIXED_NOW.minusSeconds(600))
+                fileEntry("stale_1.xml." + staleEpoch + ".111111.processing", FIXED_NOW.minusSeconds(600)),
+                fileEntry("stale_2.xml." + staleEpoch + ".222222.processing", FIXED_NOW.minusSeconds(600))
         ));
 
         int recovered = cappedStorage.recoverStaleClaims(Duration.ofMinutes(5));
@@ -504,7 +526,7 @@ class SftpRuntimeInterfaceStorageTest {
                 "order_1.xml",
                 "/Clients/nouryon/outbound",
                 "/Clients/nouryon/outbound/processing/order_1.xml."
-                        + FIXED_NOW.toEpochMilli() + ".pod-a.12345678.processing"
+                        + FIXED_NOW.toEpochMilli() + ".123456.processing"
         );
     }
 

@@ -90,8 +90,7 @@ public record RuntimePollerProperties(
     }
 
     /**
-     * Strip unsafe path characters from a pod/instance identifier so it can safely appear
-     * inside SFTP {@code .processing} filenames.
+     * Normalize a pod/instance identifier so it is clean and bounded for logs and diagnostics.
      */
     public static String cleanInstanceId(String raw) {
         if (raw == null) {

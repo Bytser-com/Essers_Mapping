@@ -129,6 +129,8 @@ class SftpRuntimeInterfaceStorageIT {
 
         Optional<ClaimedInterface> podAClaim = storage.tryClaim(ready.get(0), "pod-a");
         assertTrue(podAClaim.isPresent());
+        assertFalse(podAClaim.get().claimedPath().contains("pod-a"),
+                "Claimed filename should omit pod name: " + podAClaim.get().claimedPath());
         assertTrue(storage.tryClaim(ready.get(0), "pod-b").isEmpty());
         assertArrayEquals(payload, storage.readBytes(podAClaim.get()));
 
@@ -273,10 +275,10 @@ class SftpRuntimeInterfaceStorageIT {
         Path procB = Files.createDirectories(sftpHome.resolve("Clients/beta/inbound/processing"));
 
         for (int i = 1; i <= 3; i++) {
-            Files.writeString(procA.resolve("a" + i + ".xml." + staleEpoch + ".dead-pod.1111111" + i + ".processing"), "<a/>");
+            Files.writeString(procA.resolve("a" + i + ".xml." + staleEpoch + ".11111" + i + ".processing"), "<a/>");
         }
         for (int i = 1; i <= 2; i++) {
-            Files.writeString(procB.resolve("b" + i + ".xml." + staleEpoch + ".dead-pod.2222222" + i + ".processing"), "<b/>");
+            Files.writeString(procB.resolve("b" + i + ".xml." + staleEpoch + ".22222" + i + ".processing"), "<b/>");
         }
 
         SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
