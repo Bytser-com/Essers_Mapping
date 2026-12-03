@@ -52,6 +52,31 @@ def test_tc_63_02_approving_starts_the_review_and_not_the_conversion(proposals_r
     assert data['conversion_status'] == 'NOT_RUN'
 
 
+def test_approving_again_clears_the_results_of_the_previous_attempt(proposals_root, proposals_storage):
+    path = write_metadata(proposals_root, ai_status='FAILED', review_status='FAILED', conversion_status='NOT_RUN',
+                          ai_review={'decision': 'REJECTED'}, ai_review_error='timeout',
+                          conversion_error='boom', cleanup_error='sftp')
+
+    result = approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound', 'Ok', now=NOW)
+
+    data = read(path)
+    assert data['ai_status'] == 'RUNNING'
+    for field in ('ai_review', 'ai_review_error', 'conversion_error', 'cleanup_error'):
+        assert field not in data
+    assert result.review_passed is False
+
+
+def test_approving_after_a_failed_conversion_keeps_the_passed_review(proposals_root, proposals_storage):
+    path = write_metadata(proposals_root, review_status='SUCCEEDED', conversion_status='FAILED')
+
+    result = approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound', 'Ok', now=NOW)
+
+    data = read(path)
+    assert data['review_status'] == 'SUCCEEDED'
+    assert data['conversion_status'] == 'NOT_RUN'
+    assert result.review_passed is True
+
+
 @pytest.mark.parametrize('status', ['READY_FOR_REVIEW', 'IN_REVIEW', 'In review'])
 def test_approvable_statuses(proposals_root, proposals_storage, status):
     write_metadata(proposals_root, status=status)

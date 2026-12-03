@@ -465,3 +465,76 @@ def test_ai_retry_restarts_both_statuses(client, proposals_root, monkeypatch):
     assert updated['review_status'] == 'RUNNING'
     assert updated['conversion_status'] == 'NOT_RUN'
     assert 'conversion_error' not in updated
+
+
+# --- PR review story 63: failed steps and approving again ---------------------
+
+def test_cleanup_error_after_conversion_keeps_both_steps_succeeded(proposals_root, tmp_path, monkeypatch):
+    """The package is saved but removing the proposal fails: nothing is marked as failed."""
+    meta_file = make_reviewing_proposal(proposals_root)
+    monkeypatch.setattr('scripts.pipeline.run_review', accepted_review)
+    monkeypatch.setattr('services.packages.convert_excel_to_package',
+                        lambda *args, **kwargs: (None, 'nouryon/v1/inbound/MPackage.json'))
+
+    def broken_delete(*args, **kwargs):
+        raise StorageError('Proposals storage not reachable')
+
+    monkeypatch.setattr('services.proposal_files.delete_proposal_after_conversion', broken_delete)
+
+    result = approve_router.trigger_ai_review(
+        LocalStorage(proposals_root), 'nouryon', 'v1', 'inbound', pkg_storage=LocalStorage(tmp_path / 'packages'))
+
+    meta = json.loads(meta_file.read_text(encoding='utf-8'))
+    assert result['conversion_status'] == 'SUCCEEDED'
+    assert meta['review_status'] == 'SUCCEEDED'
+    assert meta['conversion_status'] == 'SUCCEEDED'
+    assert 'ai_review_error' not in meta
+    assert 'Proposals storage not reachable' in meta['cleanup_error']
+
+
+def test_failed_conversion_puts_the_proposal_back_in_review(proposals_root, tmp_path, monkeypatch):
+    """After a failed conversion the analyst can approve the proposal again."""
+    meta_file = make_reviewing_proposal(proposals_root)
+    monkeypatch.setattr('scripts.pipeline.run_review', accepted_review)
+
+    def broken(*args, **kwargs):
+        raise OSError('Packages storage not reachable')
+
+    monkeypatch.setattr('services.packages.convert_excel_to_package', broken)
+
+    approve_router.trigger_ai_review(
+        LocalStorage(proposals_root), 'nouryon', 'v1', 'inbound', pkg_storage=LocalStorage(tmp_path / 'packages'))
+
+    assert json.loads(meta_file.read_text(encoding='utf-8'))['status'] == 'IN_REVIEW'
+
+
+def test_review_error_puts_the_proposal_back_in_review(proposals_root, monkeypatch):
+    meta_file = make_reviewing_proposal(proposals_root)
+
+    def broken(contents):
+        raise RuntimeError('Gemini not reachable')
+
+    monkeypatch.setattr('scripts.pipeline.run_review', broken)
+
+    approve_router.trigger_ai_review(LocalStorage(proposals_root), 'nouryon', 'v1', 'inbound')
+
+    assert json.loads(meta_file.read_text(encoding='utf-8'))['status'] == 'IN_REVIEW'
+
+
+def test_approving_again_after_a_failed_conversion_skips_the_ai_review(client, proposals_root, monkeypatch):
+    """The AI already accepted this Excel, so only the conversion runs again."""
+    meta_file = make_reviewing_proposal(proposals_root)
+    meta = json.loads(meta_file.read_text(encoding='utf-8'))
+    meta.update({'status': 'IN_REVIEW', 'review_status': 'SUCCEEDED', 'conversion_status': 'FAILED'})
+    meta_file.write_text(json.dumps(meta), encoding='utf-8')
+
+    def no_review(contents):
+        raise AssertionError('the AI review must not run again')
+
+    monkeypatch.setattr('scripts.pipeline.run_review', no_review)
+
+    response = client.post(URL, json={'description': 'Opnieuw omzetten'})
+
+    assert response.status_code == 200
+    assert response.json()['conversion_status'] == 'SUCCEEDED'
+    assert not meta_file.exists()
