@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -43,6 +44,7 @@ import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.PROCESSED
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.PROCESSING_DIR;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildClaimedFilename;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildCollisionFreeName;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildConvertedTempFilename;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildErrorNote;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.extractModifyTime;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.extractOriginalFilename;
@@ -51,6 +53,7 @@ import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isDirecto
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isEligibleXmlFile;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isMissingFileError;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isSafeSegment;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isStaleConvertedTempFile;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isStaleProcessingFile;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.joinPath;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.normalizeRoot;
@@ -88,6 +91,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     private final AtomicInteger staleCustomerCursor = new AtomicInteger(0);
     private final AtomicInteger observedBacklogCount = new AtomicInteger(0);
     private final AtomicReference<Instant> lastMissingRootWarnAt = new AtomicReference<>();
+    private final AtomicBoolean warnedDeleteModeDelivery = new AtomicBoolean(false);
     private final ConcurrentHashMap<String, Instant> verifiedDirectories = new ConcurrentHashMap<>();
 
     @Autowired
@@ -242,6 +246,80 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             });
         } catch (Exception ex) {
             throw new RuntimeStorageException("Failed to move " + claimed.claimedPath() + " to processed/", ex);
+        }
+    }
+
+    @Override
+    public String deliverConvertedToProcessed(ClaimedInterface claimed, byte[] convertedXml) {
+        Objects.requireNonNull(claimed, CLAIMED_REQUIRED_MESSAGE);
+        if (convertedXml == null || convertedXml.length == 0) {
+            throw new IllegalArgumentException(
+                    "Converted XML payload must not be empty for file: " + claimed.filename());
+        }
+        if (!isSafeSegment(claimed.filename())) {
+            throw new IllegalArgumentException(
+                    "Unsafe filename for converted delivery: " + claimed.filename());
+        }
+        if (processedMode == ProcessedMode.DELETE && warnedDeleteModeDelivery.compareAndSet(false, true)) {
+            LOGGER.warn("SFTP_RUNTIME_PROCESSED_MODE=DELETE is ignored for converted XML delivery; "
+                    + "writing converted files to flat processed/ so output is never discarded");
+        }
+
+        String processedRoot = joinPath(claimed.baseDir(), PROCESSED_DIR);
+        boolean partitioned = (processedMode == ProcessedMode.DATE_PARTITIONED);
+        String targetDir = partitioned
+                ? joinPath(processedRoot, UTC_DATE_PARTITION.format(clock.instant()))
+                : processedRoot;
+        String processingDir = joinPath(claimed.baseDir(), PROCESSING_DIR);
+
+        try {
+            return SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+                String tempPath = joinPath(processingDir, buildConvertedTempFilename(claimed.filename(), clock.instant()));
+                ensureDirectoryExists(session, processingDir);
+                session.write(new ByteArrayInputStream(convertedXml), tempPath);
+                Optional<String> destination;
+                try {
+                    destination = renameIntoEnsuredDirectory(
+                            session, tempPath, partitioned ? processedRoot : null, targetDir, claimed.filename());
+                } catch (IOException | RuntimeException ex) {
+                    removeBestEffort(session, tempPath);
+                    throw ex;
+                }
+                if (destination.isEmpty()) {
+                    removeBestEffort(session, tempPath);
+                    throw new IOException("Converted temp file disappeared before rename into " + targetDir);
+                }
+                removeClaimedBestEffort(session, claimed.claimedPath(), destination.get());
+                return destination.get();
+            });
+        } catch (Exception ex) {
+            throw new RuntimeStorageException(
+                    "Failed to deliver converted XML for " + claimed.claimedPath() + " to processed/", ex);
+        }
+    }
+
+    private void removeBestEffort(Session<SftpClient.DirEntry> session, String remotePath) {
+        try {
+            session.remove(remotePath);
+        } catch (IOException ex) {
+            if (!isMissingFileError(ex)) {
+                LOGGER.debug("Best-effort cleanup failed for {}: {}", remotePath, ex.getMessage());
+            }
+        }
+    }
+
+    private void removeClaimedBestEffort(
+            Session<SftpClient.DirEntry> session,
+            String claimedPath,
+            String deliveredPath
+    ) {
+        try {
+            session.remove(claimedPath);
+        } catch (IOException ex) {
+            if (!isMissingFileError(ex)) {
+                LOGGER.warn("Delivered converted XML to {} but failed to remove original claim {}: {}",
+                        deliveredPath, claimedPath, ex.getMessage());
+            }
         }
     }
 
@@ -502,6 +580,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 return recoverStaleViaStreamingReadDir(
                         session, sftpClient, processingDir, incomingDir, staleCutoff, maxRecoveries);
             }
+            int tempCleaned = 0;
             for (SftpClient.DirEntry entry : listDirectoryEntries(session, processingDir)) {
                 if (recovered >= maxRecoveries) {
                     break;
@@ -509,6 +588,10 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 if (isStaleProcessingFile(entry, staleCutoff)
                         && recoverSingleClaim(session, processingDir, incomingDir, entry)) {
                     recovered++;
+                } else if (tempCleaned < maxRecoveries
+                        && isStaleConvertedTempFile(entry, staleCutoff)
+                        && removeOrphanedTempFile(session, processingDir, entry)) {
+                    tempCleaned++;
                 }
             }
         } catch (IOException ex) {
@@ -526,6 +609,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             int maxRecoveries
     ) throws IOException {
         int recovered = 0;
+        int tempCleaned = 0;
         try (SftpClient.CloseableHandle handle = sftpClient.openDir(processingDir)) {
             for (SftpClient.DirEntry entry : sftpClient.listDir(handle)) {
                 if (recovered >= maxRecoveries) {
@@ -534,6 +618,10 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 if (isStaleProcessingFile(entry, staleCutoff)
                         && recoverSingleClaim(session, processingDir, incomingDir, entry)) {
                     recovered++;
+                } else if (tempCleaned < maxRecoveries
+                        && isStaleConvertedTempFile(entry, staleCutoff)
+                        && removeOrphanedTempFile(session, processingDir, entry)) {
+                    tempCleaned++;
                 }
             }
         } catch (IOException ex) {
@@ -543,6 +631,24 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             throw ex;
         }
         return recovered;
+    }
+
+    private boolean removeOrphanedTempFile(
+            Session<SftpClient.DirEntry> session,
+            String processingDir,
+            SftpClient.DirEntry entry
+    ) {
+        String tempPath = joinPath(processingDir, entry.getFilename());
+        try {
+            session.remove(tempPath);
+            LOGGER.warn("Removed stale orphaned converted temp file {}", tempPath);
+            return true;
+        } catch (IOException ex) {
+            if (!isMissingFileError(ex)) {
+                LOGGER.warn("Failed to remove stale converted temp file {}: {}", tempPath, ex.getMessage());
+            }
+            return false;
+        }
     }
 
     private boolean recoverSingleClaim(

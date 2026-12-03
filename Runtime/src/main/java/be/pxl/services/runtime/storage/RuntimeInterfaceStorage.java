@@ -45,6 +45,17 @@ public interface RuntimeInterfaceStorage {
     void moveToProcessed(ClaimedInterface claimed);
 
     /**
+     * Atomically write a converted XML payload into {@code processed/} (respecting the
+     * configured processed directory layout and collision-free naming) and remove the
+     * original claimed source file from {@code processing/} within a single SFTP session.
+     *
+     * @return the final remote path written under {@code processed/}
+     */
+    default String deliverConvertedToProcessed(ClaimedInterface claimed, byte[] convertedXml) {
+        throw new UnsupportedOperationException("deliverConvertedToProcessed is not implemented");
+    }
+
+    /**
      * Move a failed interface from {@code processing/} to {@code error/} and record a readable reason.
      */
     void moveToError(ClaimedInterface claimed, String reason);
