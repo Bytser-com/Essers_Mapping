@@ -44,5 +44,22 @@ class SharedSftpPropertiesTest {
         assertEquals(SharedSftpProperties.DEFAULT_PACKAGES_PATH, properties.packagesPath());
         assertEquals(SharedSftpProperties.DEFAULT_TIMEOUT_MS, properties.timeoutMs());
         assertEquals(SharedSftpProperties.DEFAULT_POOL_SIZE, properties.poolSize());
+        assertEquals(SharedSftpProperties.DEFAULT_CACHE_TTL_MS, properties.cacheTtlMs());
+    }
+
+    @Test
+    @DisplayName("cacheTtlMs defaults when null, disables at 0, and clamps negative values to 0")
+    void cacheTtlBoundaries() {
+        SharedSftpProperties defaultTtl = new SharedSftpProperties(
+                "sftp-shared", 22, "shareduser", "", null, "/Packages", false, 5000, 4, null);
+        SharedSftpProperties disabledTtl = new SharedSftpProperties(
+                "sftp-shared", 22, "shareduser", "", "classpath:known_hosts", "/Packages", false, 5000, 4, 0L);
+        SharedSftpProperties negativeTtl = new SharedSftpProperties(
+                "sftp-shared", 22, "shareduser", "", null, "/Packages", false, 5000, 4, -500L);
+
+        assertEquals(SharedSftpProperties.DEFAULT_CACHE_TTL_MS, defaultTtl.cacheTtlMs());
+        assertEquals(0L, disabledTtl.cacheTtlMs());
+        assertEquals("classpath:known_hosts", disabledTtl.knownHosts());
+        assertEquals(0L, negativeTtl.cacheTtlMs());
     }
 }

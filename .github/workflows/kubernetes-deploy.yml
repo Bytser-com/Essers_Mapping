@@ -155,7 +155,7 @@ jobs:
           fi
 
           # 2. Build overlays and addons offline to catch structural/patch errors early
-          for env_dir in testing production; do
+          for env_dir in testing production datacenter; do
             if [ -f "overlays/${env_dir}/kustomization.yaml" ]; then
               echo "Validating Kustomize build for overlay: ${env_dir}..."
               kubectl kustomize "overlays/${env_dir}" > "$RUNNER_TEMP/rendered-${env_dir}.yaml"
@@ -447,6 +447,19 @@ jobs:
               echo "Deploying GitOps Grafana Dashboards..."
               kubectl apply -k "cluster-addons/monitoring/dashboards/"
             fi
+          fi
+
+          # 7. KEDA (Kubernetes Event-Driven Autoscaling) for Backlog-Driven Runtime Scaling
+          if [ -f "cluster-addons/keda/values.yaml" ]; then
+            echo "Reconciling KEDA autoscaler via Helm..."
+            helm repo add kedacore https://kedacore.github.io/charts --force-update
+            helm repo update
+            helm upgrade --install keda kedacore/keda \
+              --namespace keda \
+              --create-namespace \
+              -f "cluster-addons/keda/values.yaml" \
+              --wait \
+              --timeout 5m
           fi
 
       - name: Render manifests while preserving service CD releases
