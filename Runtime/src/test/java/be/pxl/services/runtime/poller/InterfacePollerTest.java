@@ -183,7 +183,7 @@ class InterfacePollerTest {
     }
 
     @Test
-    @DisplayName("drainOnce isolates processing errors, includes exception type and quarantines oversized files")
+    @DisplayName("drainOnce isolates processing errors, writes a readable reason and quarantines oversized files")
     void drainOnceIsolatesFailuresPerFile() {
         IncomingInterface badIncoming = incomingFile("bad.xml");
         IncomingInterface oversizedIncoming = incomingFile("huge.xml");
@@ -205,8 +205,8 @@ class InterfacePollerTest {
         poller.drainOnce();
         poller.stop();
 
-        verify(storage).moveToError(badClaimed, "NullPointerException");
-        verify(storage).moveToError(oversizedClaimed, "InterfacePayloadTooLargeException: Exceeds 25MB limit");
+        verify(storage).moveToError(badClaimed, "Onverwachte fout bij het verwerken (NullPointerException)");
+        verify(storage).moveToError(oversizedClaimed, "Interface is te groot om te verwerken (Exceeds 25MB limit)");
         verify(storage).moveToProcessed(goodClaimed);
         assertEquals(2.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
         assertEquals(1.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
@@ -261,7 +261,7 @@ class InterfacePollerTest {
         verify(storage, never()).moveToError(eq(outageClaimed), any());
         verify(storage, never()).moveToProcessed(outageClaimed);
         verify(storage).moveToError(missingPkgClaimed,
-                "MappingPackageNotFoundException: No outbound mapping package found");
+                "Geen actief mapping package voor deze klant en dit type (No outbound mapping package found)");
         assertEquals(1.0, meterRegistry.get(RuntimeMetrics.STORAGE_ERRORS_METRIC).counter().count());
         assertEquals(1.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
         assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
