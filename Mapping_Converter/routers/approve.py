@@ -83,8 +83,9 @@ def _convert_and_remove_proposal(
 ) -> bool:
     """Convert an accepted proposal to a mapping package and remove the proposal.
 
-    Returns False when the conversion fails: the proposal then stays, with
-    conversion_status FAILED, so the analyst sees which step went wrong.
+    Returns False when the conversion fails: the proposal then goes back to the analyst
+    (IN_REVIEW) with conversion_status FAILED, so they see which step went wrong and can
+    approve it again.
     """
     from services.packages import DEFAULT_USER, convert_excel_to_package, format_semver
     from services.proposal_files import delete_proposal_after_conversion, find_proposal
@@ -111,6 +112,7 @@ def _convert_and_remove_proposal(
     except Exception as exc:
         logger.warning('Conversion of %s/%s/%s failed: %s', company, version, proposal_type, exc)
         _update_metadata(storage, company, version, proposal_type, {
+            'status': ProposalStatus.IN_REVIEW.value,
             'ai_status': 'FAILED',
             'conversion_error': str(exc),
             CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
@@ -119,8 +121,18 @@ def _convert_and_remove_proposal(
 
     logger.info('Proposal %s/%s/%s converted and saved to package: %s', company, version, proposal_type, sftp_path)
     # The package now holds the mapping; the proposal is removed (conversion succeeded)
-    with storage.session() as s:
-        delete_proposal_after_conversion(s, company, version, proposal_type)
+    try:
+        with storage.session() as s:
+            delete_proposal_after_conversion(s, company, version, proposal_type)
+    except Exception as exc:
+        # The package is already saved, so the review and the conversion stay 'Geslaagd'
+        logger.error('Proposal %s/%s/%s was converted, but removing the proposal failed: %s',
+                     company, version, proposal_type, exc)
+        _update_metadata(storage, company, version, proposal_type, {
+            'ai_status': None,
+            'cleanup_error': str(exc),
+            CONVERSION_STATUS_FIELD: StepStatus.SUCCEEDED.value,
+        })
     return True
 
 
@@ -130,12 +142,14 @@ def trigger_ai_review(
     version: str,
     proposal_type: str,
     pkg_storage: Storage | None = None,
+    review_passed: bool = False,
 ) -> dict | None:
     """Download the proposal's Excel file from storage, run the Gemini review,
     and if accepted by AI, convert the proposal to a mapping package on the packages storage.
 
     Story IT2627T06-63: keeps review_status and conversion_status up to date. When the
     conversion fails, the result gets conversion_status FAILED and the proposal stays.
+    With review_passed the AI already accepted this Excel, so only the conversion runs.
     """
     from scripts.pipeline import run_review
     from services.proposal_files import find_proposal, read_metadata, write_metadata
@@ -158,9 +172,14 @@ def trigger_ai_review(
             import sftp_service
             contents, _ = sftp_service.download_proposal_excel_from_sftp(company, version, proposal_type)
 
-        review_result = run_review(contents)
+        if review_passed:
+            review_result = {'decision': 'ACCEPTED', 'summary': '', 'findings': []}
+            logger.info('AI review already passed for %s/%s/%s; retrying only the conversion', company, version, proposal_type)
+        else:
+            review_result = run_review(contents)
         decision = review_result.get('decision', 'ACCEPTED')
-        logger.info('AI review completed for %s/%s/%s: %s', company, version, proposal_type, decision)
+        if not review_passed:
+            logger.info('AI review completed for %s/%s/%s: %s', company, version, proposal_type, decision)
 
         if decision == 'REJECTED':
             with storage.session() as s:
@@ -183,17 +202,24 @@ def trigger_ai_review(
             else:
                 review_result = {**review_result, CONVERSION_STATUS_FIELD: StepStatus.SUCCEEDED.value}
 
-        metrics.record_ai_review(decision, time.monotonic() - started)
+        if not review_passed:
+            metrics.record_ai_review(decision, time.monotonic() - started)
         return review_result
 
     except Exception as exc:
-        metrics.record_ai_review('FAILED', time.monotonic() - started)
+        if not review_passed:
+            metrics.record_ai_review('FAILED', time.monotonic() - started)
         logger.warning('AI review for %s/%s/%s did not complete: %s', company, version, proposal_type, exc)
+        if review_passed:
+            steps = {REVIEW_STATUS_FIELD: StepStatus.SUCCEEDED.value, CONVERSION_STATUS_FIELD: StepStatus.FAILED.value}
+        else:
+            steps = {REVIEW_STATUS_FIELD: StepStatus.FAILED.value, CONVERSION_STATUS_FIELD: StepStatus.NOT_RUN.value}
+        # Back to the analyst, who can approve it again
         _update_metadata(storage, company, version, proposal_type, {
+            'status': ProposalStatus.IN_REVIEW.value,
             'ai_status': 'FAILED',
             'ai_review_error': str(exc),
-            REVIEW_STATUS_FIELD: StepStatus.FAILED.value,
-            CONVERSION_STATUS_FIELD: StepStatus.NOT_RUN.value,
+            **steps,
         })
         return None
     finally:
@@ -333,12 +359,14 @@ def approve(
 
     metrics.record_approval('completed')
     logger.info('Proposal %s/%s/%s approved; running AI review synchronously...', result.company, result.version, result.proposal_type)
-    review_result = trigger_ai_review(storage, result.company, result.version, result.proposal_type)
+    review_result = trigger_ai_review(
+        storage, result.company, result.version, result.proposal_type, review_passed=result.review_passed)
 
     if review_result is None:
         raise HTTPException(
             status_code=502,
-            detail='De AI-controle kon niet worden voltooid. Probeer het later opnieuw via AI-retry.',
+            detail="De AI-controle kon niet worden voltooid. Het voorstel staat terug op 'In review'; "
+                   'keur het later opnieuw goed.',
         )
 
     decision = review_result.get('decision', 'ACCEPTED')
@@ -355,7 +383,8 @@ def approve(
         raise HTTPException(
             status_code=502,
             detail='De AI-controle is geslaagd, maar de omzetting naar een mapping package is mislukt. '
-                   'Het voorstel blijft staan; probeer het later opnieuw via AI-retry.',
+                   "Het voorstel staat terug op 'In review'; keur het opnieuw goed om enkel de omzetting "
+                   'opnieuw te proberen.',
         )
 
     return {
