@@ -51,14 +51,28 @@ class PackageControllerTest {
     }
 
     @Test
-    @DisplayName("GET /packages/active without a package returns HTTP 404")
-    void getActivePackageWithoutPackageReturns404() throws Exception {
+    @DisplayName("TC-53-01 an unknown customer returns HTTP 404 with error code NO_ACTIVE_MAPPING")
+    void getActivePackageForUnknownCustomerReturnsNoActiveMapping() throws Exception {
         when(mappingPackageStorage.getActivePackage("onbekendeklant123", "inbound"))
                 .thenThrow(new MappingPackageNotFoundException("No mapping packages found for customer 'onbekendeklant123'"));
 
         mockMvc.perform(get("/packages/active").param("customer", "onbekendeklant123").param("packageType", "inbound"))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.status").value(404));
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.code").value("NO_ACTIVE_MAPPING"))
+                .andExpect(jsonPath("$.detail").value("No mapping packages found for customer 'onbekendeklant123'"));
+    }
+
+    @Test
+    @DisplayName("TC-53-02 a known customer without an active package of this type also returns NO_ACTIVE_MAPPING")
+    void getActivePackageForKnownCustomerWithoutPackageReturnsNoActiveMapping() throws Exception {
+        when(mappingPackageStorage.getActivePackage("katoennatie", "inbound"))
+                .thenThrow(new MappingPackageNotFoundException("No inbound mapping package found for customer 'katoennatie'"));
+
+        mockMvc.perform(get("/packages/active").param("customer", "katoennatie").param("packageType", "inbound"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NO_ACTIVE_MAPPING"))
+                .andExpect(jsonPath("$.detail").value("No inbound mapping package found for customer 'katoennatie'"));
     }
 
     @Test
