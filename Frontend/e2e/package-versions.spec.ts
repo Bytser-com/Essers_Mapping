@@ -263,4 +263,35 @@ test.describe('E2E - Version history of a mapping package', () => {
     await expect.poll(calls).toBe(2)
     await expect(page.getByRole('alert')).toContainText('De versies konden niet geladen worden.')
   })
+
+  test('search field filters versions by version, active status, description, date, time and author', async ({ page }) => {
+    await mockVersions(page, [
+      packageVersion('v3', { createdAt: '2026-11-12T10:00:00+01:00', createdBy: 'analist_a', description: '2 mappings gewijzigd' }),
+      packageVersion('v2', { isActive: true, createdAt: '2026-10-02T14:15:00+02:00', createdBy: 'analist_b', description: '1 mapping toegevoegd' }),
+      packageVersion('v1', { createdAt: '2026-09-29T09:30:00+02:00', createdBy: 'analist_a', description: 'Eerste versie' }),
+    ])
+
+    await page.goto(VERSIONS_PAGE)
+    const search = page.getByRole('searchbox', { name: 'Zoek in versies' })
+    await expect(search).toHaveAttribute('placeholder', 'Waar ben je naar op zoek?...')
+
+    await search.fill('actief')
+    await expect(page.getByRole('row')).toHaveCount(2)
+    await expect(rowOf(page, 'v2')).toBeVisible()
+
+    await search.fill('09:30')
+    await expect(page.getByRole('row')).toHaveCount(2)
+    await expect(rowOf(page, 'v1')).toBeVisible()
+
+    await search.fill('12/11/2026 gewijzigd')
+    await expect(page.getByRole('row')).toHaveCount(2)
+    await expect(rowOf(page, 'v3')).toBeVisible()
+
+    await search.fill('analist_b')
+    await expect(page.getByRole('row')).toHaveCount(2)
+    await expect(rowOf(page, 'v2')).toBeVisible()
+
+    await search.fill('bestaat-niet')
+    await expect(page.getByText('Geen versies gevonden die voldoen aan de zoekcriteria.')).toBeVisible()
+  })
 })
