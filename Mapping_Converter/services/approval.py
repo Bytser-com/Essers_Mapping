@@ -14,7 +14,13 @@ from datetime import UTC, datetime
 
 from scripts.errors import ProposalConflictError
 from services.proposal_files import find_proposal, read_metadata, validate_reference, write_metadata
-from services.statuses import APPROVABLE_STATUSES, ProposalStatus
+from services.statuses import (
+    APPROVABLE_STATUSES,
+    CONVERSION_STATUS_FIELD,
+    REVIEW_STATUS_FIELD,
+    ProposalStatus,
+    StepStatus,
+)
 from services.storage import Storage
 
 MAX_DESCRIPTION_LENGTH = 200
@@ -71,6 +77,9 @@ def approve_proposal(
         approved_at = (now or datetime.now(UTC)).isoformat(timespec='seconds')
         data.update({
             'status': ProposalStatus.AI_CHECKING_REVIEW.value,
+            # Story IT2627T06-63: the AI review starts now, the conversion has not run yet
+            REVIEW_STATUS_FIELD: StepStatus.RUNNING.value,
+            CONVERSION_STATUS_FIELD: StepStatus.NOT_RUN.value,
             'approval_description': text,
             'approved_at': approved_at,
             'updated_at': approved_at,
