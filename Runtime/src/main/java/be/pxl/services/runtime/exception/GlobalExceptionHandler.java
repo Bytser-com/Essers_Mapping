@@ -22,7 +22,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MappingPackageNotFoundException.class)
     public ProblemDetail handleMappingPackageNotFound(MappingPackageNotFoundException ex) {
-        return problem(HttpStatus.NOT_FOUND, "Mapping Package Not Found", ex.getMessage());
+        ProblemDetail problemDetail = problem(HttpStatus.NOT_FOUND, "Mapping Package Not Found", ex.getMessage());
+        problemDetail.setProperty("code", MappingPackageNotFoundException.ERROR_CODE);
+        return problemDetail;
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
