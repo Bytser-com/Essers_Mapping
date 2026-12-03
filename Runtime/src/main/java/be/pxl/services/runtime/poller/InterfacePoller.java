@@ -253,32 +253,42 @@ public class InterfacePoller implements SmartLifecycle {
             return DrainOutcome.WORKERS_BUSY;
         }
 
-        Instant now = clock.instant();
-        if (pendingCandidates.isEmpty() || isCandidateBufferExpired(now)) {
-            refillCandidateBuffer(now);
-        }
+        ensureCandidateBufferFresh();
         if (pendingCandidates.isEmpty()) {
             metrics.setBacklogCount(0);
             return DrainOutcome.IDLE;
         }
 
-        int claimedCount = 0;
-        int claimedByOthers = 0;
+        DrainBatchResult batch = dispatchBufferedCandidates();
+        metrics.setBacklogCount(pendingCandidates.size() + estimatedOverflowBacklog);
+        return resolveDrainOutcome(batch);
+    }
+
+    private void ensureCandidateBufferFresh() {
+        Instant now = clock.instant();
+        if (pendingCandidates.isEmpty() || isCandidateBufferExpired(now)) {
+            refillCandidateBuffer(now);
+        }
+    }
+
+    private DrainBatchResult dispatchBufferedCandidates() {
+        int handledCount = 0;
         while (!pendingCandidates.isEmpty() && !stopping.get()) {
             if (!workerSlots.tryAcquire()) {
-                metrics.setBacklogCount(pendingCandidates.size() + estimatedOverflowBacklog);
-                return DrainOutcome.WORKERS_BUSY;
+                return new DrainBatchResult(true, handledCount);
             }
-            IncomingInterface candidate = pendingCandidates.pollFirst();
-            ClaimAttempt attempt = claimAndDispatch(candidate);
-            if (attempt == ClaimAttempt.DISPATCHED) {
-                claimedCount++;
-            } else if (attempt == ClaimAttempt.ALREADY_CLAIMED) {
-                claimedByOthers++;
+            ClaimAttempt attempt = claimAndDispatch(pendingCandidates.pollFirst());
+            if (attempt == ClaimAttempt.DISPATCHED || attempt == ClaimAttempt.ALREADY_CLAIMED) {
+                handledCount++;
             }
         }
+        return new DrainBatchResult(false, handledCount);
+    }
 
-        metrics.setBacklogCount(pendingCandidates.size() + estimatedOverflowBacklog);
+    private DrainOutcome resolveDrainOutcome(DrainBatchResult batch) {
+        if (batch.workersBusy()) {
+            return DrainOutcome.WORKERS_BUSY;
+        }
         if (stopping.get()) {
             pendingCandidates.clear();
             estimatedOverflowBacklog = 0;
@@ -290,12 +300,15 @@ public class InterfacePoller implements SmartLifecycle {
         if (!pendingCandidates.isEmpty()) {
             return DrainOutcome.DRAINED;
         }
-        if (claimedCount == 0 && claimedByOthers == 0) {
+        if (batch.handledCount() == 0) {
             return DrainOutcome.IDLE;
         }
         return (lastFetchedBatchSize >= properties.workerConcurrency() || estimatedOverflowBacklog > 0)
                 ? DrainOutcome.DRAINED
                 : DrainOutcome.IDLE;
+    }
+
+    private record DrainBatchResult(boolean workersBusy, int handledCount) {
     }
 
     private void refillCandidateBuffer(Instant now) {
@@ -381,12 +394,12 @@ public class InterfacePoller implements SmartLifecycle {
         long startNanos = System.nanoTime();
         metrics.workerStarted();
         try {
-            byte[] xmlContent = readClaimedBytes(claimed);
-            if (xmlContent == null) {
+            Optional<byte[]> xmlContent = readClaimedBytes(claimed);
+            if (xmlContent.isEmpty()) {
                 return;
             }
-            processor.process(claimed, xmlContent);
-            if (finalizeProcessed(claimed)) {
+            processor.process(claimed, xmlContent.get());
+            if (processor.handlesProcessedFinalization() || finalizeProcessed(claimed)) {
                 metrics.recordProcessed();
             }
         } catch (SharedStorageException | RuntimeStorageException storageEx) {
@@ -407,15 +420,16 @@ public class InterfacePoller implements SmartLifecycle {
         }
     }
 
-    private byte[] readClaimedBytes(ClaimedInterface claimed) {
+    private Optional<byte[]> readClaimedBytes(ClaimedInterface claimed) {
         try {
-            return storage.readBytes(claimed);
+            byte[] bytes = storage.readBytes(claimed);
+            return Optional.of(bytes != null ? bytes : new byte[0]);
         } catch (RuntimeStorageException storageEx) {
             // Transient SFTP failure: record metric & leave in processing/ for stale-claim recovery.
             metrics.recordStorageError();
             LOGGER.warn("Transient SFTP error reading {}; leaving in processing/ for recovery: {}",
                     claimed.claimedPath(), storageEx.getMessage());
-            return null;
+            return Optional.empty();
         }
     }
 

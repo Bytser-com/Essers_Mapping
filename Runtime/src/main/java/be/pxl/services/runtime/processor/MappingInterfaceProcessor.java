@@ -66,4 +66,9 @@ public class MappingInterfaceProcessor implements InterfaceProcessor {
         convertedInterfaceDispatcher.dispatch(
                 new ConvertedInterface(claimedInterface, activePackage.version(), convertedXml));
     }
+
+    @Override
+    public boolean handlesProcessedFinalization() {
+        return convertedInterfaceDispatcher.handlesProcessedFinalization();
+    }
 }

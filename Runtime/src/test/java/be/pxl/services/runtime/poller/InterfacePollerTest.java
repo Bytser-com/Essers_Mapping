@@ -107,6 +107,27 @@ class InterfacePollerTest {
     }
 
     @Test
+    @DisplayName("drainOnce skips redundant moveToProcessed when processor already finalized converted output")
+    void drainOnceSkipsMoveToProcessedWhenProcessorHandlesFinalization() {
+        IncomingInterface incoming = incomingFile("order_converted.xml");
+        ClaimedInterface claimed = claimedFile("order_converted.xml");
+
+        when(processor.handlesProcessedFinalization()).thenReturn(true);
+        when(storage.listReadyIncoming(Duration.ofMillis(3_000L))).thenReturn(List.of(incoming));
+        when(storage.tryClaim(incoming, INSTANCE_ID)).thenReturn(Optional.of(claimed));
+        when(storage.readBytes(claimed)).thenReturn(SAMPLE_XML);
+
+        DrainOutcome outcome = poller.drainOnce();
+        poller.stop();
+
+        assertEquals(DrainOutcome.IDLE, outcome);
+        verify(processor).process(claimed, SAMPLE_XML);
+        verify(storage, never()).moveToProcessed(any());
+        assertEquals(1.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
+        assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
+    }
+
+    @Test
     @DisplayName("WORKERS_BUSY skips SFTP scans immediately, but refreshes backlog gauge after baseIntervalMs")
     void workersBusySkipsImmediateScanAndRefreshesBacklogAfterBaseInterval() throws Exception {
         InterfacePoller singleWorkerPoller = new InterfacePoller(
