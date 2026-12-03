@@ -4,6 +4,7 @@ import {
   type MappingPackageOverview,
 } from '../services/mappingPackageOverviewService'
 import { formatUploadedAt } from '../services/proposalOverviewService'
+import { filterBySearchQuery } from '../services/searchFilter'
 import { useMappingPackageStore } from '../stores/mappingPackageStore'
 import { useNavigate } from 'react-router-dom'
 
@@ -18,39 +19,19 @@ const ACTION_CELL = 'w-[176px] pr-4 text-right' // 160 + 16
 const HEADER_TEXT = 'py-2.5 text-left align-middle text-[11px] font-bold tracking-[0.66px] text-grey'
 const BODY_CELL = 'py-[13px] align-middle'
 
-function matchToken(text: string, token: string): boolean {
-  if (!text) return false
-  if (token.length === 1) {
-    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
-    return new RegExp(String.raw`(?:^|\s|[^a-zA-Z0-9])${escaped}`, 'i').test(text)
-  }
-  return text.toLowerCase().includes(token)
-}
-
-function matchField(pkg: MappingPackageOverview, token: string): boolean {
-  const company = pkg.company || ''
-  const customerName = pkg.customerName || ''
-  const type = pkg.packageType || ''
-  const version = pkg.activeVersion || pkg.latestVersion || ''
-  const user = pkg.createdBy || ''
-  const activeUser = pkg.activeUpdatedBy || ''
-  const rawDate = pkg.createdAt || ''
-  const formattedDate = pkg.createdAt ? formatUploadedAt(pkg.createdAt) : ''
-  const rawActiveDate = pkg.activeUpdatedAt || ''
-  const formattedActiveDate = pkg.activeUpdatedAt ? formatUploadedAt(pkg.activeUpdatedAt) : ''
-
-  return (
-    matchToken(company, token) ||
-    matchToken(customerName, token) ||
-    matchToken(type, token) ||
-    matchToken(version, token) ||
-    matchToken(user, token) ||
-    matchToken(activeUser, token) ||
-    matchToken(rawDate, token) ||
-    matchToken(formattedDate, token) ||
-    matchToken(rawActiveDate, token) ||
-    matchToken(formattedActiveDate, token)
-  )
+function getPackageSearchFields(pkg: MappingPackageOverview): string[] {
+  return [
+    pkg.company || '',
+    pkg.customerName || '',
+    pkg.packageType || '',
+    pkg.activeVersion || pkg.latestVersion || '',
+    pkg.createdBy || '',
+    pkg.activeUpdatedBy || '',
+    pkg.createdAt || '',
+    pkg.createdAt ? formatUploadedAt(pkg.createdAt) : '',
+    pkg.activeUpdatedAt || '',
+    pkg.activeUpdatedAt ? formatUploadedAt(pkg.activeUpdatedAt) : '',
+  ]
 }
 
 // Version Control overview (Figma "07 · Version Control"): all customers and their mapping packages
@@ -67,46 +48,10 @@ export default function VersionControl() {
   const loading = useMappingPackageStore((state) => state.loading)
   const error = useMappingPackageStore((state) => state.error)
 
-  const filteredPackages = useMemo(() => {
-    if (!packages) return []
-    const q = searchTerm.trim().toLowerCase()
-    if (!q) return packages
-
-    // Check if the entire query matches directly as a phrase in any field
-    const phraseMatches = packages.filter((pkg) => {
-      const company = (pkg.company || '').toLowerCase()
-      const customerName = (pkg.customerName || '').toLowerCase()
-      const type = (pkg.packageType || '').toLowerCase()
-      const version = (pkg.activeVersion || pkg.latestVersion || '').toLowerCase()
-      const user = (pkg.createdBy || '').toLowerCase()
-      const activeUser = (pkg.activeUpdatedBy || '').toLowerCase()
-      const rawDate = (pkg.createdAt || '').toLowerCase()
-      const formattedDate = pkg.createdAt ? formatUploadedAt(pkg.createdAt).toLowerCase() : ''
-      const rawActiveDate = (pkg.activeUpdatedAt || '').toLowerCase()
-      const formattedActiveDate = pkg.activeUpdatedAt ? formatUploadedAt(pkg.activeUpdatedAt).toLowerCase() : ''
-
-      return (
-        company.includes(q) ||
-        customerName.includes(q) ||
-        type.includes(q) ||
-        version.includes(q) ||
-        user.includes(q) ||
-        activeUser.includes(q) ||
-        rawDate.includes(q) ||
-        formattedDate.includes(q) ||
-        rawActiveDate.includes(q) ||
-        formattedActiveDate.includes(q)
-      )
-    })
-
-    if (phraseMatches.length > 0) {
-      return phraseMatches
-    }
-
-    // Otherwise, multi-token AND matching across fields
-    const tokens = q.split(/\s+/).filter(Boolean)
-    return packages.filter((pkg) => tokens.every((token) => matchField(pkg, token)))
-  }, [packages, searchTerm])
+  const filteredPackages = useMemo(
+    () => filterBySearchQuery(packages, searchTerm, getPackageSearchFields),
+    [packages, searchTerm],
+  )
 
   return (
     <main className="flex flex-col gap-4 px-8 py-7">
@@ -116,17 +61,23 @@ export default function VersionControl() {
       </header>
 
       {/* Search on customer name: implemented in user story 159 */}
-      <label className="flex w-120 items-center gap-2.5 rounded-small border border-line-grey bg-white px-3.5 py-[11px]">
-        <img src={iconSearch} alt="" width={18} height={18} />
-        <input
-          type="search"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Waar ben je naar op zoek?..."
-          aria-label="Zoek een klant op naam"
-          className="flex-1 bg-transparent text-[13px] text-anthracite placeholder:text-grey focus:outline-none"
-        />
-      </label>
+      <div role="search">
+        <label className="flex w-120 items-center gap-2.5 rounded-small border border-line-grey bg-white px-3.5 py-[11px] focus-within:ring-2 focus-within:ring-anthracite/30">
+          <img src={iconSearch} alt="" width={18} height={18} />
+          <input
+            type="search"
+            name="packageSearch"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Waar ben je naar op zoek?..."
+            aria-label="Zoek een klant op naam"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            className="flex-1 bg-transparent text-[13px] text-anthracite placeholder:text-grey focus:outline-none"
+          />
+        </label>
+      </div>
 
       {loading && (
         <div className="rounded-medium border border-line-grey bg-white px-4 py-6 text-[13px] text-grey">
