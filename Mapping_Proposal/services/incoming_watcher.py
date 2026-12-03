@@ -111,11 +111,22 @@ class IncomingWatcher:
         """Claim complete uploads (oldest first) and give each its row on Home right away."""
         if not self.incoming.is_dir():
             return []
-        ready = [folder for folder in self.incoming.iterdir()
-                 if folder.is_dir() and not _is_internal(folder.name) and (folder / UPLOAD_MARKER).is_file()]
-        ready.sort(key=lambda folder: (folder / UPLOAD_MARKER).stat().st_mtime)
+        ready: list[tuple[float, Path]] = []
+        for folder in self.incoming.iterdir():
+            if _is_internal(folder.name):
+                continue
+            try:
+                if not folder.is_dir():
+                    continue
+                marker = folder / UPLOAD_MARKER
+                if not marker.is_file():
+                    continue
+                ready.append((marker.stat().st_mtime, folder))
+            except OSError:
+                continue  # ignore unreadable filesystem dirs (e.g. ext4 lost+found) or raced claims
+        ready.sort(key=lambda item: item[0])
         claimed = []
-        for folder in ready:
+        for _, folder in ready:
             claimed_folder = folder.with_name(folder.name + PROCESSING_SUFFIX)
             try:
                 os.rename(folder, claimed_folder)  # atomic: only one watcher wins
@@ -276,7 +287,11 @@ class IncomingWatcher:
 
 
 def _is_internal(name: str) -> bool:
-    return name in {PROCESSED_DIR, FAILED_DIR} or name.endswith(PROCESSING_SUFFIX)
+    return (
+        name in {PROCESSED_DIR, FAILED_DIR, 'lost+found'}
+        or name.startswith('.')
+        or name.endswith(PROCESSING_SUFFIX)
+    )
 
 
 def _read_customer(folder: Path) -> str:

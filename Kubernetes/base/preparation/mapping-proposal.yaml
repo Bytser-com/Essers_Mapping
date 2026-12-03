@@ -106,9 +106,9 @@ spec:
                   name: sftp-shared-credentials
                   key: SFTP_PASSWORD
             # Connects directly over SFTP to sftp-shared (SFTP_SHARED_HOST/PORT/USER/PROPOSALS_DIR)
-            # Files wait in /tmp/source until the service handles them.
+            # Files wait in a clean subdirectory under the RWX staging PVC (avoiding ext4 lost+found at the volume root).
             - name: INCOMING_DIR
-              value: "/tmp/source"
+              value: "/tmp/staging/incoming"
             # Writable directory for intermediate AI run checkpoints, reports, and generated workbooks
             - name: OUTPUT_DIR
               value: "/tmp/output"
@@ -150,7 +150,7 @@ spec:
             - name: tmp-dir
               mountPath: /tmp
             - name: staging-dir
-              mountPath: /tmp/source
+              mountPath: /tmp/staging
             - name: output-dir
               mountPath: /app/output
       volumes:

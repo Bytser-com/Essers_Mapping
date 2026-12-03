@@ -94,3 +94,22 @@ def test_metrics_counts_incoming_queue_states(client, incoming):
     assert 'essers_proposal_incoming_queue_size{state="pending"} 1' in resp.text
     assert 'essers_proposal_incoming_queue_size{state="processing"} 1' in resp.text
     assert 'essers_proposal_incoming_queue_size{state="failed"} 1' in resp.text
+
+
+def test_metrics_ignores_lost_and_found_and_unreadable_directories(client, incoming):
+    pending = incoming / '20261125-100000_a_111111'
+    pending.mkdir(parents=True)
+    (pending / 'upload.json').write_text(json.dumps({'customer': 'A'}), encoding='utf-8')
+    lost_found = incoming / 'lost+found'
+    lost_found.mkdir()
+    unreadable = incoming / 'restricted-dir'
+    unreadable.mkdir()
+    lost_found.chmod(0o000)
+    unreadable.chmod(0o000)
+    try:
+        resp = client.get('/metrics')
+        assert resp.status_code == 200
+        assert 'essers_proposal_incoming_queue_size{state="pending"} 1' in resp.text
+    finally:
+        lost_found.chmod(0o700)
+        unreadable.chmod(0o700)
