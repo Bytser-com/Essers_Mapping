@@ -136,7 +136,10 @@ export async function getProposal(company: string, version?: string, proposalTyp
   }
 
   // Fetch overview to find latest version and proposal metadata
-  const res = await fetch(`${VERSION_CONTROL_API}/proposals?company=${encodeURIComponent(company)}`);
+  const overviewUrl = proposalType
+    ? `${VERSION_CONTROL_API}/proposals?company=${encodeURIComponent(company)}&proposalType=${encodeURIComponent(proposalType)}`
+    : `${VERSION_CONTROL_API}/proposals?company=${encodeURIComponent(company)}`;
+  const res = await fetch(overviewUrl);
   if (res.status === 502 || res.status === 503) {
     throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
   }
@@ -155,7 +158,12 @@ export async function getProposal(company: string, version?: string, proposalTyp
       ? (data as { proposals: CompanyProposalOverviewDto[] }).proposals
       : [data as CompanyProposalOverviewDto];
 
-  const item = items.find((p) => p.company?.toLowerCase() === company.toLowerCase()) || items[0];
+  const item =
+    items.find(
+      (p) =>
+        p.company?.toLowerCase() === company.toLowerCase() &&
+        (!proposalType || p.proposalType?.toLowerCase() === proposalType.toLowerCase()),
+    ) || items[0];
   if (!item) {
     throw new Error(`geen mapping gevonden (status 404)`);
   }
