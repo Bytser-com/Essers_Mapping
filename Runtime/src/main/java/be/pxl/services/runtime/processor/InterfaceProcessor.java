@@ -11,4 +11,12 @@ import be.pxl.services.runtime.domain.ClaimedInterface;
 public interface InterfaceProcessor {
 
     void process(ClaimedInterface claimedInterface, byte[] xmlContent);
+
+    /**
+     * Indicates whether this processor already finalized the claimed interface into {@code processed/}
+     * and cleaned up {@code processing/} (avoiding an extra SFTP round-trip in {@code InterfacePoller}).
+     */
+    default boolean handlesProcessedFinalization() {
+        return false;
+    }
 }

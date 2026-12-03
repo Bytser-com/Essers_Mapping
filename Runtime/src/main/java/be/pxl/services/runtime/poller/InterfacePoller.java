@@ -386,7 +386,7 @@ public class InterfacePoller implements SmartLifecycle {
                 return;
             }
             processor.process(claimed, xmlContent);
-            if (finalizeProcessed(claimed)) {
+            if (processor.handlesProcessedFinalization() || finalizeProcessed(claimed)) {
                 metrics.recordProcessed();
             }
         } catch (SharedStorageException | RuntimeStorageException storageEx) {
