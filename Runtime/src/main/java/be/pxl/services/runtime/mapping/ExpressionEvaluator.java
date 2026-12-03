@@ -49,7 +49,7 @@ public class ExpressionEvaluator {
             case MappingExpression.ConstantExpression constant -> evaluateConstant(constant);
             case MappingExpression.ConcatExpression concat -> evaluateConcat(concat, context);
             case MappingExpression.FallbackExpression fallback -> evaluateFallback(fallback, effectiveTargetType, context);
-            case MappingExpression.FormulaExpression formula -> evaluateFormula(formula, effectiveTargetType, context);
+            case MappingExpression.FormulaExpression formula -> evaluateFormula(formula, context);
         };
     }
 
@@ -110,7 +110,6 @@ public class ExpressionEvaluator {
 
     private List<String> evaluateFormula(
             MappingExpression.FormulaExpression formula,
-            DataType targetDataType,
             SourceXmlContext context
     ) {
         Map<String, BigDecimal> resolvedVariables = new LinkedHashMap<>();

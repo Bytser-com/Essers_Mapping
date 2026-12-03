@@ -159,7 +159,7 @@ public class XmlDocumentSupport {
         if (element == null) {
             return Optional.empty();
         }
-        if (attributeName != null && attributeName.isPresent()) {
+        if (attributeName.isPresent()) {
             return readAttributeValue(element, attributeName.get());
         }
         String text = element.getTextContent();
