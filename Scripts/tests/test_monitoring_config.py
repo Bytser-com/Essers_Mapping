@@ -184,5 +184,14 @@ class TestMonitoringConfig(unittest.TestCase):
             self.assertRegex(ing_text, r"metrics:\s*\n\s+enabled:\s*true")
 
 
+    def test_loki_addresses_work_with_custom_cluster_dns_domains(self):
+        # Testing and Production use essers-k8s-<environment>.lan, not cluster.local.
+        collector = (MON_DIR / "alloy/alloy-config.yaml").read_text(encoding="utf-8")
+        datasource = (MON_DIR / "datasources/loki-datasource-cm.yaml").read_text(encoding="utf-8")
+        self.assertIn('url = "http://loki.monitoring:3100/loki/api/v1/push"', collector)
+        self.assertIn('url: http://loki.monitoring:3100', datasource)
+        self.assertNotIn('.svc.cluster.local', collector + datasource)
+
+
 if __name__ == "__main__":
     unittest.main()

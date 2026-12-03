@@ -72,7 +72,7 @@ data:
     // -----------------------------------------------------------------------------
     loki.write "loki_endpoint" {
       endpoint {
-        url = "http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push"
+        url = "http://loki.monitoring:3100/loki/api/v1/push"
         batch_wait = "2s"
         batch_size = "512KiB"
         min_backoff_period = "500ms"
