@@ -63,6 +63,14 @@ test('Testing publishes the exact container artifact after inline CI', async () 
   }
 });
 
+test('Testing accepts active GitHub transition statuses during inline CI', async () => {
+  for (const status of ['in_progress', 'queued', 'pending', 'waiting', 'requested']) {
+    const result = await check({ run: { status, conclusion: null } });
+    assert.equal(result.enabled, 'true');
+    assert.equal(result['image-artifact-id'], '20');
+  }
+});
+
 test('main reuses a successful Testing release despite different merge commit SHAs', async () => {
   const result = await check({ branch: 'main' });
   assert.equal(result.sha, sha);
@@ -101,6 +109,8 @@ for (const [name, options] of Object.entries({
   'mismatched branch': { run: { head_branch: 'main' } },
   'failed CI': { run: { status: 'completed', conclusion: 'failure' } },
   'cancelled CI': { run: { status: 'completed', conclusion: 'cancelled' } },
+  'active status with non-null conclusion': { run: { status: 'queued', conclusion: 'cancelled' } },
+  'non-active inline status': { run: { status: 'stale', conclusion: null } },
   'missing source directory': { missingService: true },
   'missing image': { images: [] },
   'expired image': { images: [{ id: 20, name: 'Frontend-image', expired: true }] },
