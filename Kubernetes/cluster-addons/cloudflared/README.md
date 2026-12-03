@@ -78,13 +78,13 @@ Log in to [Cloudflare Zero Trust Dashboard](https://one.dash.cloudflare.com/) an
      - Under **Additional application settings** → **HTTP Settings**:
        - **HTTP Host Header**: `sftp-runtime-testing-essers.shystack.com`
 
-   > **Security note:** Never add Routes 3, 4, or 5 to **Tunnel 2 (`essers-k8s-production`)** — Runtime and SFTPGo Web UIs must remain private in production/staging.
+   > **Security note:** Never add Routes 4 or 5 (SFTPGo Web UIs) to **Tunnel 2 (`essers-k8s-production`)** — SFTPGo Web UIs must remain private in production/staging.
 
 ### Tunnel 2: Production Cluster
 1. Click **Create a tunnel**.
 2. Name: `essers-k8s-production` → Click **Save tunnel**.
 3. Select **Docker** environment and copy the tunnel token (string after `--token`).
-4. In the **Public Hostname** tab, add two routes:
+4. In the **Public Hostname** tab, add the Production routes:
    - **Route 1: Application Frontend**
      - **Subdomain**: `production-essers`
      - **Domain**: `shystack.com`
@@ -97,6 +97,12 @@ Log in to [Cloudflare Zero Trust Dashboard](https://one.dash.cloudflare.com/) an
      - **Service URL**: `http://192.168.100.201:80`
      - Under **Additional application settings** → **HTTP Settings**:
        - **HTTP Host Header**: `monitor-production.shystack.com`
+   - **Route 3: Runtime Backend (Swagger disabled via `ENVIRONMENT=production`)**
+     - **Subdomain**: `runtime-production-essers`
+     - **Domain**: `shystack.com`
+     - **Service URL**: `http://192.168.100.201:80`
+     - Under **Additional application settings** → **HTTP Settings**:
+       - **HTTP Host Header**: `runtime-production-essers.shystack.com`
 
 ---
 

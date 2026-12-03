@@ -10,8 +10,9 @@
 #
 # All three are routed through the Testing NGINX Ingress Controller
 # (192.168.100.101) and Cloudflare Tunnel (`essers-k8s-testing`).
-# Production and Staging overlays do NOT include this file, keeping Runtime and
-# both SFTPGo Web UIs private from public domains.
+# Production and Staging overlays do NOT include this file, keeping both SFTPGo
+# Web UIs private from public domains (Production exposes Runtime separately on
+# runtime-production-essers.shystack.com with Swagger disabled).
 # ==============================================================================
 apiVersion: networking.k8s.io/v1
 kind: Ingress
