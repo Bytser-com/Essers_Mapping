@@ -133,6 +133,34 @@ class FailureReasonsTest {
     }
 
     @Test
+    @DisplayName("Unicode line separators, C1 controls and bidi overrides cannot fake a line or reorder text")
+    void unicodeLineBreaksAndBidiAreRemoved() {
+        String reason = FailureReasons.describe(new XmlConversionException(
+                "bad reason=forged x\u0085y‮z​end"));
+
+        assertEquals("Fout tijdens de conversie (bad reason=forged x y z end)", reason);
+        for (char unsafe : new char[] {' ', ' ', '\u0085', '‮', '​'}) {
+            assertFalse(reason.indexOf(unsafe) >= 0, "unsafe character U+" + Integer.toHexString(unsafe));
+        }
+    }
+
+    @Test
+    @DisplayName("a huge message is cut before it is cleaned and still ends with ...")
+    void hugeMessageIsCutEarly() {
+        String detail = FailureReasons.cleanDetail(" ".repeat(2_000_000) + "end");
+
+        assertEquals("...", detail);
+    }
+
+    @Test
+    @DisplayName("a long message made mostly of spaces is still marked as shortened")
+    void cutMessageWithManySpacesIsMarked() {
+        String detail = FailureReasons.cleanDetail("start" + " ".repeat(5000) + "end");
+
+        assertEquals("start...", detail);
+    }
+
+    @Test
     @DisplayName("a very long message is shortened")
     void longDetailIsShortened() {
         String reason = FailureReasons.describe(new XmlConversionException("x".repeat(5000)));
