@@ -139,16 +139,19 @@ class ProposalMetricsCollector:
             return counts
         try:
             for entry in incoming_dir.iterdir():
-                if not entry.is_dir():
+                if entry.name in {'processed', 'lost+found'} or entry.name.startswith('.'):
                     continue
-                if entry.name == 'failed':
-                    counts['failed'] = sum(1 for child in entry.iterdir() if child.is_dir())
-                elif entry.name == 'processed':
+                try:
+                    if not entry.is_dir():
+                        continue
+                    if entry.name == 'failed':
+                        counts['failed'] = sum(1 for child in entry.iterdir() if child.is_dir())
+                    elif entry.name.endswith('.processing'):
+                        counts['processing'] += 1
+                    elif (entry / 'upload.json').is_file():
+                        counts['pending'] += 1
+                except OSError:
                     continue
-                elif entry.name.endswith('.processing'):
-                    counts['processing'] += 1
-                elif (entry / 'upload.json').is_file():
-                    counts['pending'] += 1
         except OSError as error:
             logger.warning('Failed to inspect incoming queue directory %s: %s', incoming_dir, error)
         return counts
