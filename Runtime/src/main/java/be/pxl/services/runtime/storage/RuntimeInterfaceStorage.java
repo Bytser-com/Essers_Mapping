@@ -14,10 +14,19 @@ import be.pxl.services.runtime.domain.IncomingInterface;
 public interface RuntimeInterfaceStorage {
 
     /**
-     * List all customer XML files in {@code incoming/} that have remained unmodified
-     * for at least {@code minFileAge}.
+     * List ready customer XML files in {@code incoming/} that have remained unmodified
+     * for at least {@code minFileAge} (bounded per scan to keep heap usage predictable).
      */
     List<IncomingInterface> listReadyIncoming(Duration minFileAge);
+
+    /**
+     * Total number of ready incoming XML files observed during the most recent
+     * {@link #listReadyIncoming(Duration)} scan (which may exceed the bounded batch size
+     * returned for in-memory buffering so KEDA and Prometheus alerts see true backlog depth).
+     */
+    default int lastObservedBacklogCount() {
+        return 0;
+    }
 
     /**
      * Atomically claim an incoming file for {@code instanceId} by renaming it into {@code processing/}.

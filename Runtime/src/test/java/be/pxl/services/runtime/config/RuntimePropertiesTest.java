@@ -61,7 +61,7 @@ class RuntimePropertiesTest {
     @DisplayName("RuntimePollerProperties applies defaults and generates fallback instanceId")
     void pollerPropertiesApplyDefaults() {
         RuntimePollerProperties props = new RuntimePollerProperties(
-                true, 0, -10, -5, 0, 0, 0, 0, "  "
+                true, 0, -10, -5, 0, 0, 0, 0, "  ", 0, -4, -100
         );
 
         assertTrue(props.enabled());
@@ -72,6 +72,9 @@ class RuntimePropertiesTest {
         assertEquals(RuntimePollerProperties.DEFAULT_STALE_CLAIM_TIMEOUT_MS, props.staleClaimTimeoutMs());
         assertEquals(RuntimePollerProperties.DEFAULT_STALE_RECOVERY_INTERVAL_MS, props.staleRecoveryIntervalMs());
         assertEquals(RuntimePollerProperties.DEFAULT_SHUTDOWN_AWAIT_SECONDS, props.shutdownAwaitSeconds());
+        assertEquals(RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES, props.maxScanEntries());
+        assertEquals(0, props.claimShuffleWindow());
+        assertEquals(0L, props.candidateBufferTtlMs());
         assertTrue(props.instanceId().startsWith("runtime-"));
     }
 

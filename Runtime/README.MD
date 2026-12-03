@@ -8,21 +8,25 @@ The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime
 
 `runtime-backend` runs with **3 to 5 concurrent replicas** in Kubernetes (`readOnlyRootFilesystem: true`) without requiring a shared database or message broker:
 
-1. **Adaptive Drain-Loop (`InterfacePoller` + `SmartLifecycle`):**
+1. **Adaptive Drain-Loop + Bounded Candidate Buffer (`InterfacePoller` + `SmartLifecycle`):**
+   - Discovered incoming candidates are streamed via `SftpClient.openDir`/`listDir` up to `RUNTIME_POLLER_MAX_SCAN_ENTRIES` (default `500`) across customers in fair round-robin order and kept in a local TTL-bounded work queue (`RUNTIME_POLLER_CANDIDATE_BUFFER_TTL_MS`, default `15000 ms`) so workers claim subsequent files without O(N²) full-directory re-scans.
+   - Candidates are shuffled within bounded FIFO windows (`RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW`, default `32`) so multiple Kubernetes replicas do not collide on the exact same first file.
    - When `incoming/` is empty, pods sleep for `baseIntervalMs + random(0..maxJitterMs)` (default `5000 ms` + up to `1500 ms` jitter) to prevent synchronized polling spikes (*thundering herd*).
-   - When all worker slots are occupied (`WORKERS_BUSY`), the poller **skips SFTP directory scans** and wakes up event-driven as soon as a worker finishes and releases a slot.
+   - When all worker slots are occupied (`WORKERS_BUSY`), the poller **skips SFTP directory scans** and wakes up event-driven as soon as a worker finishes and releases a slot (while refreshing `runtime_sftp_backlog_files` once per `baseIntervalMs` for KEDA).
    - Implements Spring `SmartLifecycle` at phase `Integer.MAX_VALUE` so polling stops before the SFTP session pool and worker executor shut down.
 2. **Bounded Parallel Worker Pool + Backpressure:**
-   - Each pod runs up to `RUNTIME_WORKER_CONCURRENCY` (default `4`) parallel Java 21 virtual-thread workers gated by a `Semaphore`.
-   - `DefaultSftpSessionFactory(false)` wrapped in `CachingSessionFactory` (`poolSize = max(4, workerConcurrency + 2)`, `testSession = true`) opens dedicated SSH connections across `sftp-runtime` replicas and automatically evicts dead sessions.
-   - Transient `RuntimeStorageException` errors during `readBytes()` or `moveToProcessed()` are **not** quarantined into `error/`; only content/validation or size-limit failures move a file to `error/`.
-3. **Atomic Claim & POSIX-Safe Stale-Claim Recovery (`SftpRuntimeInterfaceStorage`):**
-   - Files are claimed atomically via SFTP `rename` into `processing/<filename>.<claimedEpochMs>.<instanceId>.<token>.processing`. Only one pod can win the kernel-level rename.
+   - Each pod runs up to `RUNTIME_WORKER_CONCURRENCY` (default `4` locally, `12` in Kubernetes) parallel Java 21 virtual-thread workers gated by a `Semaphore`.
+   - `DefaultSftpSessionFactory(false)` wrapped in `CachingSessionFactory` (`poolSize = max(4, workerConcurrency + 2)`, `testSession = false`) opens dedicated SSH connections across `sftp-runtime` replicas without paying a per-borrow `testSession` round-trip; `SftpSessionRetrySupport` transparently evicts dead sessions via `session.dirty()` and retries once on transport errors.
+   - Transient `RuntimeStorageException` (on `sftp-runtime`) and `SharedStorageException` (on `sftp-shared`) errors are **not** quarantined into `error/`; files remain in `processing/` for stale-claim recovery. Only permanent failures (empty/invalid XML, missing mapping package, or size-limit exceeded) move a file to `error/`.
+3. **Atomic Claim, Zero-Copy Sizing & Date-Partitioned Archive (`SftpRuntimeInterfaceStorage`):**
+   - Files are claimed atomically via SFTP `rename` into `processing/<filename>.<claimedEpochMs>.<token>.processing` (6-char hex token). Only one pod can win the kernel-level rename.
    - Stale-claim recovery inspects the embedded `<claimedEpochMs>` timestamp rather than POSIX `mtime` (which SFTP `rename` does not update), preventing active files from being stolen during backlogs longer than `RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS` (default `5 min`).
-   - XML payloads are streamed in memory with a hard upper bound (`SFTP_RUNTIME_MAX_FILE_SIZE_BYTES`, default `25 MiB`) to prevent OOM poison-pill crash loops while staying compatible with `readOnlyRootFilesystem: true`.
+   - XML payloads are pre-sized from SFTP `stat()` and streamed into a zero-copy exact-sized buffer capped at `SFTP_RUNTIME_MAX_FILE_SIZE_BYTES` (default `25 MiB`) to cut peak heap in half and prevent OOM poison-pill crash loops while staying compatible with `readOnlyRootFilesystem: true`.
+   - When `SFTP_RUNTIME_PROCESSED_MODE=DATE_PARTITIONED` (enabled in Kubernetes), processed files are retained indefinitely in UTC daily subdirectories (`processed/YYYY-MM-DD/`) to keep directory sizes manageable while preserving full auditability.
    - Hidden dotfiles (e.g. `.order.xml`), symlinks, and filenames with control characters are ignored; per-customer SFTP errors are isolated so one broken directory cannot block other customers.
-4. **Extensible Processing Hook (`InterfaceProcessor`):**
-   - US `IT2627T06-56` provides a `@Fallback` `LoggingInterfaceProcessor`. Downstream stories (US `52/53` package lookup, US `152` XML conversion, US `55` delivery) plug directly into `InterfaceProcessor`.
+4. **Mapping Package Resolution & Extensible Processing Hook (`InterfaceProcessor`):**
+   - `MappingPackageInterfaceProcessor` (`@Fallback`) validates each claimed XML interface and resolves the customer's active mapping package via `MappingPackageStorage` (`sftp-shared`). Downstream stories (US `152` XML conversion, US `55` delivery) plug directly into `InterfaceProcessor`.
+   - `SftpMappingPackageStorage` uses dedicated SSH connections (`DefaultSftpSessionFactory(false)`), direct-path SFTP reads (2 round-trips on cache miss), stale-session retry, and a bounded TTL + LRU-evicting cache (`SFTP_SHARED_CACHE_TTL_MS`, default `30000 ms`) with single-flight coalescing so bursts of customer XML files reuse the parsed `MPackage.json`.
 
 ---
 
@@ -35,7 +39,7 @@ Under `SFTP_RUNTIME_REMOTE_DIR` (default `/Clients`):
 └── <customer>/                  # e.g. nouryon
     └── <message-type>/          # e.g. inbound, outbound
         ├── incoming/            # customer drops .xml files here (ignores .tmp/.part/dotfiles)
-        ├── processing/          # atomically claimed: <file>.<epochMs>.<instanceId>.<token>.processing
+        ├── processing/          # atomically claimed: <file>.<epochMs>.<token>.processing
         ├── processed/           # successfully processed files (collision-safe naming)
         └── error/               # failed files + single-line companion <file>.error.txt
 ```
@@ -49,6 +53,7 @@ All settings are configured via environment variables (see the root `.env.exampl
 | Variable | Default | Description |
 |---|---|---|
 | `RUNTIME_SERVER_PORT` | `8080` | HTTP port for Actuator health and Prometheus metrics |
+| `SFTP_SHARED_CACHE_TTL_MS` | `30000` | In-memory TTL cache for resolved active mapping packages (`0` disables caching) |
 | `SFTP_RUNTIME_HOST` | `localhost` | Hostname of `sftp-runtime` |
 | `SFTP_RUNTIME_PORT` | `2223` | SFTP port (`22` in Kubernetes, `2223` locally via Docker) |
 | `SFTP_RUNTIME_USER` | `runtimeuser` | SFTP username |
@@ -61,15 +66,19 @@ All settings are configured via environment variables (see the root `.env.exampl
 | `SFTP_RUNTIME_SESSION_WAIT_TIMEOUT_MS` | `10000` | Max wait time in ms to borrow a pooled SFTP session |
 | `SFTP_RUNTIME_CONNECT_TIMEOUT_MS` | `10000` | SSH/SFTP connect & socket timeout in ms |
 | `SFTP_RUNTIME_MAX_FILE_SIZE_BYTES` | `26214400` | Max XML payload size in bytes (`25 MiB`); larger files move to `error/` |
+| `SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE` | `false` (`true` in K8s) | Partition `processed/` into `processed/YYYY-MM-DD/` UTC subdirectories |
 | `RUNTIME_POLLER_ENABLED` | `true` | Enable/disable background SFTP polling |
 | `RUNTIME_POLLER_BASE_INTERVAL_MS` | `5000` | Idle polling interval when `incoming/` is empty |
 | `RUNTIME_POLLER_MAX_JITTER_MS` | `1500` | Maximum random jitter added to idle/recovery delays (`0` disables) |
 | `RUNTIME_POLLER_MIN_FILE_AGE_MS` | `3000` | Minimum file age before claiming (avoids partial uploads) |
-| `RUNTIME_WORKER_CONCURRENCY` | `4` | Max parallel XML workers per pod |
+| `RUNTIME_WORKER_CONCURRENCY` | `4` (`12` in K8s) | Max parallel XML workers per pod |
+| `RUNTIME_POLLER_MAX_SCAN_ENTRIES` | `500` | Max eligible incoming XML files buffered per streaming SFTP scan |
+| `RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW` | `32` | FIFO window size shuffled per pod to minimize multi-replica claim collisions (`0` disables) |
+| `RUNTIME_POLLER_CANDIDATE_BUFFER_TTL_MS` | `15000` | Max age of locally buffered candidates before re-scanning SFTP (`0` disables buffering) |
 | `RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS` | `300000` | Claim age after which stuck `processing/` files return to `incoming/` |
 | `RUNTIME_POLLER_STALE_RECOVERY_INTERVAL_MS` | `60000` | Interval for stale-claim recovery scans |
-| `RUNTIME_POLLER_SHUTDOWN_AWAIT_SECONDS` | `20` | Shared graceful shutdown budget (kept below K8s 30s grace period) |
-| `RUNTIME_POLLER_INSTANCE_ID` | `${HOSTNAME}` or random | Pod/instance identifier embedded in `.processing` claims (capped at 64 chars) |
+| `RUNTIME_POLLER_SHUTDOWN_AWAIT_SECONDS` | `20` (`25` in K8s) | Shared graceful shutdown budget (kept below K8s `terminationGracePeriodSeconds: 35`) |
+| `RUNTIME_POLLER_INSTANCE_ID` | `${HOSTNAME}` or random | Pod/instance identifier used in poller logs (capped at 64 chars) |
 
 ---
 
@@ -85,13 +94,14 @@ Spring Boot Actuator exposes `/actuator/health`, `/actuator/health/readiness`, `
 - `runtime_storage_errors_total` — Counter of transient SFTP storage errors in workers during `readBytes` or `moveToProcessed`.
 - `runtime_file_processing_duration_seconds` — Timer recording end-to-end processing latency per claimed file.
 
-### Kubernetes Infra Alignment Notes
+### Kubernetes Infra Alignment & High-Volume Readiness
 
-When deploying `Runtime` to Testing/Production, ensure the Kubernetes manifests are aligned on these 4 items:
-1. Set `SFTP_RUNTIME_REMOTE_DIR=/Clients` in `common-config` (matching `sftp-runtime` `home_dir: /srv/sftpgo/data`).
-2. Configure `SFTP_KNOWN_HOSTS` (recommended) or explicitly set `SFTP_ALLOW_UNKNOWN_KEYS=true` while `sftp-runtime` host keys are dynamically generated on PVC.
-3. Add a Prometheus `ServiceMonitor` endpoint targeting `runtime-backend` on `/actuator/prometheus` (currently `essers-mapping-servicemonitor.yaml` only scrapes the Python services on `/metrics`).
-4. Optionally switch `runtime-backend` probes from `tcpSocket` to HTTP `/actuator/health/readiness` and `/actuator/health/liveness`.
+The Kubernetes manifests in `Kubernetes/` are aligned for backlog-driven autoscaling and high-volume SFTP bursts:
+1. `common-config` sets `SFTP_RUNTIME_REMOTE_DIR=/Clients`, `SFTP_ALLOW_UNKNOWN_KEYS=true`, `RUNTIME_WORKER_CONCURRENCY=12`, `RUNTIME_POLLER_MAX_SCAN_ENTRIES=500`, `RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW=32`, and `SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true`.
+2. `essers-mapping-runtime` `ServiceMonitor` scrapes `runtime-backend` on `/actuator/prometheus` every `15s`, feeding Prometheus alerts (`RuntimeSftpBacklogHigh`, `RuntimeSftpBacklogCritical`, `PvcInodesHigh`, etc.) and KEDA `ScaledObject` (`runtime-backend-scaler`) autoscaling on `max(runtime_sftp_backlog_files)` + CPU/Memory.
+3. `runtime-backend` uses HTTP Actuator probes (`/actuator/health/readiness`, `/actuator/health/liveness`) with `terminationGracePeriodSeconds: 35`.
+4. `sftp-runtime` and `sftp-shared` use SFTPGo's lock-free `memory` provider (seeded from `loaddata.json`) with `SFTPGO_COMMON__MAX_PER_HOST_CONNECTIONS=200` to eliminate SQLite-on-NFS contention, and processed files are kept archived in UTC daily folders (`processed/YYYY-MM-DD/`).
+5. **Scaling beyond single-node MiniPC (>1M files/day bursts):** Raise `maxReplicaCount` in `keda-scaledobject.yaml` across multi-node workers and consider decoupling SFTP ingestion via SFTPGo event hooks + object storage/message queue (NATS/RabbitMQ/Kafka).
 
 ---
 

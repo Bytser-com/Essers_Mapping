@@ -3,6 +3,7 @@ package be.pxl.services.runtime.config;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
  * Configuration properties for connecting to the {@code sftp-runtime} server.
@@ -22,8 +23,22 @@ public record RuntimeSftpProperties(
         boolean allowUnknownKeys,
         long sessionWaitTimeoutMs,
         int connectTimeoutMs,
-        long maxFileSizeBytes
+        long maxFileSizeBytes,
+        boolean partitionProcessedByDate,
+        ProcessedMode processedMode
 ) {
+    /**
+     * Strategy for handling claimed XML interfaces in {@code processing/} after successful processing.
+     */
+    public enum ProcessedMode {
+        /** Move into flat {@code processed/<filename>}. */
+        FLAT,
+        /** Move into UTC date-partitioned {@code processed/YYYY-MM-DD/<filename>}. */
+        DATE_PARTITIONED,
+        /** Delete immediately from {@code processing/} after confirmed processing (ideal for 1M+ files/day). */
+        DELETE
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(RuntimeSftpProperties.class);
 
     public static final String DEFAULT_HOST = "localhost";
@@ -35,6 +50,7 @@ public record RuntimeSftpProperties(
     public static final int DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
     public static final long DEFAULT_MAX_FILE_SIZE_BYTES = 26_214_400L; // 25 MiB
 
+    @ConstructorBinding
     public RuntimeSftpProperties {
         if (host == null || host.isBlank()) {
             host = DEFAULT_HOST;
@@ -68,6 +84,31 @@ public record RuntimeSftpProperties(
                     maxFileSizeBytes, DEFAULT_MAX_FILE_SIZE_BYTES);
             maxFileSizeBytes = DEFAULT_MAX_FILE_SIZE_BYTES;
         }
+        if (processedMode == null) {
+            processedMode = partitionProcessedByDate ? ProcessedMode.DATE_PARTITIONED : ProcessedMode.FLAT;
+        } else if (processedMode == ProcessedMode.FLAT && partitionProcessedByDate) {
+            // Preserve legacy SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true override
+            processedMode = ProcessedMode.DATE_PARTITIONED;
+        }
+    }
+
+    public RuntimeSftpProperties(
+            String host,
+            int port,
+            String user,
+            String password,
+            String privateKey,
+            String privateKeyPassphrase,
+            String knownHosts,
+            String remoteDir,
+            boolean allowUnknownKeys,
+            long sessionWaitTimeoutMs,
+            int connectTimeoutMs,
+            long maxFileSizeBytes
+    ) {
+        this(host, port, user, password, privateKey, privateKeyPassphrase, knownHosts,
+                remoteDir, allowUnknownKeys, sessionWaitTimeoutMs, connectTimeoutMs,
+                maxFileSizeBytes, false, ProcessedMode.FLAT);
     }
 
     @Override
@@ -84,6 +125,8 @@ public record RuntimeSftpProperties(
                 + ", sessionWaitTimeoutMs=" + sessionWaitTimeoutMs
                 + ", connectTimeoutMs=" + connectTimeoutMs
                 + ", maxFileSizeBytes=" + maxFileSizeBytes
+                + ", partitionProcessedByDate=" + partitionProcessedByDate
+                + ", processedMode=" + processedMode
                 + "]";
     }
 }

@@ -26,6 +26,7 @@ import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
+import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
 import be.pxl.services.runtime.exception.RuntimeStorageException;
 import be.pxl.services.runtime.exception.SharedStorageException;
 import be.pxl.services.runtime.metrics.RuntimeMetrics;
@@ -217,6 +218,35 @@ class InterfacePollerTest {
     }
 
     @Test
+    @DisplayName("Transient SharedStorageException leaves file in processing/ while MappingPackageNotFoundException moves to error/")
+    void sharedStorageErrorIsTransientWhileMissingPackageMovesToError() {
+        IncomingInterface outageIncoming = incomingFile("shared_blip.xml");
+        IncomingInterface missingPkgIncoming = incomingFile("no_package.xml");
+        ClaimedInterface outageClaimed = claimedFile("shared_blip.xml");
+        ClaimedInterface missingPkgClaimed = claimedFile("no_package.xml");
+
+        when(storage.listReadyIncoming(any())).thenReturn(List.of(outageIncoming, missingPkgIncoming));
+        when(storage.tryClaim(outageIncoming, INSTANCE_ID)).thenReturn(Optional.of(outageClaimed));
+        when(storage.tryClaim(missingPkgIncoming, INSTANCE_ID)).thenReturn(Optional.of(missingPkgClaimed));
+        when(storage.readBytes(outageClaimed)).thenReturn(SAMPLE_XML);
+        when(storage.readBytes(missingPkgClaimed)).thenReturn(SAMPLE_XML);
+        doThrow(new SharedStorageException("sftp-shared restarted")).when(processor).process(eq(outageClaimed), any());
+        doThrow(new MappingPackageNotFoundException("No outbound mapping package found"))
+                .when(processor).process(eq(missingPkgClaimed), any());
+
+        poller.drainOnce();
+        poller.stop();
+
+        verify(storage, never()).moveToError(eq(outageClaimed), any());
+        verify(storage, never()).moveToProcessed(outageClaimed);
+        verify(storage).moveToError(missingPkgClaimed,
+                "MappingPackageNotFoundException: No outbound mapping package found");
+        assertEquals(1.0, meterRegistry.get(RuntimeMetrics.STORAGE_ERRORS_METRIC).counter().count());
+        assertEquals(1.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
+        assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
+    }
+
+    @Test
     @DisplayName("claim exceptions, executor rejections and moveToError failures release worker slots cleanly")
     void errorPathsReleaseWorkerSlotsAndSurvive() {
         ExecutorService rejectingExecutor = mock(ExecutorService.class);
@@ -299,14 +329,14 @@ class InterfacePollerTest {
     }
 
     @Test
-    @DisplayName("Transient SharedStorageException during processing leaves file in processing/ for recovery")
-    void transientSharedStorageErrorLeavesFileInProcessingForRecovery() {
-        IncomingInterface incoming = incomingFile("order_shared_glitch.xml");
-        ClaimedInterface claimed = claimedFile("order_shared_glitch.xml");
+    @DisplayName("Transient RuntimeStorageException during processing leaves file in processing/ for recovery")
+    void transientRuntimeStorageErrorDuringProcessingLeavesFileInProcessing() {
+        IncomingInterface incoming = incomingFile("order_downstream_glitch.xml");
+        ClaimedInterface claimed = claimedFile("order_downstream_glitch.xml");
         when(storage.listReadyIncoming(any())).thenReturn(List.of(incoming));
         when(storage.tryClaim(incoming, INSTANCE_ID)).thenReturn(Optional.of(claimed));
         when(storage.readBytes(claimed)).thenReturn(SAMPLE_XML);
-        doThrow(new SharedStorageException("sftp-shared temporarily unreachable"))
+        doThrow(new RuntimeStorageException("downstream SFTP temporarily unreachable"))
                 .when(processor).process(eq(claimed), any());
 
         poller.drainOnce();
@@ -316,6 +346,100 @@ class InterfacePollerTest {
         verify(storage, never()).moveToError(any(), any());
         assertEquals(1.0, meterRegistry.get(RuntimeMetrics.STORAGE_ERRORS_METRIC).counter().count());
         assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
+    }
+
+    @Test
+    @DisplayName("Candidate buffer drains multiple worker waves from a single SFTP scan and refreshes after TTL")
+    void candidateBufferAvoidsRedundantScansAndRefreshesAfterTtl() throws Exception {
+        RuntimePollerProperties props = new RuntimePollerProperties(
+                true, 5_000L, 0L, 3_000L, 2, 300_000L, 60_000L, 5, INSTANCE_ID, 500, 0, 10_000L
+        );
+
+        IncomingInterface f1 = incomingFile("f1.xml");
+        IncomingInterface f2 = incomingFile("f2.xml");
+        IncomingInterface f3 = incomingFile("f3.xml");
+        IncomingInterface f4 = incomingFile("f4.xml");
+
+        CountDownLatch wave1Started = new CountDownLatch(2);
+        CountDownLatch releaseWave1 = new CountDownLatch(1);
+        ExecutorService asyncExec = Executors.newFixedThreadPool(2);
+        InterfacePoller asyncPoller = new InterfacePoller(
+                storage, processor, props, metrics, taskScheduler, asyncExec, clock);
+
+        when(storage.listReadyIncoming(any())).thenReturn(List.of(f1, f2, f3, f4));
+        for (IncomingInterface f : List.of(f1, f2, f3, f4)) {
+            ClaimedInterface c = claimedFile(f.filename());
+            when(storage.tryClaim(f, INSTANCE_ID)).thenReturn(Optional.of(c));
+            when(storage.readBytes(c)).thenReturn(SAMPLE_XML);
+        }
+        doAnswer(inv -> {
+            ClaimedInterface c = inv.getArgument(0);
+            if ("f1.xml".equals(c.filename()) || "f2.xml".equals(c.filename())) {
+                wave1Started.countDown();
+                releaseWave1.await(5, TimeUnit.SECONDS);
+            }
+            return null;
+        }).when(processor).process(any(), any());
+
+        try {
+            // Wave 1 scans SFTP once, claims f1+f2, buffers f3+f4
+            assertEquals(DrainOutcome.WORKERS_BUSY, asyncPoller.drainOnce());
+            assertTrue(wave1Started.await(5, TimeUnit.SECONDS));
+            assertEquals(2, metrics.backlogCount());
+            verify(storage, times(1)).listReadyIncoming(any());
+
+            // Release wave 1 so slots free up; wave 2 pops f3+f4 from buffer with ZERO extra SFTP scan!
+            releaseWave1.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (metrics.activeWorkers() > 0 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            asyncPoller.drainOnce();
+            asyncPoller.stop();
+
+            verify(storage, times(1)).listReadyIncoming(any());
+            assertEquals(4.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
+        } finally {
+            releaseWave1.countDown();
+            asyncPoller.stop();
+            asyncExec.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("shuffleWithinWindows preserves FIFO window boundaries and respects disabled window size")
+    void shuffleWithinWindowsPreservesWindowBoundaries() {
+        List<IncomingInterface> ordered = List.of(
+                incomingFile("w1_a.xml"), incomingFile("w1_b.xml"),
+                incomingFile("w2_a.xml"), incomingFile("w2_b.xml")
+        );
+
+        assertEquals(ordered, InterfacePoller.shuffleWithinWindows(ordered, 0));
+        assertEquals(ordered, InterfacePoller.shuffleWithinWindows(ordered, 1));
+
+        List<IncomingInterface> shuffled = InterfacePoller.shuffleWithinWindows(ordered, 2);
+        assertEquals(4, shuffled.size());
+        assertTrue(shuffled.subList(0, 2).containsAll(ordered.subList(0, 2)),
+                "First window must stay ahead of second window");
+        assertTrue(shuffled.subList(2, 4).containsAll(ordered.subList(2, 4)),
+                "Second window must stay behind first window");
+    }
+
+    @Test
+    @DisplayName("Full batch claimed by peer pods returns DRAINED (not IDLE) and preserves overflow backlog gauge")
+    void fullBatchClaimedByPeersReturnsDrainedAndReportsOverflowBacklog() {
+        List<IncomingInterface> batch = List.of(
+                incomingFile("b1.xml"), incomingFile("b2.xml"),
+                incomingFile("b3.xml"), incomingFile("b4.xml")
+        );
+        when(storage.listReadyIncoming(any())).thenReturn(batch);
+        when(storage.lastObservedBacklogCount()).thenReturn(2_500);
+        when(storage.tryClaim(any(), eq(INSTANCE_ID))).thenReturn(Optional.empty());
+
+        DrainOutcome outcome = poller.drainOnce();
+
+        assertEquals(DrainOutcome.DRAINED, outcome);
+        assertEquals(2_496, metrics.backlogCount());
     }
 
     private RuntimePollerProperties defaultProperties(long maxJitterMs, int concurrency) {

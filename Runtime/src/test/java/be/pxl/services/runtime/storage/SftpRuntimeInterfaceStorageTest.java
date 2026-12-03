@@ -41,6 +41,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -130,7 +131,7 @@ class SftpRuntimeInterfaceStorageTest {
     }
 
     @Test
-    @DisplayName("tryClaim embeds claim epochMillis in processing filename and tolerates mkdir race")
+    @DisplayName("tryClaim embeds claim epochMillis and 6-char token without pod name and tolerates mkdir race")
     void tryClaimRenamesFileWithClaimTimestampAndToleratesMkdirRace() throws Exception {
         IncomingInterface candidate = sampleIncoming();
         when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(false, true);
@@ -145,9 +146,12 @@ class SftpRuntimeInterfaceStorageTest {
         verify(session).rename(eq(candidate.remotePath()), targetCaptor.capture());
         String claimedPath = targetCaptor.getValue();
         String expectedPrefix = "/Clients/nouryon/outbound/processing/order_1.xml."
-                + FIXED_NOW.toEpochMilli() + ".runtime-pod-1.";
+                + FIXED_NOW.toEpochMilli() + ".";
         assertTrue(claimedPath.startsWith(expectedPrefix), "Unexpected claimedPath: " + claimedPath);
         assertTrue(claimedPath.endsWith(".processing"));
+        assertFalse(claimedPath.contains("runtime-pod"), "Pod name must not be embedded in claimedPath: " + claimedPath);
+        String token = claimedPath.substring(expectedPrefix.length(), claimedPath.length() - ".processing".length());
+        assertTrue(token.matches("[0-9a-f]{6}"), "Expected 6-char hex token, got: " + token);
         assertEquals(claimedPath, claimed.get().claimedPath());
     }
 
@@ -284,6 +288,44 @@ class SftpRuntimeInterfaceStorageTest {
     }
 
     @Test
+    @DisplayName("Verified directories are cached across claims/moves and recreated automatically if removed externally")
+    void verifiedDirectoryCacheSkipsRedundantExistsAndRecoversWhenDeleted() throws Exception {
+        IncomingInterface f1 = sampleIncoming();
+        IncomingInterface f2 = new IncomingInterface(
+                "nouryon", "outbound", "order_2.xml", "/Clients/nouryon/outbound",
+                "/Clients/nouryon/outbound/incoming/order_2.xml", FIXED_NOW.minusSeconds(30)
+        );
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_1.xml")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_2.xml")).thenReturn(false);
+
+        ClaimedInterface c1 = storage.tryClaim(f1, "pod-1").orElseThrow();
+        ClaimedInterface c2 = storage.tryClaim(f2, "pod-1").orElseThrow();
+        storage.moveToProcessed(c1);
+        storage.moveToProcessed(c2);
+
+        verify(session, times(1)).exists("/Clients/nouryon/outbound/processing");
+        verify(session, times(1)).exists("/Clients/nouryon/outbound/processed");
+
+        // Simulate processed/ being removed externally while still cached: rename returns NO_SUCH_FILE once, then succeeds
+        ClaimedInterface c3 = new ClaimedInterface(
+                "nouryon", "outbound", "order_3.xml", "/Clients/nouryon/outbound",
+                "/Clients/nouryon/outbound/processing/order_3.xml.claim.processing"
+        );
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_3.xml")).thenReturn(false);
+        doThrow(new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "No such file"))
+                .doNothing()
+                .when(session).rename(c3.claimedPath(), "/Clients/nouryon/outbound/processed/order_3.xml");
+
+        storage.moveToProcessed(c3);
+
+        verify(session).mkdir("/Clients/nouryon/outbound/processed");
+        verify(session, times(2)).rename(c3.claimedPath(), "/Clients/nouryon/outbound/processed/order_3.xml");
+    }
+
+    @Test
     @DisplayName("recoverStaleClaims uses embedded claim timestamp and skips unsafe extracted filenames")
     void recoverStaleClaimsUsesClaimTimestampAndSkipsUnsafeNames() throws Exception {
         long staleClaimMs = FIXED_NOW.minus(Duration.ofMinutes(10)).toEpochMilli();
@@ -292,29 +334,48 @@ class SftpRuntimeInterfaceStorageTest {
         when(session.list("/Clients")).thenReturn(new SftpClient.DirEntry[] { dirEntry("nouryon") });
         when(session.list("/Clients/nouryon")).thenReturn(new SftpClient.DirEntry[] { dirEntry("outbound") });
         when(session.list("/Clients/nouryon/outbound/processing")).thenReturn(new SftpClient.DirEntry[] {
-                // Stale claim timestamp (10m ago), even with fresh mtime -> MUST recover
-                fileEntry("order_1.xml." + staleClaimMs + ".pod-dead.a1b2c3d4.processing", FIXED_NOW),
-                // Fresh claim timestamp (1m ago), even with OLD upload mtime (30m ago) -> MUST NOT recover!
-                fileEntry("order_2.xml." + freshClaimMs + ".pod-live.e5f6g7h8.processing",
+                // Current short format: stale claim timestamp (10m ago), even with fresh mtime -> MUST recover
+                fileEntry("order_1.xml." + staleClaimMs + ".a1b2c3.processing", FIXED_NOW),
+                // Current short format: fresh claim timestamp (1m ago), even with OLD upload mtime (30m ago) -> MUST NOT recover!
+                fileEntry("order_2.xml." + freshClaimMs + ".e5f6a7.processing",
                         FIXED_NOW.minus(Duration.ofMinutes(30))),
+                // Legacy format (with pod name): stale claim timestamp -> MUST also recover during rolling updates
+                fileEntry("order_legacy.xml." + staleClaimMs + ".pod-dead.a1b2c3d4.processing", FIXED_NOW),
                 // Extracted original filename has trailing space ("bad.xml ") -> MUST be skipped safely
-                fileEntry("bad.xml ." + staleClaimMs + ".pod-dead.deadbeef.processing", FIXED_NOW)
+                fileEntry("bad.xml ." + staleClaimMs + ".deadbe.processing", FIXED_NOW)
         });
         when(session.exists("/Clients/nouryon/outbound/incoming")).thenReturn(true);
         when(session.exists("/Clients/nouryon/outbound/incoming/order_1.xml")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/incoming/order_legacy.xml")).thenReturn(false);
 
         int recovered = storage.recoverStaleClaims(Duration.ofMinutes(5));
 
-        assertEquals(1, recovered);
+        assertEquals(2, recovered);
         verify(session).rename(
-                "/Clients/nouryon/outbound/processing/order_1.xml." + staleClaimMs + ".pod-dead.a1b2c3d4.processing",
+                "/Clients/nouryon/outbound/processing/order_1.xml." + staleClaimMs + ".a1b2c3.processing",
                 "/Clients/nouryon/outbound/incoming/order_1.xml"
+        );
+        verify(session).rename(
+                "/Clients/nouryon/outbound/processing/order_legacy.xml." + staleClaimMs + ".pod-dead.a1b2c3d4.processing",
+                "/Clients/nouryon/outbound/incoming/order_legacy.xml"
         );
     }
 
     @Test
-    @DisplayName("extractOriginalFilename ignores small numeric segments and parses both formats cleanly")
+    @DisplayName("extractOriginalFilename ignores small numeric segments and parses short + legacy formats cleanly")
     void extractOriginalFilenameParsesFormatsSafely() {
+        // Current short format: <filename>.<epochMs>.<6-char-token>.processing
+        assertEquals(
+                "order_1.xml",
+                SftpInterfacePathSupport.extractOriginalFilename(
+                        "order_1.xml.1764244800000.12ab34.processing")
+        );
+        assertEquals(
+                "order..1.xml",
+                SftpInterfacePathSupport.extractOriginalFilename(
+                        "order..1.xml.1764244800000.12ab34.processing")
+        );
+        // Legacy format with pod name (rolling-upgrade compatibility)
         assertEquals(
                 "order_1.xml",
                 SftpInterfacePathSupport.extractOriginalFilename(
@@ -335,6 +396,118 @@ class SftpRuntimeInterfaceStorageTest {
         assertTrue(SftpInterfacePathSupport.isSafeSegment("order..1.xml"));
     }
 
+    @Test
+    @DisplayName("listReadyIncoming streams via SftpClient.openDir/listDir, caps at maxScanEntries, and closes handle")
+    void listReadyIncomingStreamsWithCapAndClosesHandle() throws Exception {
+        SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 2, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        SftpClient sftpClient = mock(SftpClient.class);
+        SftpClient.CloseableHandle handle = mock(SftpClient.CloseableHandle.class);
+        when(session.getClientInstance()).thenReturn(sftpClient);
+        when(session.list("/Clients")).thenReturn(new SftpClient.DirEntry[] { dirEntry("nouryon") });
+        when(session.list("/Clients/nouryon")).thenReturn(new SftpClient.DirEntry[] { dirEntry("inbound") });
+        when(sftpClient.openDir("/Clients/nouryon/inbound/incoming")).thenReturn(handle);
+        when(sftpClient.listDir(handle)).thenReturn(List.of(
+                fileEntry("order_1.xml", FIXED_NOW.minusSeconds(30)),
+                fileEntry("order_2.xml", FIXED_NOW.minusSeconds(25)),
+                fileEntry("order_3.xml", FIXED_NOW.minusSeconds(20)),
+                fileEntry("order_4.xml", FIXED_NOW.minusSeconds(15))
+        ));
+
+        List<IncomingInterface> ready = cappedStorage.listReadyIncoming(Duration.ofSeconds(3));
+
+        assertEquals(2, ready.size());
+        assertEquals(4, cappedStorage.lastObservedBacklogCount(),
+                "Observed backlog count must include eligible files beyond maxScanEntries for KEDA/alerts");
+        verify(handle).close();
+    }
+
+    @Test
+    @DisplayName("listReadyIncoming distributes scan budget fairly across customers in round-robin order")
+    void listReadyIncomingFairlySharesBudgetAcrossCustomers() throws Exception {
+        SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 4, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        when(session.list("/Clients")).thenReturn(new SftpClient.DirEntry[] {
+                dirEntry("alpha"), dirEntry("beta")
+        });
+        when(session.list("/Clients/alpha")).thenReturn(new SftpClient.DirEntry[] { dirEntry("inbound") });
+        when(session.list("/Clients/beta")).thenReturn(new SftpClient.DirEntry[] { dirEntry("inbound") });
+        when(session.list("/Clients/alpha/inbound/incoming")).thenReturn(new SftpClient.DirEntry[] {
+                fileEntry("a1.xml", FIXED_NOW.minusSeconds(60)),
+                fileEntry("a2.xml", FIXED_NOW.minusSeconds(55)),
+                fileEntry("a3.xml", FIXED_NOW.minusSeconds(50)),
+                fileEntry("a4.xml", FIXED_NOW.minusSeconds(45))
+        });
+        when(session.list("/Clients/beta/inbound/incoming")).thenReturn(new SftpClient.DirEntry[] {
+                fileEntry("b1.xml", FIXED_NOW.minusSeconds(40)),
+                fileEntry("b2.xml", FIXED_NOW.minusSeconds(35))
+        });
+
+        List<IncomingInterface> ready = cappedStorage.listReadyIncoming(Duration.ofSeconds(3));
+
+        assertEquals(4, ready.size());
+        long alphaCount = ready.stream().filter(f -> f.customer().equals("alpha")).count();
+        long betaCount = ready.stream().filter(f -> f.customer().equals("beta")).count();
+        assertEquals(2L, alphaCount);
+        assertEquals(2L, betaCount);
+    }
+
+    @Test
+    @DisplayName("moveToProcessed partitions files into processed/YYYY-MM-DD when partitionProcessedByDate is enabled")
+    void moveToProcessedPartitionsByUtcDateWhenEnabled() throws Exception {
+        SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 500, true, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        ClaimedInterface claimed = sampleClaimed();
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/processed/2026-11-27")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/processed/2026-11-27/order_1.xml")).thenReturn(false);
+
+        partitionedStorage.moveToProcessed(claimed);
+
+        verify(session).mkdir("/Clients/nouryon/outbound/processed");
+        verify(session).mkdir("/Clients/nouryon/outbound/processed/2026-11-27");
+        verify(session).rename(claimed.claimedPath(), "/Clients/nouryon/outbound/processed/2026-11-27/order_1.xml");
+    }
+
+    @Test
+    @DisplayName("moveToProcessed deletes claimed file directly when ProcessedMode.DELETE is configured")
+    void moveToProcessedDeletesClaimedFileInDeleteMode() throws Exception {
+        SftpRuntimeInterfaceStorage deleteStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 500,
+                be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode.DELETE,
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        ClaimedInterface claimed = sampleClaimed();
+
+        deleteStorage.moveToProcessed(claimed);
+
+        verify(session).remove(claimed.claimedPath());
+        verify(session, never()).rename(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("recoverStaleClaims streams processing/ via SftpClient.openDir/listDir with cap and closes handle")
+    void recoverStaleClaimsStreamsWithCapAndClosesHandle() throws Exception {
+        SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 1, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        SftpClient sftpClient = mock(SftpClient.class);
+        SftpClient.CloseableHandle handle = mock(SftpClient.CloseableHandle.class);
+        long staleEpoch = FIXED_NOW.minusSeconds(600).toEpochMilli();
+        when(session.getClientInstance()).thenReturn(sftpClient);
+        when(session.list("/Clients")).thenReturn(new SftpClient.DirEntry[] { dirEntry("nouryon") });
+        when(session.list("/Clients/nouryon")).thenReturn(new SftpClient.DirEntry[] { dirEntry("outbound") });
+        when(session.exists("/Clients/nouryon/outbound/incoming")).thenReturn(true);
+        when(sftpClient.openDir("/Clients/nouryon/outbound/processing")).thenReturn(handle);
+        when(sftpClient.listDir(handle)).thenReturn(List.of(
+                fileEntry("stale_1.xml." + staleEpoch + ".111111.processing", FIXED_NOW.minusSeconds(600)),
+                fileEntry("stale_2.xml." + staleEpoch + ".222222.processing", FIXED_NOW.minusSeconds(600))
+        ));
+
+        int recovered = cappedStorage.recoverStaleClaims(Duration.ofMinutes(5));
+
+        assertEquals(1, recovered);
+        verify(handle).close();
+    }
+
     private IncomingInterface sampleIncoming() {
         return new IncomingInterface(
                 "nouryon",
@@ -353,7 +526,7 @@ class SftpRuntimeInterfaceStorageTest {
                 "order_1.xml",
                 "/Clients/nouryon/outbound",
                 "/Clients/nouryon/outbound/processing/order_1.xml."
-                        + FIXED_NOW.toEpochMilli() + ".pod-a.12345678.processing"
+                        + FIXED_NOW.toEpochMilli() + ".123456.processing"
         );
     }
 

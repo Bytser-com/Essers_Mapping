@@ -12,7 +12,6 @@ import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.common.SftpConstants;
 import org.apache.sshd.sftp.common.SftpException;
 
-import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 
 /**
@@ -49,17 +48,16 @@ final class SftpInterfacePathSupport {
     }
 
     static String shortToken() {
-        return UUID.randomUUID().toString().substring(0, 8);
+        return UUID.randomUUID().toString().substring(0, 6);
     }
 
     /**
-     * Format: {@code <filename>.<claimedEpochMs>.<safeInstanceId>.<token>.processing}.
+     * Format: {@code <filename>.<claimedEpochMs>.<6-char-token>.processing}.
      * Embedding {@code claimedEpochMs} ensures stale-claim recovery is immune to POSIX
-     * {@code rename} preserving the original upload {@code mtime}.
+     * {@code rename} preserving the original upload {@code mtime}, while keeping filenames concise.
      */
-    static String buildClaimedFilename(String filename, String instanceId, Instant claimedAt) {
-        String safeInstance = requireSafeInstanceId(instanceId);
-        return filename + "." + claimedAt.toEpochMilli() + "." + safeInstance + "." + shortToken() + PROCESSING_SUFFIX;
+    static String buildClaimedFilename(String filename, Instant claimedAt) {
+        return filename + "." + claimedAt.toEpochMilli() + "." + shortToken() + PROCESSING_SUFFIX;
     }
 
     static String buildCollisionFreeName(String filename, long epochMillis, String token) {
@@ -73,13 +71,18 @@ final class SftpInterfacePathSupport {
     static String extractOriginalFilename(String claimedFilename) {
         String body = stripProcessingSuffix(claimedFilename);
         int tokenDot = body.lastIndexOf('.');
-        int instanceDot = tokenDot > 0 ? body.lastIndexOf('.', tokenDot - 1) : -1;
-        if (instanceDot > 0) {
-            int timestampDot = body.lastIndexOf('.', instanceDot - 1);
-            if (timestampDot > 0 && parsePlausibleEpochMillis(body.substring(timestampDot + 1, instanceDot)).isPresent()) {
+        int prevDot = tokenDot > 0 ? body.lastIndexOf('.', tokenDot - 1) : -1;
+        if (prevDot > 0) {
+            // Current format: <filename>.<epochMs>.<token>.processing
+            if (parsePlausibleEpochMillis(body.substring(prevDot + 1, tokenDot)).isPresent()) {
+                return body.substring(0, prevDot);
+            }
+            // Legacy format (rolling-upgrade compatibility): <filename>.<epochMs>.<instanceId>.<token>.processing
+            int timestampDot = body.lastIndexOf('.', prevDot - 1);
+            if (timestampDot > 0 && parsePlausibleEpochMillis(body.substring(timestampDot + 1, prevDot)).isPresent()) {
                 return body.substring(0, timestampDot);
             }
-            return body.substring(0, instanceDot);
+            return body.substring(0, prevDot);
         }
         return body;
     }
@@ -90,12 +93,20 @@ final class SftpInterfacePathSupport {
         }
         String body = stripProcessingSuffix(entry.getFilename());
         int tokenDot = body.lastIndexOf('.');
-        int instanceDot = tokenDot > 0 ? body.lastIndexOf('.', tokenDot - 1) : -1;
-        int timestampDot = instanceDot > 0 ? body.lastIndexOf('.', instanceDot - 1) : -1;
-        if (timestampDot > 0) {
-            Optional<Long> epochMs = parsePlausibleEpochMillis(body.substring(timestampDot + 1, instanceDot));
-            if (epochMs.isPresent()) {
-                return Optional.of(Instant.ofEpochMilli(epochMs.get()));
+        int prevDot = tokenDot > 0 ? body.lastIndexOf('.', tokenDot - 1) : -1;
+        if (prevDot > 0) {
+            // Current format: <filename>.<epochMs>.<token>.processing
+            Optional<Long> currentEpochMs = parsePlausibleEpochMillis(body.substring(prevDot + 1, tokenDot));
+            if (currentEpochMs.isPresent()) {
+                return Optional.of(Instant.ofEpochMilli(currentEpochMs.get()));
+            }
+            // Legacy format: <filename>.<epochMs>.<instanceId>.<token>.processing
+            int timestampDot = body.lastIndexOf('.', prevDot - 1);
+            if (timestampDot > 0) {
+                Optional<Long> legacyEpochMs = parsePlausibleEpochMillis(body.substring(timestampDot + 1, prevDot));
+                if (legacyEpochMs.isPresent()) {
+                    return Optional.of(Instant.ofEpochMilli(legacyEpochMs.get()));
+                }
             }
         }
         return extractModifyTime(entry);
@@ -257,13 +268,5 @@ final class SftpInterfacePathSupport {
             return status == SftpConstants.SSH_FX_FILE_ALREADY_EXISTS || status == SftpConstants.SSH_FX_FAILURE;
         }
         return false;
-    }
-
-    private static String requireSafeInstanceId(String instanceId) {
-        String cleaned = RuntimePollerProperties.cleanInstanceId(instanceId);
-        if (cleaned.isEmpty()) {
-            throw new IllegalArgumentException("instanceId must not be blank");
-        }
-        return cleaned;
     }
 }

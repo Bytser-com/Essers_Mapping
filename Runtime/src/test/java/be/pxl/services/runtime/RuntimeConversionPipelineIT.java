@@ -63,8 +63,8 @@ import be.pxl.services.runtime.poller.InterfacePoller;
 import be.pxl.services.runtime.processor.ConvertedInterfaceDispatcher;
 import be.pxl.services.runtime.processor.InterfaceProcessor;
 import be.pxl.services.runtime.processor.LoggingConvertedInterfaceDispatcher;
-import be.pxl.services.runtime.processor.LoggingInterfaceProcessor;
 import be.pxl.services.runtime.processor.MappingInterfaceProcessor;
+import be.pxl.services.runtime.processor.MappingPackageInterfaceProcessor;
 import be.pxl.services.runtime.storage.SftpMappingPackageStorage;
 import be.pxl.services.runtime.storage.SftpRuntimeInterfaceStorage;
 import tools.jackson.databind.ObjectMapper;
@@ -165,7 +165,7 @@ class RuntimeConversionPipelineIT {
         SharedSftpProperties sharedProps = new SharedSftpProperties(
                 "127.0.0.1", sharedServer.port(), SHARED_SFTP_USER, sharedServer.password, "/Packages", true, 5_000, 4);
         SftpMappingPackageStorage packageStorage = new SftpMappingPackageStorage(
-                sharedServer.template, sharedProps, new ObjectMapper());
+                sharedServer.template, sharedProps, new ObjectMapper(), Clock.systemUTC());
 
         RuntimeSftpProperties runtimeProps = new RuntimeSftpProperties(
                 "127.0.0.1", runtimeServer.port(), RUNTIME_SFTP_USER, runtimeServer.password,
@@ -313,7 +313,7 @@ class RuntimeConversionPipelineIT {
     @Test
     @DisplayName("Spring wiring: MappingInterfaceProcessor is primary InterfaceProcessor and LoggingConvertedInterfaceDispatcher is @Fallback")
     void springWiresMappingInterfaceProcessorAsPrimaryAndLoggingDispatcherAsFallback() {
-        assertThat(LoggingInterfaceProcessor.class.isAnnotationPresent(Fallback.class)).isTrue();
+        assertThat(MappingPackageInterfaceProcessor.class.isAnnotationPresent(Fallback.class)).isTrue();
         assertThat(LoggingConvertedInterfaceDispatcher.class.isAnnotationPresent(Fallback.class)).isTrue();
 
         try (ConfigurableApplicationContext defaultContext = new SpringApplicationBuilder(RuntimeApplication.class)
