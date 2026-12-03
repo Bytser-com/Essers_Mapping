@@ -26,7 +26,7 @@ from scripts.errors import ProposalConflictError, ProposalNotFoundError, Storage
 from services.approval import approve_proposal
 from services.metrics import metrics
 from services.proposal_files import METADATA_FILES, ProposalLocation, read_metadata, write_metadata
-from services.statuses import ProposalStatus
+from services.statuses import CONVERSION_STATUS_FIELD, REVIEW_STATUS_FIELD, ProposalStatus, StepStatus
 from services.storage import Storage, packages_storage, proposal_storage
 
 logger = logging.getLogger(__name__)
@@ -55,8 +55,73 @@ ERROR_RESPONSES: dict[int | str, dict] = {
     404: {'description': 'Customer, version, proposal type or metadata not found'},
     409: {'description': 'Proposal cannot be approved in its current status (e.g. AI review running)'},
     422: {'description': 'Proposal rejected by AI review'},
-    502: {'description': 'The shared SFTP storage is not reachable or AI review could not complete'},
+    502: {'description': 'The shared SFTP storage is not reachable, the AI review could not complete or the conversion failed'},
 }
+
+
+def _update_metadata(storage: Storage, company: str, version: str, proposal_type: str, fields: dict) -> None:
+    """Write a few fields into the proposal's metadata; a failure is only logged."""
+    from services.proposal_files import find_proposal
+
+    try:
+        with storage.session() as s:
+            location = find_proposal(s, company, version, proposal_type)
+            meta = read_metadata(s, location)
+            meta.update(fields)
+            write_metadata(s, location, meta)
+    except Exception as exc:
+        logger.warning('Could not update metadata of %s/%s/%s: %s', company, version, proposal_type, exc)
+
+
+def _convert_and_remove_proposal(
+    storage: Storage,
+    pkg_storage: Storage | None,
+    contents: bytes,
+    company: str,
+    version: str,
+    proposal_type: str,
+) -> bool:
+    """Convert an accepted proposal to a mapping package and remove the proposal.
+
+    Returns False when the conversion fails: the proposal then stays, with
+    conversion_status FAILED, so the analyst sees which step went wrong.
+    """
+    from services.packages import DEFAULT_USER, convert_excel_to_package, format_semver
+    from services.proposal_files import delete_proposal_after_conversion, find_proposal
+
+    try:
+        if pkg_storage is None:
+            pkg_storage = get_packages_storage()
+
+        with storage.session() as s:
+            location = find_proposal(s, company, version, proposal_type)
+            meta = read_metadata(s, location)
+            user_created = meta.get('uploadUser') or meta.get('upload_user') or meta.get('createdBy') or DEFAULT_USER
+            package_ver = meta.get('package_version') or format_semver(version)
+
+        _, sftp_path = convert_excel_to_package(
+            pkg_storage,
+            contents,
+            company,
+            version,
+            proposal_type,
+            user_created=user_created,
+            package_version=package_ver,
+        )
+    except Exception as exc:
+        logger.warning('Conversion of %s/%s/%s failed: %s', company, version, proposal_type, exc)
+        _update_metadata(storage, company, version, proposal_type, {
+            'ai_status': 'FAILED',
+            'conversion_error': str(exc),
+            CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
+        })
+        return False
+
+    logger.info('Proposal %s/%s/%s converted and saved to package: %s', company, version, proposal_type, sftp_path)
+    # The package now holds the mapping; the proposal is removed (conversion succeeded)
+    with storage.session() as s:
+        delete_proposal_after_conversion(s, company, version, proposal_type)
+    return True
 
 
 def trigger_ai_review(
@@ -68,6 +133,9 @@ def trigger_ai_review(
 ) -> dict | None:
     """Download the proposal's Excel file from storage, run the Gemini review,
     and if accepted by AI, convert the proposal to a mapping package on the packages storage.
+
+    Story IT2627T06-63: keeps review_status and conversion_status up to date. When the
+    conversion fails, the result gets conversion_status FAILED and the proposal stays.
     """
     from scripts.pipeline import run_review
     from services.proposal_files import find_proposal, read_metadata, write_metadata
@@ -101,33 +169,19 @@ def trigger_ai_review(
                 meta['ai_review'] = review_result
                 meta['status'] = 'RETURNED'
                 meta['ai_status'] = 'FAILED'
+                # Rejected by the AI: the conversion does not start
+                meta[REVIEW_STATUS_FIELD] = StepStatus.FAILED.value
+                meta[CONVERSION_STATUS_FIELD] = StepStatus.NOT_RUN.value
                 write_metadata(s, location, meta)
         else:
-            from services.packages import DEFAULT_USER, convert_excel_to_package, format_semver
-            from services.proposal_files import delete_proposal_after_conversion
-
-            if pkg_storage is None:
-                pkg_storage = get_packages_storage()
-
-            with storage.session() as s:
-                location = find_proposal(s, company, version, proposal_type)
-                meta = read_metadata(s, location)
-                user_created = meta.get('uploadUser') or meta.get('upload_user') or meta.get('createdBy') or DEFAULT_USER
-                package_ver = meta.get('package_version') or format_semver(version)
-
-            _, sftp_path = convert_excel_to_package(
-                pkg_storage,
-                contents,
-                company,
-                version,
-                proposal_type,
-                user_created=user_created,
-                package_version=package_ver,
-            )
-            logger.info('Proposal %s/%s/%s converted and saved to package: %s', company, version, proposal_type, sftp_path)
-
-            with storage.session() as s:
-                delete_proposal_after_conversion(s, company, version, proposal_type)
+            _update_metadata(storage, company, version, proposal_type, {
+                REVIEW_STATUS_FIELD: StepStatus.SUCCEEDED.value,
+                CONVERSION_STATUS_FIELD: StepStatus.RUNNING.value,
+            })
+            if not _convert_and_remove_proposal(storage, pkg_storage, contents, company, version, proposal_type):
+                review_result = {**review_result, CONVERSION_STATUS_FIELD: StepStatus.FAILED.value}
+            else:
+                review_result = {**review_result, CONVERSION_STATUS_FIELD: StepStatus.SUCCEEDED.value}
 
         metrics.record_ai_review(decision, time.monotonic() - started)
         return review_result
@@ -135,15 +189,12 @@ def trigger_ai_review(
     except Exception as exc:
         metrics.record_ai_review('FAILED', time.monotonic() - started)
         logger.warning('AI review for %s/%s/%s did not complete: %s', company, version, proposal_type, exc)
-        try:
-            with storage.session() as s:
-                location = find_proposal(s, company, version, proposal_type)
-                meta = read_metadata(s, location)
-                meta['ai_status'] = 'FAILED'
-                meta['ai_review_error'] = str(exc)
-                write_metadata(s, location, meta)
-        except Exception:
-            pass
+        _update_metadata(storage, company, version, proposal_type, {
+            'ai_status': 'FAILED',
+            'ai_review_error': str(exc),
+            REVIEW_STATUS_FIELD: StepStatus.FAILED.value,
+            CONVERSION_STATUS_FIELD: StepStatus.NOT_RUN.value,
+        })
         return None
     finally:
         _active_reviews.discard(review_key)
@@ -233,6 +284,10 @@ def ai_retry(
                 meta = read_metadata(s, loc)
                 meta['ai_status'] = 'RUNNING'
                 meta.pop('ai_review_error', None)
+                meta.pop('conversion_error', None)
+                # The review runs again from the start
+                meta[REVIEW_STATUS_FIELD] = StepStatus.RUNNING.value
+                meta[CONVERSION_STATUS_FIELD] = StepStatus.NOT_RUN.value
                 write_metadata(s, loc, meta)
 
             background_tasks.add_task(trigger_ai_review, storage, loc.customer, loc.version, loc.proposal_type)
@@ -296,9 +351,18 @@ def approve(
             detail=f'Het voorstel is afgekeurd door de AI-controle: {summary}{findings_str}',
         )
 
+    if review_result.get(CONVERSION_STATUS_FIELD) == StepStatus.FAILED:
+        raise HTTPException(
+            status_code=502,
+            detail='De AI-controle is geslaagd, maar de omzetting naar een mapping package is mislukt. '
+                   'Het voorstel blijft staan; probeer het later opnieuw via AI-retry.',
+        )
+
     return {
         'status': 'ACCEPTED',
         'decision': 'ACCEPTED',
+        REVIEW_STATUS_FIELD: StepStatus.SUCCEEDED.value,
+        CONVERSION_STATUS_FIELD: StepStatus.SUCCEEDED.value,
         'company': result.company,
         'version': result.version,
         'proposal_type': result.proposal_type,
