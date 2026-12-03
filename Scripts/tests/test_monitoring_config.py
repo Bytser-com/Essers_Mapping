@@ -192,6 +192,19 @@ class TestMonitoringConfig(unittest.TestCase):
         self.assertIn('url: http://loki.monitoring:3100', datasource)
         self.assertNotIn('.svc.cluster.local', collector + datasource)
 
+    def test_cluster_is_a_scrape_target_label_including_kubelet_endpoints(self):
+        # Metric relabeling alone does not label the automatically generated `up` series.
+        for env in ("testing", "production"):
+            text = (MON_DIR / f"values-{env}.yaml").read_text(encoding="utf-8")
+            self.assertNotIn("metricRelabelings:", text)
+            for name in ("prometheusOperator", "grafana", "prometheus", "alertmanager", "kube-state-metrics", "coreDns", "kubeApiServer"):
+                section = re.search(rf"^{re.escape(name)}:\n(.*?)(?=^[A-Za-z][\w-]*:|\Z)", text, re.MULTILINE | re.DOTALL)
+                self.assertIsNotNone(section)
+                self.assertRegex(section.group(1), rf"relabelings:\s+- targetLabel: cluster\s+replacement: {env}")
+            kubelet = text.split("kubelet:\n", 1)[1].split("\ncoreDns:", 1)[0]
+            for endpoint in ("relabelings", "cAdvisorRelabelings", "probesRelabelings", "resourceRelabelings"):
+                self.assertRegex(kubelet, rf"{endpoint}:\s+- sourceLabels: \[__metrics_path__\]\s+targetLabel: metrics_path\s+- targetLabel: cluster\s+replacement: {env}")
+
 
 if __name__ == "__main__":
     unittest.main()

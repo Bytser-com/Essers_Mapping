@@ -30,6 +30,10 @@ fullnameOverride: "kube-prometheus-stack"
 # 0. PROMETHEUS OPERATOR (PRODUCTION — MiniPC bounded resources)
 # ------------------------------------------------------------------------------
 prometheusOperator:
+  serviceMonitor:
+    relabelings:
+      - targetLabel: cluster
+        replacement: production
   nodeSelector:
     node-role.kubernetes.io/worker: "worker"
   resources:
@@ -54,6 +58,10 @@ prometheusOperator:
 grafana:
   enabled: true
   replicas: 1
+  serviceMonitor:
+    relabelings:
+      - targetLabel: cluster
+        replacement: production
 
   # Ensure Grafana runs on dedicated worker nodes
   nodeSelector:
@@ -177,7 +185,7 @@ grafana:
 prometheus:
   enabled: true
   serviceMonitor:
-    metricRelabelings:
+    relabelings:
       - targetLabel: cluster
         replacement: production
 
@@ -240,7 +248,7 @@ prometheus:
 alertmanager:
   enabled: true
   serviceMonitor:
-    metricRelabelings:
+    relabelings:
       - targetLabel: cluster
         replacement: production
 
@@ -374,31 +382,46 @@ kube-state-metrics:
       memory: 192Mi
   prometheus:
     monitor:
-      metricRelabelings:
+      relabelings:
         - targetLabel: cluster
           replacement: production
 
 kubelet:
   enabled: true
   serviceMonitor:
-    metricRelabelings:
+    # Label the scrape target too, so up{cluster=...} works. Keep metrics_path.
+    relabelings:
+      - sourceLabels: [__metrics_path__]
+        targetLabel: metrics_path
       - targetLabel: cluster
         replacement: production
-    cAdvisorMetricRelabelings:
+    cAdvisorRelabelings:
+      - sourceLabels: [__metrics_path__]
+        targetLabel: metrics_path
+      - targetLabel: cluster
+        replacement: production
+    probesRelabelings:
+      - sourceLabels: [__metrics_path__]
+        targetLabel: metrics_path
+      - targetLabel: cluster
+        replacement: production
+    resourceRelabelings:
+      - sourceLabels: [__metrics_path__]
+        targetLabel: metrics_path
       - targetLabel: cluster
         replacement: production
 
 coreDns:
   enabled: true
   serviceMonitor:
-    metricRelabelings:
+    relabelings:
       - targetLabel: cluster
         replacement: production
 
 kubeApiServer:
   enabled: true
   serviceMonitor:
-    metricRelabelings:
+    relabelings:
       - targetLabel: cluster
         replacement: production
 
