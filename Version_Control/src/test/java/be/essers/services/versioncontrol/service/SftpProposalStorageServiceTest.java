@@ -6,6 +6,7 @@ import be.essers.services.versioncontrol.domain.dto.ProposalFileDataDto;
 import be.essers.services.versioncontrol.domain.dto.ProposalFileDetailsDto;
 import be.essers.services.versioncontrol.domain.dto.ProposalRowDto;
 import be.essers.services.versioncontrol.exception.EntityNotFoundException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.common.SftpConstants;
@@ -994,6 +995,67 @@ class SftpProposalStorageServiceTest {
         assertTrue(savedMeta.contains("\"status\" : \"In review\"") || savedMeta.contains("\"status\":\"In review\""));
         assertTrue(savedMeta.contains("updated_time"));
         assertTrue(savedMeta.contains("updated_date"));
+    }
+
+    @Test
+    @DisplayName("overwriteProposalFile clears the review and conversion results of the previous Excel")
+    void overwriteProposalFile_clearsPreviousReviewResults() throws Exception {
+        String savedMeta = overwriteAndReadMetadata("""
+                {
+                  "company": "vanroey",
+                  "version": "v3",
+                  "status": "IN_REVIEW",
+                  "ai_status": "FAILED",
+                  "review_status": "SUCCEEDED",
+                  "conversion_status": "FAILED",
+                  "ai_review": { "decision": "REJECTED" },
+                  "ai_review_error": "timeout",
+                  "conversion_error": "Packages storage not reachable",
+                  "approval_description": "Eerste versie"
+                }
+                """);
+
+        JsonNode meta = objectMapper.readTree(savedMeta);
+        for (String field : List.of("review_status", "conversion_status", "ai_status", "ai_review",
+                "ai_review_error", "conversion_error")) {
+            assertFalse(meta.has(field), field + " should be removed");
+        }
+        assertEquals("In review", meta.get("status").asString());
+        assertEquals("Eerste versie", meta.get("approval_description").asString());
+    }
+
+    /** Uploads a new Excel over a proposal with the given proposal.json and returns the saved metadata. */
+    private String overwriteAndReadMetadata(String initialJson) throws Exception {
+        when(template.exists("/Proposals/vanroey")).thenReturn(true);
+        when(template.exists("/Proposals/vanroey/v3")).thenReturn(true);
+        when(template.list("/Proposals/vanroey/v3")).thenReturn(new SftpClient.DirEntry[]{
+                createEntry("mappingproposal.xlsx", false), createEntry("proposal.json", false)});
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream(initialJson.getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq("/Proposals/vanroey/v3/proposal.json"), any(InputStreamCallback.class));
+
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        doAnswer(invocation -> {
+            SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
+            return action.doInSession(session);
+        }).when(template).execute(any());
+
+        byte[] excel;
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            wb.createSheet("Sheet1");
+            wb.write(out);
+            excel = out.toByteArray();
+        }
+        service.overwriteProposalFile("vanroey", "v3", excel, "new_name.xlsx");
+
+        ArgumentCaptor<InputStream> metaCaptor = ArgumentCaptor.forClass(InputStream.class);
+        org.mockito.Mockito.verify(session).write(metaCaptor.capture(), eq("/Proposals/vanroey/v3/proposal.json"));
+        return new String(metaCaptor.getValue().readAllBytes(), StandardCharsets.UTF_8);
     }
 
     @Test
