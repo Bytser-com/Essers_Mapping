@@ -122,7 +122,7 @@ export default function VersionControl() {
           type="search"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Zoek een klant op naam…"
+          placeholder="Waar ben je naar op zoek?..."
           aria-label="Zoek een klant op naam"
           className="flex-1 bg-transparent text-[13px] text-anthracite placeholder:text-grey focus:outline-none"
         />
