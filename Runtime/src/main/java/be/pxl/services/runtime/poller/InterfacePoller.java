@@ -540,10 +540,9 @@ public class InterfacePoller implements SmartLifecycle {
         return ThreadLocalRandom.current().nextLong(bound);
     }
 
+    // Reason in the error note next to the failed file; readable for the analyst (IT2627T06-154)
     static String formatFailureReason(Exception cause) {
-        String type = cause.getClass().getSimpleName();
-        String message = cause.getMessage();
-        return (message == null || message.isBlank()) ? type : type + ": " + message.trim();
+        return FailureReasons.describe(cause);
     }
 
     private static void cancelFuture(ScheduledFuture<?> future) {

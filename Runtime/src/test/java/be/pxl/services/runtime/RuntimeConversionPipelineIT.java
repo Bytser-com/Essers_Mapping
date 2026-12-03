@@ -298,12 +298,12 @@ class RuntimeConversionPipelineIT {
 
         String brokenNote = Files.readString(nouryonErrorNote, StandardCharsets.UTF_8);
         assertThat(brokenNote)
-                .contains("InvalidXmlException")
-                .contains("XML");
+                .contains("reason=Interface is geen geldige XML")
+                .doesNotContain("InvalidXmlException");
 
         String unknownNote = Files.readString(unknownErrorNote, StandardCharsets.UTF_8);
         assertThat(unknownNote)
-                .contains("MappingPackageNotFoundException")
+                .contains("reason=Geen actief mapping package voor deze klant en dit type")
                 .contains("unknown_client");
 
         // 7. Verify metrics
