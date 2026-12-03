@@ -4,6 +4,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ProposalPage from '../../pages/ProposalPage'
 import { useProposalStore } from '../../stores/proposalStore'
+import { POLL_INTERVAL_MS } from '../../services/proposalOverviewService'
 
 const MAPPING = { id: 'MP-001', bronveld: 'Klant/Nummer', doelveld: 'Klantnummer', zekerheid: 92, opmerking: '' }
 const SECOND_MAPPING = { id: 'MP-002', bronveld: 'Klant/Naam', doelveld: 'Naam', zekerheid: 64, opmerking: '' }
@@ -30,7 +31,7 @@ function renderPage() {
 
 describe('ProposalPage', () => {
     beforeEach(() => {
-        useProposalStore.setState({ proposal: null, loading: false, error: null, fetchProposal: vi.fn() })
+        useProposalStore.setState({ proposal: null, loading: false, error: null, fetchProposal: vi.fn(), refreshProposal: vi.fn() })
     })
 
     it('shows the company, version and upload date', () => {
@@ -258,6 +259,34 @@ describe('ProposalPage', () => {
             expect(reviewCard().getByText('AI-controle:', { exact: false })).toHaveTextContent('AI-controle: Geslaagd')
             expect(reviewCard().getByText('Omzetting:', { exact: false })).toHaveTextContent('Omzetting: Mislukt')
             expect(reviewCard().getByText('Mislukt')).toHaveClass('text-red')
+        })
+
+        it('refreshes the proposal by itself while a step is running', () => {
+            // Arrange
+            vi.useFakeTimers()
+            useProposalStore.setState({ proposal: { ...PROPOSAL, reviewStatus: 'SUCCEEDED', conversionStatus: 'RUNNING' } })
+
+            // Act
+            renderPage()
+            vi.advanceTimersByTime(POLL_INTERVAL_MS)
+            vi.useRealTimers()
+
+            // Assert
+            expect(useProposalStore.getState().refreshProposal).toHaveBeenCalledWith('brunos')
+        })
+
+        it('does not refresh when no step is running', () => {
+            // Arrange
+            vi.useFakeTimers()
+            useProposalStore.setState({ proposal: { ...PROPOSAL, reviewStatus: 'SUCCEEDED', conversionStatus: 'FAILED' } })
+
+            // Act
+            renderPage()
+            vi.advanceTimersByTime(POLL_INTERVAL_MS * 2)
+            vi.useRealTimers()
+
+            // Assert
+            expect(useProposalStore.getState().refreshProposal).not.toHaveBeenCalled()
         })
     })
 })
