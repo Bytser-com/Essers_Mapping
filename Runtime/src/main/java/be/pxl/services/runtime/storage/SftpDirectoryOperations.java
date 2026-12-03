@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
@@ -34,11 +35,13 @@ final class SftpDirectoryOperations {
     private static final Duration MISSING_ROOT_WARN_INTERVAL = Duration.ofSeconds(60);
     private static final Duration VERIFIED_DIR_TTL = Duration.ofMinutes(5);
     private static final int MAX_VERIFIED_DIRECTORIES = 1_024;
+    private static final int RENAME_LOCK_STRIPES = 64;
 
     private final String clientsRoot;
     private final Clock clock;
     private final AtomicReference<Instant> lastMissingRootWarnAt = new AtomicReference<>();
     private final ConcurrentHashMap<String, Instant> verifiedDirectories = new ConcurrentHashMap<>();
+    private final ReentrantLock[] renameLockStripes = createRenameLockStripes();
 
     SftpDirectoryOperations(String clientsRoot, Clock clock) {
         this.clientsRoot = clientsRoot;
@@ -120,13 +123,19 @@ final class SftpDirectoryOperations {
             String filename
     ) throws IOException {
         String primaryTarget = joinPath(targetDir, filename);
-        if (session.getClientInstance() instanceof SftpClient sftpClient) {
-            return renameDirectWithoutOverwrite(sftpClient, sourcePath, targetDir, filename, primaryTarget);
+        ReentrantLock lock = lockForTarget(primaryTarget);
+        lock.lock();
+        try {
+            if (session.getClientInstance() instanceof SftpClient sftpClient) {
+                return renameDirectWithoutOverwrite(sftpClient, sourcePath, targetDir, filename, primaryTarget);
+            }
+            String target = session.exists(primaryTarget)
+                    ? joinPath(targetDir, buildCollisionFreeName(filename, clock.millis(), shortToken()))
+                    : primaryTarget;
+            return renameClaimAtomically(session, sourcePath, target) ? Optional.of(target) : Optional.empty();
+        } finally {
+            lock.unlock();
         }
-        String target = session.exists(primaryTarget)
-                ? joinPath(targetDir, buildCollisionFreeName(filename, clock.millis(), shortToken()))
-                : primaryTarget;
-        return renameClaimAtomically(session, sourcePath, target) ? Optional.of(target) : Optional.empty();
     }
 
     boolean renameClaimIntoEnsuredDirectory(
@@ -306,5 +315,17 @@ final class SftpDirectoryOperations {
             }
         }
         verifiedDirectories.put(dirPath, now.plus(VERIFIED_DIR_TTL));
+    }
+
+    private ReentrantLock lockForTarget(String targetPath) {
+        return renameLockStripes[Math.floorMod(targetPath.hashCode(), renameLockStripes.length)];
+    }
+
+    private static ReentrantLock[] createRenameLockStripes() {
+        ReentrantLock[] stripes = new ReentrantLock[RENAME_LOCK_STRIPES];
+        for (int i = 0; i < stripes.length; i++) {
+            stripes[i] = new ReentrantLock();
+        }
+        return stripes;
     }
 }

@@ -1,8 +1,13 @@
 package be.pxl.services.runtime.storage;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.CopyOption;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Duration;
@@ -11,6 +16,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -21,12 +27,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory;
 import org.apache.sshd.server.SshServer;
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider;
 import org.apache.sshd.sftp.client.SftpClient;
+import org.apache.sshd.sftp.server.SftpFileSystemAccessor;
 import org.apache.sshd.sftp.server.SftpSubsystemFactory;
+import org.apache.sshd.sftp.server.SftpSubsystemProxy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -99,10 +108,43 @@ class SftpRuntimeInterfaceStorageIT {
         server.setKeyPairProvider(new SimpleGeneratorHostKeyProvider(hostKeyPath));
         server.setPasswordAuthenticator((username, password, session) ->
                 SFTP_USER.equals(username) && ephemeralPass.equals(password));
-        server.setSubsystemFactories(List.of(new SftpSubsystemFactory()));
+        SftpSubsystemFactory sftpFactory = new SftpSubsystemFactory.Builder()
+                .withFileSystemAccessor(atomicNoOverwriteFileSystemAccessor())
+                .build();
+        server.setSubsystemFactories(List.of(sftpFactory));
         server.setFileSystemFactory(new VirtualFileSystemFactory(sftpHome));
         server.start();
         return server;
+    }
+
+    /**
+     * Enforces atomic no-overwrite rename semantics on the embedded Apache MINA SSHD server,
+     * matching OpenSSH {@code sftp-server} (which uses atomic POSIX {@code link(2)+unlink(2)}).
+     * MINA's default implementation checks {@code Files.exists} and then calls {@code Files.move}
+     * without synchronization, which can silently overwrite under concurrent Linux renames.
+     */
+    private static SftpFileSystemAccessor atomicNoOverwriteFileSystemAccessor() {
+        ReentrantLock renameLock = new ReentrantLock();
+        return new SftpFileSystemAccessor() {
+            @Override
+            public void renameFile(
+                    SftpSubsystemProxy subsystem,
+                    Path oldPath,
+                    Path newPath,
+                    Collection<CopyOption> opts
+            ) throws IOException {
+                renameLock.lock();
+                try {
+                    if (!opts.contains(StandardCopyOption.REPLACE_EXISTING)
+                            && Files.exists(newPath, LinkOption.NOFOLLOW_LINKS)) {
+                        throw new FileAlreadyExistsException(newPath.toString());
+                    }
+                    SftpFileSystemAccessor.super.renameFile(subsystem, oldPath, newPath, opts);
+                } finally {
+                    renameLock.unlock();
+                }
+            }
+        };
     }
 
     @AfterEach
