@@ -65,7 +65,10 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if swagger_on else None,
     )
 
+    application.add_middleware(_ForwardedPrefixMiddleware)
+
     # Only needed when a browser calls this API directly (local frontend development).
+    # CORSMiddleware is added last so it sits outermost in Starlette's LIFO middleware stack.
     _origins = cors_origins()
     if _origins:
         application.add_middleware(
@@ -74,7 +77,6 @@ def create_app() -> FastAPI:
             allow_methods=["GET", "POST"],
             allow_headers=["*"],
         )
-    application.add_middleware(_ForwardedPrefixMiddleware)
 
     application.include_router(approve.router)
     application.include_router(convert.router)

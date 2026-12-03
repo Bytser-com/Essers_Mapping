@@ -67,11 +67,13 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    application.add_middleware(_ForwardedPrefixMiddleware)
+
     # Only needed when a browser calls this API directly (local frontend development).
+    # CORSMiddleware is added last so it sits outermost in Starlette's LIFO middleware stack.
     _origins = cors_origins()
     if _origins:
         application.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=['GET', 'POST'], allow_headers=['*'])
-    application.add_middleware(_ForwardedPrefixMiddleware)
 
     application.include_router(upload.router)
     application.include_router(metrics_router.router)
