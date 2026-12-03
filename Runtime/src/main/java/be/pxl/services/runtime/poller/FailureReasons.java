@@ -36,7 +36,12 @@ final class FailureReasons {
 
     // Limits the walk through wrapped causes (and protects against cause cycles)
     private static final int MAX_CAUSE_DEPTH = 5;
-    private static final Pattern CONTROL_CHARACTERS = Pattern.compile("\\p{Cntrl}");
+    // Only this much of a message is read; enough for MAX_DETAIL_LENGTH after cleaning
+    private static final int MAX_INPUT_LENGTH = MAX_DETAIL_LENGTH * 4;
+    // Control characters (also C1 like U+0085), format characters such as bidi overrides
+    // (U+202E) and the Unicode line/paragraph separators (U+2028, U+2029): some readers
+    // treat these as a new line or reorder the text, so they could fake a line in the note.
+    private static final Pattern UNSAFE_CHARACTERS = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private FailureReasons() {
@@ -88,14 +93,17 @@ final class FailureReasons {
         if (message == null) {
             return "";
         }
-        String singleLine = CONTROL_CHARACTERS.matcher(message).replaceAll(" ");
+        // A very long message is cut first, so cleaning never works on the whole text
+        boolean cutEarly = message.length() > MAX_INPUT_LENGTH;
+        String input = cutEarly ? message.substring(0, MAX_INPUT_LENGTH) : message;
+        String singleLine = UNSAFE_CHARACTERS.matcher(input).replaceAll(" ");
         String collapsed = WHITESPACE.matcher(singleLine).replaceAll(" ").trim();
-        if (collapsed.length() <= MAX_DETAIL_LENGTH) {
+        if (!cutEarly && collapsed.length() <= MAX_DETAIL_LENGTH) {
             return collapsed;
         }
-        int end = MAX_DETAIL_LENGTH - 3;
+        int end = Math.min(collapsed.length(), MAX_DETAIL_LENGTH - 3);
         // Do not cut an emoji or other two-char symbol in half
-        if (Character.isHighSurrogate(collapsed.charAt(end - 1))) {
+        if (end > 0 && Character.isHighSurrogate(collapsed.charAt(end - 1))) {
             end--;
         }
         return collapsed.substring(0, end) + "...";
