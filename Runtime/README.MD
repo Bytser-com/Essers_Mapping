@@ -22,10 +22,10 @@ The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime
    - Files are claimed atomically via SFTP `rename` into `processing/<filename>.<claimedEpochMs>.<token>.processing` (6-char hex token). Only one pod can win the kernel-level rename.
    - Stale-claim recovery inspects the embedded `<claimedEpochMs>` timestamp rather than POSIX `mtime` (which SFTP `rename` does not update), preventing active files from being stolen during backlogs longer than `RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS` (default `5 min`).
    - XML payloads are pre-sized from SFTP `stat()` and streamed into a zero-copy exact-sized buffer capped at `SFTP_RUNTIME_MAX_FILE_SIZE_BYTES` (default `25 MiB`) to cut peak heap in half and prevent OOM poison-pill crash loops while staying compatible with `readOnlyRootFilesystem: true`.
-   - When `SFTP_RUNTIME_PROCESSED_MODE=DATE_PARTITIONED` (enabled in Kubernetes), processed files are retained indefinitely in UTC daily subdirectories (`processed/YYYY-MM-DD/`) to keep directory sizes manageable while preserving full auditability.
+   - When `SFTP_RUNTIME_PROCESSED_MODE=DATE_PARTITIONED` (enabled in Kubernetes), converted H. Essers XML files are atomically written via a `.converted.tmp` staging file in `processing/`, renamed into UTC daily subdirectories (`processed/YYYY-MM-DD/`) using collision-free naming, and the original claimed source file is removed in the same SFTP session.
    - Hidden dotfiles (e.g. `.order.xml`), symlinks, and filenames with control characters are ignored; per-customer SFTP errors are isolated so one broken directory cannot block other customers.
-4. **Mapping Package Resolution & Extensible Processing Hook (`InterfaceProcessor`):**
-   - `MappingPackageInterfaceProcessor` (`@Fallback`) validates each claimed XML interface and resolves the customer's active mapping package via `MappingPackageStorage` (`sftp-shared`). Downstream stories (US `152` XML conversion, US `55` delivery) plug directly into `InterfaceProcessor`.
+4. **Mapping Package Resolution, XML Conversion & SFTP Delivery (`InterfaceProcessor` + `ConvertedInterfaceDispatcher`):**
+   - `MappingInterfaceProcessor` (primary `InterfaceProcessor`, replacing `@Fallback MappingPackageInterfaceProcessor`) fetches the customer's active mapping package via `MappingPackageStorage` (`sftp-shared`), parses v3.0/v1.0 rules via `MappingPackageParser`, converts the XML via `XmlConversionEngine`, and hands the result to `SftpConvertedInterfaceDispatcher` (primary `ConvertedInterfaceDispatcher`, replacing `@Fallback LoggingConvertedInterfaceDispatcher`) to atomically deliver the converted XML into `processed/` on `sftp-runtime`.
    - `SftpMappingPackageStorage` uses dedicated SSH connections (`DefaultSftpSessionFactory(false)`), direct-path SFTP reads (2 round-trips on cache miss), stale-session retry, and a bounded TTL + LRU-evicting cache (`SFTP_SHARED_CACHE_TTL_MS`, default `30000 ms`) with single-flight coalescing so bursts of customer XML files reuse the parsed `MPackage.json`.
 
 ---
@@ -40,7 +40,7 @@ Under `SFTP_RUNTIME_REMOTE_DIR` (default `/Clients`):
     └── <message-type>/          # e.g. inbound, outbound
         ├── incoming/            # customer drops .xml files here (ignores .tmp/.part/dotfiles)
         ├── processing/          # atomically claimed: <file>.<epochMs>.<token>.processing
-        ├── processed/           # successfully processed files (collision-safe naming)
+        ├── processed/           # atomically delivered converted H. Essers XML (collision-safe naming)
         └── error/               # failed files + single-line companion <file>.error.txt
 ```
 
