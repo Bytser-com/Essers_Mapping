@@ -6,6 +6,7 @@ import iconError from "../assets/home/icon-error.svg";
 import iconSuccess from "../assets/home/icon-success.svg";
 import ApproveProposalDialog from "../components/ApproveProposalDialog";
 import { STEP_STATUS_LABELS } from "../services/stepStatus";
+import { POLL_INTERVAL_MS } from "../services/proposalOverviewService";
 import type { StepStatus } from "../types/proposal";
 
 // One line of the REVIEW card; a failed step is red so it stands out (story IT2627T06-63)
@@ -142,6 +143,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const loading = useProposalStore((state) => state.loading);
   const error = useProposalStore((state) => state.error);
   const fetchProposal = useProposalStore((state) => state.fetchProposal);
+  const refreshProposal = useProposalStore((state) => state.refreshProposal);
   const downloadProposal = useProposalStore((state) => state.downloadProposal);
   const uploadProposal = useProposalStore((state) => state.uploadProposal);
   const deleteProposal = useProposalStore((state) => state.deleteProposal);
@@ -193,6 +195,14 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
       void fetchProposal(company);
     }
   }, [company, fetchProposal]);
+
+  // While the AI review or the conversion is "Bezig", refresh quietly so the REVIEW card updates by itself
+  const stepRunning = proposal?.reviewStatus === "RUNNING" || proposal?.conversionStatus === "RUNNING";
+  useEffect(() => {
+    if (!company || !stepRunning) return;
+    const timer = setTimeout(() => void refreshProposal(company), POLL_INTERVAL_MS);
+    return () => clearTimeout(timer);
+  }, [company, stepRunning, proposal, refreshProposal]);
 
   async function handleDownload() {
     if (onDownload) {
