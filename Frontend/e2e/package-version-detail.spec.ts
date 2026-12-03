@@ -6,7 +6,7 @@
 // Version_Control backend does. What only the backend decides (which mappings changed, the previous
 // version) is tested with JUnit in the Version_Control backend.
 
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 // Dates are shown in the browser's timezone: use the one of the analisten.
 test.use({ timezoneId: 'Europe/Brussels', locale: 'nl-BE' })
@@ -72,11 +72,6 @@ async function mockVersionDetail(page: Page, ...responses: Array<PackageVersionD
   return () => calls
 }
 
-// A path wraps after every "/" thanks to an invisible : leave it out to compare the text
-async function plainText(locator: Locator) {
-  return (await locator.textContent())?.replaceAll('', '') ?? ''
-}
-
 function breadcrumb(page: Page) {
   return page.getByRole('main').getByRole('navigation')
 }
@@ -112,8 +107,8 @@ test.describe('E2E - One version of a mapping package', () => {
 
     // Changed: old and new value, only the characters that differ are highlighted
     const changed = rowOf(page, CHANGED.mapping).getByRole('cell')
-    expect(await plainText(changed.nth(1))).toBe('/order/customer/name')
-    expect(await plainText(changed.nth(2))).toBe('/order/client/name')
+    await expect(changed.nth(1)).toHaveText('/order/customer/name')
+    await expect(changed.nth(2)).toHaveText('/order/client/name')
     await expect(changed.nth(1).locator('mark')).toHaveText('ustomer')
     await expect(changed.nth(2).locator('mark')).toHaveText('lient')
     await expect(changed.nth(1).locator('mark')).toHaveCSS('background-color', RED)
@@ -123,12 +118,12 @@ test.describe('E2E - One version of a mapping package', () => {
     const added = rowOf(page, ADDED.mapping).getByRole('cell')
     await expect(added.nth(1)).toHaveText('—')
     await expect(added.nth(1).locator('mark')).toHaveCount(0)
-    expect(await plainText(added.nth(2).locator('mark'))).toBe('/order/reference')
+    await expect(added.nth(2).locator('mark')).toHaveText('/order/reference')
     await expect(added.nth(2).locator('mark')).toHaveCSS('background-color', GREEN)
 
     // Removed: no new value, the whole old value is highlighted in red
     const removed = rowOf(page, REMOVED.mapping).getByRole('cell')
-    expect(await plainText(removed.nth(1).locator('mark'))).toBe('/order/remark')
+    await expect(removed.nth(1).locator('mark')).toHaveText('/order/remark')
     await expect(removed.nth(1).locator('mark')).toHaveCSS('background-color', RED)
     await expect(removed.nth(2)).toHaveText('—')
     await expect(removed.nth(2).locator('mark')).toHaveCount(0)

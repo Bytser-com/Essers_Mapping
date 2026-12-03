@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { Fragment, useEffect } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useMappingPackageStore } from '../stores/mappingPackageStore'
 import { formatUploadedAt } from '../services/proposalOverviewService'
@@ -18,9 +18,19 @@ const EMPTY = '—'
 const REMOVED_HIGHLIGHT = 'rounded-small bg-[#ffcecb] px-0.5 text-anthracite box-decoration-clone'
 const ADDED_HIGHLIGHT = 'rounded-small bg-[#abf2bc] px-0.5 text-anthracite box-decoration-clone'
 
-// Lets a long path wrap after a "/" instead of in the middle of a segment
+// Lets a long path wrap after a "/" using HTML <wbr> without invisible Unicode characters
 function wrappablePath(path: string) {
-    return path.replaceAll('/', '/\u200B')
+    const parts = path.split('/')
+    return parts.map((part, index) => (
+        <Fragment key={`${index}-${part}`}>
+            {index > 0 && (
+                <>
+                    /<wbr />
+                </>
+            )}
+            {part}
+        </Fragment>
+    ))
 }
 
 // "v4" → "4"
@@ -56,9 +66,8 @@ function sharedCharacters(text: string, other: string) {
 
 // A path with the characters that differ from the other version highlighted; wraps after a "/"
 function HighlightedPath({ path, otherPath, highlight }: Readonly<{ path: string; otherPath: string | null; highlight: string }>) {
-    //const { start, end } = otherPath ? sharedCharacters(path, otherPath) : { start: path.length, end: 0 }
     // Without a value in the other version the whole path is new or removed
-const { start, end } = otherPath ? sharedCharacters(path, otherPath) : { start: 0, end: 0 }
+    const { start, end } = otherPath ? sharedCharacters(path, otherPath) : { start: 0, end: 0 }
     const changed = path.slice(start, path.length - end)
 
     return (

@@ -68,11 +68,6 @@ function answers(...responses: Array<VersionDetail | Error>) {
   })
 }
 
-// A path wraps after every "/" thanks to an invisible zero-width space (U+200B): leave it out to compare the text
-function plain(text: string | null | undefined) {
-  return (text ?? '').replaceAll('​', '')
-}
-
 // The data rows of the table, without the header row
 function bodyRows() {
   return screen.getAllByRole('row').slice(1)
@@ -80,7 +75,7 @@ function bodyRows() {
 
 // The cells (mapping, old value, new value) of the row of a mapping
 function cellsOf(mapping: string) {
-  const row = bodyRows().find((tr) => plain(within(tr).getAllByRole('cell')[0]!.textContent) === mapping)
+  const row = bodyRows().find((tr) => within(tr).getAllByRole('cell')[0]!.textContent === mapping)
   return within(row!).getAllByRole('cell')
 }
 
@@ -202,7 +197,7 @@ describe('PackageVersionDetail', () => {
 
     await screen.findByRole('table')
 
-    const mappings = bodyRows().map((tr) => plain(within(tr).getAllByRole('cell')[0]!.textContent))
+    const mappings = bodyRows().map((tr) => within(tr).getAllByRole('cell')[0]!.textContent)
     expect(mappings).toEqual(['Order/Klant/Naam', 'Order/Referentie', 'Order/Opmerking'])
   })
 
@@ -213,8 +208,8 @@ describe('PackageVersionDetail', () => {
     await screen.findByRole('table')
 
     const cells = cellsOf('Order/Klant/Naam')
-    expect(plain(cells[1]!.textContent)).toBe('/order/customer/name')
-    expect(plain(cells[2]!.textContent)).toBe('/order/client/name')
+    expect(cells[1]!.textContent).toBe('/order/customer/name')
+    expect(cells[2]!.textContent).toBe('/order/client/name')
   })
 
   it('shows "—" as old value of an added mapping', async () => {
@@ -225,7 +220,7 @@ describe('PackageVersionDetail', () => {
 
     const cells = cellsOf('Order/Referentie')
     expect(cells[1]).toHaveTextContent(/^—$/)
-    expect(plain(cells[2]!.textContent)).toBe('/order/reference')
+    expect(cells[2]!.textContent).toBe('/order/reference')
   })
 
   it('shows "—" as new value of a removed mapping', async () => {
@@ -235,7 +230,7 @@ describe('PackageVersionDetail', () => {
     await screen.findByRole('table')
 
     const cells = cellsOf('Order/Opmerking')
-    expect(plain(cells[1]!.textContent)).toBe('/order/remark')
+    expect(cells[1]!.textContent).toBe('/order/remark')
     expect(cells[2]).toHaveTextContent(/^—$/)
   })
 
@@ -245,7 +240,9 @@ describe('PackageVersionDetail', () => {
 
     await screen.findByRole('table')
 
-    expect(cellsOf('Order/Referentie')[2]!.textContent).toBe('/​order/​reference')
+    const cell = cellsOf('Order/Referentie')[2]!
+    expect(cell.textContent).toBe('/order/reference')
+    expect(cell.querySelectorAll('wbr')).toHaveLength(2)
   })
 
   it('highlights only the characters that differ of a changed mapping', async () => {
@@ -262,8 +259,8 @@ describe('PackageVersionDetail', () => {
     expect(oldMarks[0]!.tagName).toBe('MARK')
     expect(newMarks[0]!.tagName).toBe('MARK')
     // "/order/c" and "/name" are the same in both versions
-    expect(plain(oldMarks[0]!.textContent)).toBe('ustomer')
-    expect(plain(newMarks[0]!.textContent)).toBe('lient')
+    expect(oldMarks[0]!.textContent).toBe('ustomer')
+    expect(newMarks[0]!.textContent).toBe('lient')
   })
 
   it('highlights the old value in red and the new value in green', async () => {
@@ -287,7 +284,7 @@ describe('PackageVersionDetail', () => {
     const newMarks = marks(cells[2]!)
     expect(newMarks).toHaveLength(1)
     expect(newMarks[0]!.tagName).toBe('MARK')
-    expect(plain(newMarks[0]!.textContent)).toBe('/order/reference')
+    expect(newMarks[0]!.textContent).toBe('/order/reference')
     expect(newMarks[0]).toHaveClass('bg-[#abf2bc]')
     expect(marks(cells[1]!)).toHaveLength(0)
   })
@@ -302,7 +299,7 @@ describe('PackageVersionDetail', () => {
     const oldMarks = marks(cells[1]!)
     expect(oldMarks).toHaveLength(1)
     expect(oldMarks[0]!.tagName).toBe('MARK')
-    expect(plain(oldMarks[0]!.textContent)).toBe('/order/remark')
+    expect(oldMarks[0]!.textContent).toBe('/order/remark')
     expect(oldMarks[0]).toHaveClass('bg-[#ffcecb]')
     expect(marks(cells[2]!)).toHaveLength(0)
   })
@@ -336,7 +333,7 @@ describe('PackageVersionDetail', () => {
     expect(screen.queryByRole('heading', { name: /^Wijzigingen tegenover/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/^Geen wijzigingen/)).not.toBeInTheDocument()
 
-    const rows = bodyRows().map((tr) => within(tr).getAllByRole('cell').map((td) => plain(td.textContent)))
+    const rows = bodyRows().map((tr) => within(tr).getAllByRole('cell').map((td) => td.textContent))
     expect(rows).toEqual([
       ['Order/Klant/Naam', '—', '/order/customer/name'],
       ['Order/Opmerking', '—', '/order/remark'],

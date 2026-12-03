@@ -53,16 +53,11 @@ function renderPage(path = '/package-versions/brevalis/inbound/v3') {
   )
 }
 
-// A path wraps after every "/" thanks to an invisible zero-width space (U+200B): leave it out to compare the text
-function plain(text: string | null | undefined) {
-  return (text ?? '').replaceAll('​', '')
-}
-
 function cellTexts() {
   return screen
     .getAllByRole('row')
     .slice(1)
-    .map((tr) => within(tr).getAllByRole('cell').map((td) => plain(td.textContent)))
+    .map((tr) => within(tr).getAllByRole('cell').map((td) => td.textContent ?? ''))
 }
 
 beforeEach(() => {
@@ -109,8 +104,8 @@ describe('Version Control – one version of a mapping package', () => {
     const newMark = newCell!.querySelector('mark')
     expect(oldMark?.tagName).toBe('MARK')
     expect(newMark?.tagName).toBe('MARK')
-    expect(plain(oldMark?.textContent)).toBe('ustomer')
-    expect(plain(newMark?.textContent)).toBe('lient')
+    expect(oldMark?.textContent).toBe('ustomer')
+    expect(newMark?.textContent).toBe('lient')
   })
 
   it('the first version from the backend shows the message and the complete mapping', async () => {
