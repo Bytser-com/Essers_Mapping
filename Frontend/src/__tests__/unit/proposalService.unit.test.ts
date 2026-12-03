@@ -285,6 +285,15 @@ describe('proposalService', () => {
         'De bestanden zijn tijdelijk niet bereikbaar (status 503)'
       )
     })
+
+    it('TC-63-04 shows the converter message when the conversion failed (502)', async () => {
+      // Arrange
+      const detail = 'De AI-controle is geslaagd, maar de omzetting naar een mapping package is mislukt.'
+      vi.stubGlobal('fetch', respond(502, { detail }))
+
+      // Act + Assert
+      await expect(approveProposal('Brunos', 'v3', 'inbound', 'Ok')).rejects.toThrow(detail)
+    })
   })
 
   describe('deleteProposal', () => {
