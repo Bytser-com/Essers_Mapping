@@ -340,6 +340,81 @@ class SftpRuntimeInterfaceStorageIT {
         assertEquals("after_restart.xml", afterRestart.get(0).filename());
     }
 
+    @Test
+    @DisplayName("Real SFTP deliverConvertedToProcessed writes converted XML atomically, avoids overwrites, and removes source claim")
+    void realSftpDeliverConvertedToProcessedWritesCollisionFreeAndCleansProcessing() throws Exception {
+        Path incomingDir = Files.createDirectories(sftpHome.resolve("Clients/nouryon/inbound/incoming"));
+        Instant oldTime = testClock.instant().minus(Duration.ofSeconds(30));
+
+        // First delivery
+        Path first = incomingDir.resolve("order_dup.xml");
+        Files.writeString(first, "<RAW>first</RAW>");
+        Files.setLastModifiedTime(first, FileTime.from(oldTime));
+
+        ClaimedInterface claim1 = storage.tryClaim(storage.listReadyIncoming(Duration.ofSeconds(3)).get(0), "pod-1")
+                .orElseThrow();
+        String delivered1 = storage.deliverConvertedToProcessed(
+                claim1, "<CONVERTED>first</CONVERTED>".getBytes(StandardCharsets.UTF_8));
+        assertEquals("/Clients/nouryon/inbound/processed/order_dup.xml", delivered1);
+
+        // Second delivery with exact same filename -> must NOT overwrite first file
+        Path second = incomingDir.resolve("order_dup.xml");
+        Files.writeString(second, "<RAW>second</RAW>");
+        Files.setLastModifiedTime(second, FileTime.from(oldTime));
+
+        ClaimedInterface claim2 = storage.tryClaim(storage.listReadyIncoming(Duration.ofSeconds(3)).get(0), "pod-1")
+                .orElseThrow();
+        String delivered2 = storage.deliverConvertedToProcessed(
+                claim2, "<CONVERTED>second</CONVERTED>".getBytes(StandardCharsets.UTF_8));
+        assertTrue(delivered2.startsWith("/Clients/nouryon/inbound/processed/order_dup_"));
+        assertTrue(delivered2.endsWith(".xml"));
+
+        Path processedDir = sftpHome.resolve("Clients/nouryon/inbound/processed");
+        assertEquals("<CONVERTED>first</CONVERTED>",
+                Files.readString(processedDir.resolve("order_dup.xml"), StandardCharsets.UTF_8));
+        assertEquals("<CONVERTED>second</CONVERTED>",
+                Files.readString(sftpHome.resolve(delivered2.substring(1)), StandardCharsets.UTF_8));
+        try (var procFiles = Files.list(sftpHome.resolve("Clients/nouryon/inbound/processing"))) {
+            assertEquals(0L, procFiles.count(), "Original claimed files and temp files must all be removed");
+        }
+    }
+
+    @Test
+    @DisplayName("Real SFTP deliverConvertedToProcessed supports DATE_PARTITIONED and recovers orphaned stale .converted.tmp")
+    void realSftpDeliverConvertedDatePartitionedAndCleansStaleConvertedTemp() throws Exception {
+        SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
+                new SftpRemoteFileTemplate(cachingFactory), "/Clients", MAX_FILE_BYTES, 50,
+                ProcessedMode.DATE_PARTITIONED, testClock);
+
+        Path incomingDir = Files.createDirectories(sftpHome.resolve("Clients/nouryon/outbound/incoming"));
+        Path file = incomingDir.resolve("dated.xml");
+        Files.writeString(file, "<RAW/>");
+        Files.setLastModifiedTime(file, FileTime.from(testClock.instant().minus(Duration.ofSeconds(30))));
+
+        ClaimedInterface claimed = partitionedStorage.tryClaim(
+                partitionedStorage.listReadyIncoming(Duration.ofSeconds(3)).get(0), "pod-1").orElseThrow();
+        String delivered = partitionedStorage.deliverConvertedToProcessed(
+                claimed, "<SHP_DATED/>".getBytes(StandardCharsets.UTF_8));
+
+        String today = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(testClock.instant());
+        assertEquals("/Clients/nouryon/outbound/processed/" + today + "/dated.xml", delivered);
+        assertEquals("<SHP_DATED/>", Files.readString(
+                sftpHome.resolve("Clients/nouryon/outbound/processed/" + today + "/dated.xml"), StandardCharsets.UTF_8));
+
+        // Seed stale and fresh .converted.tmp files in processing/ and verify stale recovery cleans only stale temp
+        Path processingDir = sftpHome.resolve("Clients/nouryon/outbound/processing");
+        long staleEpoch = testClock.instant().minus(Duration.ofMinutes(10)).toEpochMilli();
+        long freshEpoch = testClock.instant().minus(Duration.ofSeconds(10)).toEpochMilli();
+        Path staleTemp = processingDir.resolve("crashed.xml." + staleEpoch + ".aaaaaa.converted.tmp");
+        Path freshTemp = processingDir.resolve("active.xml." + freshEpoch + ".bbbbbb.converted.tmp");
+        Files.writeString(staleTemp, "<PARTIAL/>");
+        Files.writeString(freshTemp, "<INFLIGHT/>");
+
+        assertEquals(0, partitionedStorage.recoverStaleClaims(Duration.ofMinutes(5)));
+        assertFalse(Files.exists(staleTemp), "Stale orphaned .converted.tmp must be deleted");
+        assertTrue(Files.exists(freshTemp), "Fresh in-flight .converted.tmp must not be touched");
+    }
+
     private static final class MutableClock extends Clock {
 
         private Instant current;

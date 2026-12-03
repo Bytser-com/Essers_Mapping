@@ -508,6 +508,103 @@ class SftpRuntimeInterfaceStorageTest {
         verify(handle).close();
     }
 
+    @Test
+    @DisplayName("deliverConvertedToProcessed writes temp file, atomically renames to processed/, and removes original claim")
+    void deliverConvertedToProcessedWritesAtomicallyAndCleansUpClaimInFlatMode() throws Exception {
+        ClaimedInterface claimed = sampleClaimed();
+        byte[] converted = "<SHP_OBDLV_SAVE_REPLICA05/>".getBytes(StandardCharsets.UTF_8);
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_1.xml")).thenReturn(false);
+
+        String delivered = storage.deliverConvertedToProcessed(claimed, converted);
+
+        assertEquals("/Clients/nouryon/outbound/processed/order_1.xml", delivered);
+        verify(session).write(any(), org.mockito.ArgumentMatchers.argThat(
+                path -> path.startsWith("/Clients/nouryon/outbound/processing/order_1.xml.")
+                        && path.endsWith(".converted.tmp")));
+        verify(session).rename(
+                org.mockito.ArgumentMatchers.argThat(path -> path.endsWith(".converted.tmp")),
+                eq("/Clients/nouryon/outbound/processed/order_1.xml"));
+        verify(session).remove(claimed.claimedPath());
+    }
+
+    @Test
+    @DisplayName("deliverConvertedToProcessed respects DATE_PARTITIONED mode and falls back to flat processed/ in DELETE mode")
+    void deliverConvertedToProcessedRespectsDatePartitionedAndProtectsDeleteMode() throws Exception {
+        SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 500, true, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        ClaimedInterface claimed = sampleClaimed();
+        byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/processed/2026-11-27")).thenReturn(false);
+        when(session.exists("/Clients/nouryon/outbound/processed/2026-11-27/order_1.xml")).thenReturn(false);
+
+        String partitionedPath = partitionedStorage.deliverConvertedToProcessed(claimed, converted);
+
+        assertEquals("/Clients/nouryon/outbound/processed/2026-11-27/order_1.xml", partitionedPath);
+        verify(session).mkdir("/Clients/nouryon/outbound/processed/2026-11-27");
+        verify(session).remove(claimed.claimedPath());
+
+        SftpRuntimeInterfaceStorage deleteStorage = new SftpRuntimeInterfaceStorage(
+                template, "/Clients", MAX_FILE_BYTES, 500,
+                be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode.DELETE,
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_1.xml")).thenReturn(false);
+
+        String fallbackPath = deleteStorage.deliverConvertedToProcessed(claimed, converted);
+
+        assertEquals("/Clients/nouryon/outbound/processed/order_1.xml", fallbackPath);
+    }
+
+    @Test
+    @DisplayName("deliverConvertedToProcessed validates inputs and cleans up temp file when atomic rename fails")
+    void deliverConvertedToProcessedValidatesInputsAndCleansTempOnRenameFailure() throws Exception {
+        ClaimedInterface claimed = sampleClaimed();
+        byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
+
+        assertThrows(NullPointerException.class, () -> storage.deliverConvertedToProcessed(null, converted));
+        assertThrows(IllegalArgumentException.class, () -> storage.deliverConvertedToProcessed(claimed, null));
+        assertThrows(IllegalArgumentException.class, () -> storage.deliverConvertedToProcessed(claimed, new byte[0]));
+        ClaimedInterface unsafeClaim = new ClaimedInterface(
+                "nouryon", "outbound", "../evil.xml", "/Clients/nouryon/outbound",
+                "/Clients/nouryon/outbound/processing/evil.xml.processing");
+        assertThrows(IllegalArgumentException.class, () -> storage.deliverConvertedToProcessed(unsafeClaim, converted));
+
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed")).thenReturn(true);
+        when(session.exists("/Clients/nouryon/outbound/processed/order_1.xml")).thenReturn(false);
+        doThrow(new IOException("rename failed")).when(session).rename(anyString(), anyString());
+
+        assertThrows(RuntimeStorageException.class, () -> storage.deliverConvertedToProcessed(claimed, converted));
+        verify(session).remove(org.mockito.ArgumentMatchers.argThat(path -> path.endsWith(".converted.tmp")));
+        verify(session, never()).remove(claimed.claimedPath());
+    }
+
+    @Test
+    @DisplayName("recoverStaleClaims removes stale orphaned .converted.tmp files while keeping fresh temp files")
+    void recoverStaleClaimsRemovesStaleConvertedTempFiles() throws Exception {
+        long staleEpoch = FIXED_NOW.minusSeconds(600).toEpochMilli();
+        long freshEpoch = FIXED_NOW.minusSeconds(30).toEpochMilli();
+        String staleTemp = "order_1.xml." + staleEpoch + ".111111.converted.tmp";
+        String freshTemp = "order_2.xml." + freshEpoch + ".222222.converted.tmp";
+
+        when(session.list("/Clients")).thenReturn(new SftpClient.DirEntry[] { dirEntry("nouryon") });
+        when(session.list("/Clients/nouryon")).thenReturn(new SftpClient.DirEntry[] { dirEntry("outbound") });
+        when(session.list("/Clients/nouryon/outbound/processing")).thenReturn(new SftpClient.DirEntry[] {
+                fileEntry(staleTemp, FIXED_NOW.minusSeconds(600)),
+                fileEntry(freshTemp, FIXED_NOW.minusSeconds(30))
+        });
+
+        int recovered = storage.recoverStaleClaims(Duration.ofMinutes(5));
+
+        assertEquals(0, recovered);
+        verify(session).remove("/Clients/nouryon/outbound/processing/" + staleTemp);
+        verify(session, never()).remove("/Clients/nouryon/outbound/processing/" + freshTemp);
+    }
+
     private IncomingInterface sampleIncoming() {
         return new IncomingInterface(
                 "nouryon",
