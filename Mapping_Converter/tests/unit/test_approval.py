@@ -41,6 +41,17 @@ def test_approve_sets_ai_checking_review_and_stores_description(proposals_root, 
     assert result.to_dict()['proposal_type'] == 'inbound'
 
 
+def test_tc_63_02_approving_starts_the_review_and_not_the_conversion(proposals_root, proposals_storage):
+    """TC-63-02 step 1: after approving, AI review 'Bezig' and conversion 'Niet uitgevoerd'."""
+    path = write_metadata(proposals_root, review_status='FAILED', conversion_status='FAILED')
+
+    approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound', 'Ok', now=NOW)
+
+    data = read(path)
+    assert data['review_status'] == 'RUNNING'
+    assert data['conversion_status'] == 'NOT_RUN'
+
+
 @pytest.mark.parametrize('status', ['READY_FOR_REVIEW', 'IN_REVIEW', 'In review'])
 def test_approvable_statuses(proposals_root, proposals_storage, status):
     write_metadata(proposals_root, status=status)
