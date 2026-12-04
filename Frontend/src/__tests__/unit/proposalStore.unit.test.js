@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProposalStore } from '../../stores/proposalStore'
-import { getProposal, deleteProposal } from '../../services/proposalService'
+import { getProposal, deleteProposal, approveProposal } from '../../services/proposalService'
 
 vi.mock('../../services/proposalService')
 
 const PROPOSAL = {
     klant: 'brunos',
     versie: 1,
+    proposalType: 'inbound',
     status: 'Klaar om na te kijken',
     geupload: '2026-10-30T10:00:00',
     mappings: [],
@@ -75,20 +76,6 @@ describe('proposalStore', () => {
         await promise
     })
 
-    it('sets loading while fetching', async () => {
-        // Arrange
-        getProposal.mockResolvedValue(PROPOSAL)
-
-        // Act
-        const promise = useProposalStore.getState().fetchProposal('brunos')
-
-        // Assert
-        const state = useProposalStore.getState()
-        expect(state.loading).toBe(true)
-
-        await promise
-    })
-
     it('clears a previous error when fetching again', async () => {
         // Arrange
         useProposalStore.setState({ error: 'geen mapping gevonden' })
@@ -100,6 +87,36 @@ describe('proposalStore', () => {
         // Assert
         const state = useProposalStore.getState()
         expect(state.error).toBe(null)
+    })
+
+    it('refreshes the proposal without showing the loading state', async () => {
+        // Arrange
+        useProposalStore.setState({ proposal: { ...PROPOSAL, reviewStatus: 'RUNNING' } })
+        getProposal.mockResolvedValue({ ...PROPOSAL, reviewStatus: 'SUCCEEDED' })
+        const loadingStates = []
+        const unsubscribe = useProposalStore.subscribe((state) => loadingStates.push(state.loading))
+
+        // Act
+        await useProposalStore.getState().refreshProposal('brunos')
+        unsubscribe()
+
+        // Assert
+        expect(useProposalStore.getState().proposal.reviewStatus).toBe('SUCCEEDED')
+        expect(loadingStates).not.toContain(true)
+    })
+
+    it('shows the error when the proposal is gone during a refresh', async () => {
+        // Arrange
+        useProposalStore.setState({ proposal: { ...PROPOSAL, conversionStatus: 'RUNNING' } })
+        getProposal.mockRejectedValue(new Error('geen mapping gevonden (status 404)'))
+
+        // Act
+        await useProposalStore.getState().refreshProposal('brunos')
+
+        // Assert
+        const state = useProposalStore.getState()
+        expect(state.proposal).toBeNull()
+        expect(state.error).toBe('geen mapping gevonden (status 404)')
     })
 
     it('sets deleteSuccessMessage and clears proposal when deleteProposal succeeds', async () => {
@@ -115,7 +132,7 @@ describe('proposalStore', () => {
         const state = useProposalStore.getState()
         expect(state.proposal).toBeNull()
         expect(state.deleteSuccessMessage).toBe('Voorstel voor brunos (v1) is succesvol verwijderd.')
-        expect(deleteProposal).toHaveBeenCalledWith('brunos', 'v1', 'brunos')
+        expect(deleteProposal).toHaveBeenCalledWith('brunos', 'v1', 'inbound', 'brunos')
     })
 
     it('clears deleteSuccessMessage when clearDeleteSuccessMessage is called', () => {
@@ -142,5 +159,57 @@ describe('proposalStore', () => {
         const state = useProposalStore.getState()
         expect(state.actionError).toBe('Delete failed')
         expect(state.deleteSuccessMessage).toBeNull()
+    })
+
+    it('sets approvalMessage with success and clears proposal when approveProposal succeeds', async () => {
+        // Arrange
+        useProposalStore.setState({ proposal: PROPOSAL, approvalMessage: null })
+        approveProposal.mockResolvedValue(true)
+
+        // Act
+        const result = await useProposalStore.getState().approveProposal('brunos', 'v1', 'Valid change')
+
+        // Assert
+        expect(result).toBe(true)
+        const state = useProposalStore.getState()
+        expect(state.proposal).toBeNull()
+        expect(state.approvalMessage).toEqual({
+            type: 'success',
+            title: 'Voorstel goedgekeurd.',
+            message: 'Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.',
+        })
+        expect(approveProposal).toHaveBeenCalledWith('brunos', 'v1', 'inbound', 'Valid change')
+    })
+
+    it('sets actionError and approvalMessage error when approveProposal fails', async () => {
+        // Arrange
+        useProposalStore.setState({ proposal: PROPOSAL, approvalMessage: null })
+        approveProposal.mockRejectedValue(new Error('Approve failed'))
+
+        // Act
+        const result = await useProposalStore.getState().approveProposal('brunos', 'v1', 'Valid change')
+
+        // Assert
+        expect(result).toBe(false)
+        const state = useProposalStore.getState()
+        expect(state.actionError).toBe('Approve failed')
+        expect(state.approvalMessage).toEqual({
+            type: 'error',
+            title: 'Goedkeuren mislukt.',
+            message: 'Approve failed',
+        })
+    })
+
+    it('clears approvalMessage when clearApprovalMessage is called', () => {
+        // Arrange
+        useProposalStore.setState({
+            approvalMessage: { type: 'success', title: 'Ok', message: 'Ready' }
+        })
+
+        // Act
+        useProposalStore.getState().clearApprovalMessage()
+
+        // Assert
+        expect(useProposalStore.getState().approvalMessage).toBeNull()
     })
 })

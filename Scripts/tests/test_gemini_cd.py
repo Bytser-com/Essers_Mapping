@@ -30,6 +30,7 @@ class GeminiCdTests(unittest.TestCase):
             "GEMINI_API_KEY": key,
             "GHCR_USERNAME": "dummy-user",
             "GHCR_TOKEN": "dummy-registry-token",
+            "GRAFANA_ADMIN_PASSWORD": "dummy-grafana-password",
             "SFTP_SHARED_ADMIN_PASSWORD": "", "SFTP_SHARED_PASSWORD": "",
             "SFTP_RUNTIME_ADMIN_PASSWORD": "", "SFTP_RUNTIME_PASSWORD": "",
             "ACME_EMAIL": "", "DOMAIN_NAME": "",
@@ -46,7 +47,14 @@ class GeminiCdTests(unittest.TestCase):
         # kubectl is stubbed: capture arguments and consume the generated manifest.
         stub = """
 kubectl() {
-  printf '%s\\n' "$@" >> "$CAPTURE_CALLS"
+  if command -v flock >/dev/null 2>&1; then
+    (
+      flock 200
+      printf '%s\\n' "$@"
+    ) 200>>"$CAPTURE_CALLS.lock" >> "$CAPTURE_CALLS"
+  else
+    printf '%s\\n' "$@" >> "$CAPTURE_CALLS"
+  fi
   if [[ "$1" == create ]]; then
     printf '{"kind":"Secret"}'
   else
@@ -109,7 +117,8 @@ class GeminiDeploymentPatchTests(unittest.TestCase):
             with self.subTest(deployment=deployment):
                 environment = {
                     **os.environ, "DEPLOYMENT": deployment, "IMAGE": "ghcr.io/example/service@sha256:abc",
-                    "SOURCE_SHA": "revision", "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "2",
+                    "SOURCE_SHA": "revision", "IMAGE_SOURCE_SHA": "tested-revision",
+                    "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "2",
                 }
                 result = subprocess.run(
                     [sys.executable, "-c", python], env=environment, capture_output=True, text=True, check=False,
@@ -119,6 +128,7 @@ class GeminiDeploymentPatchTests(unittest.TestCase):
                 template = patch["spec"]["template"]
                 self.assertEqual(template["spec"]["containers"], [{"name": deployment, "image": environment["IMAGE"]}])
                 self.assertEqual(patch["metadata"]["annotations"]["essers.io/source-sha"], "revision")
+                self.assertEqual(patch["metadata"]["annotations"]["essers.io/image-source-sha"], "tested-revision")
                 if deployment == "mapping-proposal":
                     self.assertEqual(template["metadata"]["annotations"]["essers.io/gemini-deploy-run"], "42-2")
                 else:

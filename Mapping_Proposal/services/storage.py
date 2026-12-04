@@ -35,12 +35,14 @@ class StorageSession(Protocol):
     """Operations on the storage. ``path`` is relative to the root ("" is the root)."""
 
     def list_dirs(self, path: str) -> list[str]: ...          # names of subfolders; [] if missing
+    def list_files(self, path: str) -> list[str]: ...         # names of files; [] if missing
     def exists(self, path: str) -> bool: ...
     def make_dirs(self, path: str) -> None: ...               # like mkdir -p
     def make_dir(self, path: str) -> bool: ...                # False if it already exists
     def read_text(self, path: str) -> str: ...
     def write_text(self, path: str, text: str) -> None: ...   # atomic: never half-written
     def upload_file(self, local_path: Path, path: str) -> None: ...
+    def remove_file(self, path: str) -> None: ...
 
 
 class Storage(Protocol):
@@ -62,6 +64,20 @@ def proposal_storage() -> LocalStorage | SftpStorage:
     if config:
         return SftpStorage(SftpSettings(**config))
     return LocalStorage(proposals_dir())
+
+
+def packages_storage() -> LocalStorage | SftpStorage:
+    """Where packages are stored: the SFTP server if SFTP_SHARED_HOST is set, else
+    the local folder data/sftp-shared/packages/."""
+    from scripts.config import (
+        packages_dir,
+        sftp_shared_packages_config,
+    )
+
+    config = sftp_shared_packages_config()
+    if config:
+        return SftpStorage(SftpSettings(**config))
+    return LocalStorage(packages_dir())
 
 
 def _clean(path: str) -> str:
@@ -102,6 +118,12 @@ class LocalStorage:
             return []
         return sorted(p.name for p in folder.iterdir() if p.is_dir())
 
+    def list_files(self, path: str) -> list[str]:
+        folder = self._path(path)
+        if not folder.is_dir():
+            return []
+        return sorted(p.name for p in folder.iterdir() if p.is_file())
+
     def exists(self, path: str) -> bool:
         return self._path(path).exists()
 
@@ -127,6 +149,11 @@ class LocalStorage:
         target = self._path(path)
         with Path(local_path).open('rb') as source, atomic_writer(target, binary=True) as destination:
             shutil.copyfileobj(source, destination)
+
+    def remove_file(self, path: str) -> None:
+        target = self._path(path)
+        if target.is_file():
+            target.unlink()
 
 
 # ---------------------------------------------------------------------------
@@ -204,6 +231,13 @@ class _SftpSession:
             return []
         return sorted(e.filename for e in entries if stat.S_ISDIR(e.st_mode or 0))
 
+    def list_files(self, path: str) -> list[str]:
+        try:
+            entries = self.client.listdir_attr(self._path(path))
+        except OSError:
+            return []
+        return sorted(e.filename for e in entries if stat.S_ISREG(e.st_mode or 0))
+
     def exists(self, path: str) -> bool:
         return self._stat(self._path(path)) is not None
 
@@ -239,6 +273,11 @@ class _SftpSession:
 
     def upload_file(self, local_path: Path, path: str) -> None:
         self._write_atomic(self._path(path), lambda temp: self.client.put(str(local_path), temp))
+
+    def remove_file(self, path: str) -> None:
+        remote = self._path(path)
+        if self._stat(remote) is not None:
+            self.client.remove(remote)
 
     def _put_bytes(self, remote: str, data: bytes) -> None:
         with self.client.open(remote, 'wb') as handle:

@@ -1,0 +1,374 @@
+# ==============================================================================
+# PROMETHEUS ALERTING RULES: ESSERS MAPPING WORKLOADS, PROPOSALS & INFRASTRUCTURE
+# Automatically discovered by Prometheus Operator (CRD: PrometheusRule).
+# Evaluated every 15-30s; routed and deduplicated via Alertmanager -> Discord.
+# ==============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: essers-mapping-alerts
+  namespace: monitoring
+  labels:
+    role: alert-rules
+    release: kube-prometheus-stack
+    app.kubernetes.io/part-of: essers-mapping
+spec:
+  groups:
+    # ==========================================================================
+    # GROUP 1: KUBERNETES WORKLOAD & POD HEALTH
+    # ==========================================================================
+    - name: essers-workload-alerts
+      rules:
+        - alert: ServiceZeroReplicasAvailable
+          expr: kube_deployment_status_replicas_available{namespace=~"essers-mapping-.*|monitoring"} == 0 and kube_deployment_spec_replicas{namespace=~"essers-mapping-.*|monitoring"} > 0
+          for: 1m
+          labels:
+            severity: critical
+            category: workloads
+          annotations:
+            summary: "Service uitgevallen: {{ $labels.deployment }} heeft 0 beschikbare replicas"
+            description: "Deployment {{ $labels.namespace }}/{{ $labels.deployment }} heeft geen enkele ready pod."
+            runbook: "Controleer `kubectl describe deployment/{{ $labels.deployment }} -n {{ $labels.namespace }}` en recente pod-logs in Grafana."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: PodCrashLooping
+          expr: max by (cluster, namespace, pod, container) (kube_pod_container_status_waiting_reason{namespace=~"essers-mapping-.*|monitoring", reason="CrashLoopBackOff"}) == 1
+          for: 3m
+          labels:
+            severity: critical
+            category: workloads
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} zit in CrashLoopBackOff"
+            description: "Container {{ $labels.container }} blijft crashen en opnieuw opstarten."
+            runbook: "Open de Loki-logs voor deze pod in Grafana of controleer `kubectl logs -p`."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: PodOOMKilled
+          expr: max by (cluster, namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"essers-mapping-.*|monitoring", reason="OOMKilled"}) == 1 and sum by (cluster, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"essers-mapping-.*|monitoring"}[15m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+            category: workloads
+          annotations:
+            summary: "Container {{ $labels.container }} in {{ $labels.pod }} is OOMKilled"
+            description: "De container overschreed zijn RAM-limiet in namespace {{ $labels.namespace }} en werd door de kernel gestopt."
+            runbook: "Controleer het RAM-verloop in Grafana en verhoog indien nodig de memory limit of onderzoek geheugenlekken."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: PodFrequentRestarts
+          expr: sum by (cluster, namespace, pod) (increase(kube_pod_container_status_restarts_total{namespace=~"essers-mapping-.*|monitoring"}[15m])) > 3
+          for: 2m
+          labels:
+            severity: warning
+            category: workloads
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} herstart herhaaldelijk"
+            description: "Meer dan 3 herstarts in de afgelopen 15 minuten ({{ $value | printf \"%.0f\" }}x)."
+            runbook: "Bekijk de live container-logs in Grafana en controleer liveness/readiness probes."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: PodStuckPending
+          expr: max by (cluster, namespace, pod) (kube_pod_status_phase{namespace=~"essers-mapping-.*|monitoring", phase="Pending"}) == 1
+          for: 5m
+          labels:
+            severity: warning
+            category: workloads
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} blijft Pending"
+            description: "De pod staat langer dan 5 minuten in Pending (mogelijk CPU/RAM-tekort of PVC-binding)."
+            runbook: "Voer `kubectl describe pod {{ $labels.pod }} -n {{ $labels.namespace }}` uit voor scheduling events."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: ContainerNearMemoryLimit
+          expr: |
+            (
+              sum by (cluster, namespace, pod, container) (
+                container_memory_working_set_bytes{namespace=~"essers-mapping-.*|monitoring", container!="", container!="POD"}
+              )
+              /
+              (
+                sum by (cluster, namespace, pod, container) (
+                  container_spec_memory_limit_bytes{namespace=~"essers-mapping-.*|monitoring", container!="", container!="POD"}
+                ) > 0
+              )
+            ) * 100 > 90
+          for: 3m
+          labels:
+            severity: warning
+            category: workloads
+          annotations:
+            summary: "Container {{ $labels.container }} ({{ $labels.pod }}) gebruikt > 90% RAM"
+            description: "Working set memory zit op {{ $value | printf \"%.1f\" }}% van de ingestelde limiet (OOMKill-risico)."
+            runbook: "Controleer het Pod RAM-paneel in Grafana; vergelijk met de MiniPC memory budgetten."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: ContainerHighCpuThrottling
+          expr: |
+            (
+              sum by (cluster, namespace, pod, container) (
+                rate(container_cpu_cfs_throttled_periods_total{namespace=~"essers-mapping-.*|monitoring", container!="", container!="POD"}[5m])
+              )
+              /
+              (
+                sum by (cluster, namespace, pod, container) (
+                  rate(container_cpu_cfs_periods_total{namespace=~"essers-mapping-.*|monitoring", container!="", container!="POD"}[5m])
+                ) > 0
+              )
+            ) * 100 > 50
+          for: 5m
+          labels:
+            severity: warning
+            category: workloads
+          annotations:
+            summary: "Hoge CPU-throttling op {{ $labels.container }} ({{ $labels.pod }})"
+            description: "{{ $value | printf \"%.1f\" }}% van de CPU-periodes wordt afgeremd door de CPU-limiet."
+            runbook: "Controleer het CPU-gebruik in Grafana; verhoog de CPU-limit als dit structureel optreedt."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+    # ==========================================================================
+    # GROUP 2: MAPPING PROPOSALS & AI PIPELINE HEALTH
+    # ==========================================================================
+    - name: essers-proposal-pipeline-alerts
+      rules:
+        - alert: MappingProposalSftpUnreachable
+          expr: min by (cluster, namespace) (essers_proposals_sftp_up) == 0
+          for: 2m
+          labels:
+            severity: critical
+            category: proposals
+          annotations:
+            summary: "Shared SFTP onbereikbaar voor Mapping Proposal"
+            description: "mapping-proposal in {{ $labels.namespace }} kan de proposal-opslag op sftp-shared niet uitlezen."
+            runbook: "Controleer sftp-shared pod status, PVC en NetworkPolicies via het Proposals & AI Pipeline dashboard."
+            dashboard_uid: "essers-proposals-ai-pipeline"
+
+        - alert: MappingProposalAiFailed
+          expr: max by (cluster, namespace) (essers_proposals_failed_total) > 0
+          for: 2m
+          labels:
+            severity: warning
+            category: proposals
+          annotations:
+            summary: "{{ $value | printf \"%.0f\" }} mapping proposal(s) met status Mislukt"
+            description: "Er staan voorstellen met AI-status FAILED op SFTP in {{ $labels.namespace }}."
+            runbook: "Bekijk de mapping-proposal logs in Grafana (filter op ERROR/Gemini) en herstart indien nodig via /proposals/reset of POST /ai-retry."
+            dashboard_uid: "essers-proposals-ai-pipeline"
+
+        - alert: MappingProposalAiStuck
+          expr: max by (cluster, namespace) (essers_proposals_oldest_running_age_seconds) > 900
+          for: 5m
+          labels:
+            severity: warning
+            category: proposals
+          annotations:
+            summary: "AI-voorstel blijft langer dan 15 min op Bezig hangen"
+            description: "Oudste lopende AI-generatie in {{ $labels.namespace }} draait al {{ $value | humanizeDuration }}."
+            runbook: "Controleer Gemini API rate limits en mapping-proposal logs; gebruik eventueel /proposals/reset."
+            dashboard_uid: "essers-proposals-ai-pipeline"
+
+        - alert: MappingProposalUploadErrors
+          expr: sum by (cluster, namespace) (increase(essers_proposal_uploads_total{outcome="error"}[10m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+            category: proposals
+          annotations:
+            summary: "Serverfouten bij XML-upload in {{ $labels.namespace }}"
+            description: "{{ $value | printf \"%.0f\" }} upload(s) faalden met een interne/SFTP-fout in de afgelopen 10 minuten."
+            runbook: "Controleer mapping-proposal logs en SFTP-connectiviteit."
+            dashboard_uid: "essers-proposals-ai-pipeline"
+
+        - alert: MappingConverterAiReviewErrors
+          expr: sum by (cluster, namespace) (increase(essers_converter_ai_reviews_total{decision="FAILED"}[15m])) > 0
+          for: 1m
+          labels:
+            severity: warning
+            category: proposals
+          annotations:
+            summary: "AI-review gefaald in Mapping Converter ({{ $labels.namespace }})"
+            description: "{{ $value | printf \"%.0f\" }} AI-review(s) kon(den) niet voltooid worden in de afgelopen 15 minuten."
+            runbook: "Controleer mapping-converter logs op Gemini- of SFTP-fouten."
+            dashboard_uid: "essers-proposals-ai-pipeline"
+
+    # ==========================================================================
+    # GROUP 2B: RUNTIME INTERFACE PIPELINE & BACKLOG HEALTH
+    # ==========================================================================
+    - name: essers-runtime-pipeline-alerts
+      rules:
+        - alert: RuntimeSftpBacklogHigh
+          expr: max by (cluster, namespace) (runtime_sftp_backlog_files) > 500
+          for: 3m
+          labels:
+            severity: warning
+            category: runtime
+          annotations:
+            summary: "Runtime SFTP-backlog loopt op in {{ $labels.namespace }}"
+            description: "Er staan {{ $value | printf \"%.0f\" }} klant-XML-bestanden te wachten in incoming/ (gebruik max() over replicas)."
+            runbook: "Controleer KEDA ScaledObject / HPA scaling van runtime-backend en SFTP-doorvoer."
+            dashboard_uid: "essers-services-overview"
+
+        - alert: RuntimeSftpBacklogCritical
+          expr: max by (cluster, namespace) (runtime_sftp_backlog_files) > 5000
+          for: 5m
+          labels:
+            severity: critical
+            category: runtime
+          annotations:
+            summary: "Kritieke Runtime SFTP-backlog in {{ $labels.namespace }}"
+            description: "Er staan {{ $value | printf \"%.0f\" }} klant-XML-bestanden in de wachtrij in incoming/."
+            runbook: "Controleer of runtime-backend op maxReplicas zit, inspecteer sftp-runtime I/O en verhoog eventueel worker-capaciteit."
+            dashboard_uid: "essers-services-overview"
+
+        - alert: RuntimeSftpPollerErrors
+          expr: sum by (cluster, namespace) (increase(runtime_poller_errors_total[10m])) > 0
+          for: 2m
+          labels:
+            severity: warning
+            category: runtime
+          annotations:
+            summary: "SFTP-pollfouten in runtime-backend ({{ $labels.namespace }})"
+            description: "{{ $value | printf \"%.0f\" }} poll- of stale-recovery-cycli faalden in de afgelopen 10 minuten."
+            runbook: "Controleer connectiviteit naar sftp-runtime, SFTP_RUNTIME_REMOTE_DIR en SSH host keys in Loki-logs."
+            dashboard_uid: "essers-services-overview"
+
+        - alert: RuntimeSftpStorageErrors
+          expr: sum by (cluster, namespace) (increase(runtime_storage_errors_total[10m])) > 5
+          for: 2m
+          labels:
+            severity: warning
+            category: runtime
+          annotations:
+            summary: "Tijdelijke SFTP-opslagfouten bij runtime-workers ({{ $labels.namespace }})"
+            description: "{{ $value | printf \"%.0f\" }} opslagfouten in de afgelopen 10 minuten; bestanden blijven in processing/ voor herstel."
+            runbook: "Controleer sftp-runtime en sftp-shared logs, CPU/RAM en Longhorn RWX-gezondheid."
+            dashboard_uid: "essers-services-overview"
+
+        - alert: RuntimeFilesFailedHigh
+          expr: sum by (cluster, namespace) (increase(runtime_files_failed_total[15m])) > 10
+          for: 2m
+          labels:
+            severity: warning
+            category: runtime
+          annotations:
+            summary: "Verhoogd aantal gefaalde klantinterfaces in {{ $labels.namespace }}"
+            description: "{{ $value | printf \"%.0f\" }} bestanden werden naar error/ verplaatst in de afgelopen 15 minuten."
+            runbook: "Controleer de .error.txt bestanden in error/ en active mapping packages op sftp-shared."
+            dashboard_uid: "essers-services-overview"
+
+        - alert: RuntimeWorkersSaturated
+          expr: avg by (cluster, namespace) (runtime_workers_active) >= 12 and max by (cluster, namespace) (runtime_sftp_backlog_files) > 50
+          for: 5m
+          labels:
+            severity: warning
+            category: runtime
+          annotations:
+            summary: "Alle runtime-workers verzadigd met openstaande backlog ({{ $labels.namespace }})"
+            description: "Gemiddeld {{ $value | printf \"%.1f\" }} actieve workers per pod terwijl er bestanden in incoming/ wachten."
+            runbook: "Controleer of KEDA opschaalt en of de cluster-capaciteit voldoende is."
+            dashboard_uid: "essers-services-overview"
+
+    # ==========================================================================
+    # GROUP 3: STORAGE, NODES, INGRESS & MONITORING TARGET HEALTH
+    # ==========================================================================
+    - name: essers-infrastructure-alerts
+      rules:
+        - alert: PvcStorageSpaceWarning
+          expr: 100 * (kubelet_volume_stats_used_bytes{namespace=~"essers-mapping-.*|monitoring"} / (kubelet_volume_stats_capacity_bytes{namespace=~"essers-mapping-.*|monitoring"} > 0)) > 75
+          for: 10m
+          labels:
+            severity: warning
+            category: storage
+          annotations:
+            summary: "PVC {{ $labels.persistentvolumeclaim }} is > 75% vol"
+            description: "Volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} gebruikt {{ $value | printf \"%.1f\" }}% van de capaciteit."
+            runbook: "Controleer opslagverbruik op de MiniPC en Prometheus/Loki retentie-instellingen."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: PvcStorageSpaceCritical
+          expr: 100 * (kubelet_volume_stats_used_bytes{namespace=~"essers-mapping-.*|monitoring"} / (kubelet_volume_stats_capacity_bytes{namespace=~"essers-mapping-.*|monitoring"} > 0)) > 85
+          for: 5m
+          labels:
+            severity: critical
+            category: storage
+          annotations:
+            summary: "PVC {{ $labels.persistentvolumeclaim }} is kritiek vol (> 85%)"
+            description: "Volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} gebruikt {{ $value | printf \"%.1f\" }}% (< 15% vrij)."
+            runbook: "Maak ruimte vrij of controleer oude data/backups op SFTP en monitoring-retentie."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: PvcInodesHigh
+          expr: 100 * (kubelet_volume_stats_inodes_used{namespace=~"essers-mapping-.*|monitoring"} / (kubelet_volume_stats_inodes{namespace=~"essers-mapping-.*|monitoring"} > 0)) > 75
+          for: 10m
+          labels:
+            severity: warning
+            category: storage
+          annotations:
+            summary: "PVC {{ $labels.persistentvolumeclaim }} gebruikt > 75% inodes"
+            description: "Volume {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} gebruikt {{ $value | printf \"%.1f\" }}% van de beschikbare inodes (risico op ENOSPC bij grote aantallen kleine XML-bestanden)."
+            runbook: "Controleer het aantal bestanden op sftp-runtime-pvc; vergroot het volume of verplaats oudere processed/YYYY-MM-DD/ mappen naar archiefopslag (zoals S3/MinIO)."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: NodeNotReady
+          expr: kube_node_status_condition{condition="Ready", status="true"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            category: infrastructure
+          annotations:
+            summary: "Kubernetes node {{ $labels.node }} is NotReady"
+            description: "Node {{ $labels.node }} rapporteert geen Ready-status meer sinds 2 minuten."
+            runbook: "Controleer Proxmox VM-status, kubelet en netwerk op de MiniPC."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: NodeHighMemoryUsage
+          expr: 100 * (1 - (node_memory_MemAvailable_bytes / (node_memory_MemTotal_bytes > 0))) > 85
+          for: 5m
+          labels:
+            severity: warning
+            category: infrastructure
+          annotations:
+            summary: "Hoog RAM-gebruik op node {{ $labels.instance }} (> 85%)"
+            description: "MiniPC VM {{ $labels.instance }} gebruikt {{ $value | printf \"%.1f\" }}% van het beschikbare geheugen."
+            runbook: "Inspecteer top-memory pods in het Pod & Cluster dashboard."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: NodeHighDiskUsage
+          expr: 100 * (1 - (node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"} / (node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"} > 0))) > 85
+          for: 10m
+          labels:
+            severity: warning
+            category: infrastructure
+          annotations:
+            summary: "Root-schijf op {{ $labels.instance }} is > 85% vol"
+            description: "Bestandssysteem '/' op {{ $labels.instance }} zit op {{ $value | printf \"%.1f\" }}%."
+            runbook: "Controleer container images (`crictl rmi --prune`), Longhorn-volumes en /var/log."
+            dashboard_uid: "essers-k8s-cluster-overview"
+
+        - alert: IngressHigh5xxErrorRate
+          expr: |
+            (
+              sum by (cluster) (rate(nginx_ingress_controller_requests{status=~"5.*"}[5m]))
+              /
+              (sum by (cluster) (rate(nginx_ingress_controller_requests[5m])) > 0.05)
+            ) * 100 > 5
+          for: 3m
+          labels:
+            severity: critical
+            category: ingress
+          annotations:
+            summary: "Ingress HTTP 5xx foutpercentage boven 5%"
+            description: "{{ $value | printf \"%.1f\" }}% van het Ingress-verkeer geeft HTTP 5xx terug (bij actief verkeer > 0.05 req/s)."
+            runbook: "Controleer ingress-nginx en backend-logs in Grafana."
+            dashboard_uid: "essers-proposals-ai-pipeline"
+
+        - alert: PrometheusTargetDown
+          expr: up{job=~"mapping-proposal|mapping-converter|runtime-backend|version-control-backend|kube-state-metrics|kubelet|ingress-nginx-.*|prometheus|alertmanager"} == 0
+          for: 5m
+          labels:
+            severity: warning
+            category: monitoring
+          annotations:
+            summary: "Prometheus target {{ $labels.job }} ({{ $labels.instance }}) is DOWN"
+            description: "Prometheus kan target {{ $labels.job }} al 5 minuten niet succesvol scrapen."
+            runbook: "Controleer Prometheus Targets UI, ServiceMonitors en Calico NetworkPolicies."
+            dashboard_uid: "essers-k8s-cluster-overview"

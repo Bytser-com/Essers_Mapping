@@ -1,0 +1,402 @@
+"""Approve endpoint for a reviewed mapping proposal (story IT2627T06-185).
+
+POST /approve?company=<customer>&version=v<N>&proposalType=<type>
+    body: {"description": "<what changed, optional, max 200 characters>"}
+
+Sets the proposal to AI_CHECKING_REVIEW ("AI-controle bezig"), stores the
+description, and launches the AI review in the backend.
+
+    400  invalid input (too long description, invalid parameters)
+    404  customer, version, proposal type or metadata not found
+    409  proposal cannot be approved in its current status (e.g. AI review running)
+    502  the shared SFTP storage is not reachable
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from pydantic import BaseModel
+
+from scripts.errors import ProposalConflictError, ProposalNotFoundError, StorageError
+from services.approval import approve_proposal
+from services.metrics import metrics
+from services.proposal_files import METADATA_FILES, ProposalLocation, read_metadata, write_metadata
+from services.statuses import CONVERSION_STATUS_FIELD, REVIEW_STATUS_FIELD, ProposalStatus, StepStatus
+from services.storage import Storage, packages_storage, proposal_storage
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+_VERSION = re.compile(r'^v\d+$', re.IGNORECASE)
+_active_reviews: set[tuple[str, str, str]] = set()
+
+
+class ApproveRequest(BaseModel):
+    description: str = ''
+
+
+def get_proposal_storage() -> Storage:
+    return proposal_storage()
+
+
+def get_packages_storage() -> Storage:
+    return packages_storage()
+
+
+# Documented in the OpenAPI schema (/docs); the frontend shows ``detail`` to the analyst.
+ERROR_RESPONSES: dict[int | str, dict] = {
+    400: {'description': 'Invalid input: too long description, invalid parameters'},
+    404: {'description': 'Customer, version, proposal type or metadata not found'},
+    409: {'description': 'Proposal cannot be approved in its current status (e.g. AI review running)'},
+    422: {'description': 'Proposal rejected by AI review'},
+    502: {'description': 'The shared SFTP storage is not reachable, the AI review could not complete or the conversion failed'},
+}
+
+
+def _update_metadata(storage: Storage, company: str, version: str, proposal_type: str, fields: dict) -> None:
+    """Write a few fields into the proposal's metadata; a failure is only logged."""
+    from services.proposal_files import find_proposal
+
+    try:
+        with storage.session() as s:
+            location = find_proposal(s, company, version, proposal_type)
+            meta = read_metadata(s, location)
+            meta.update(fields)
+            write_metadata(s, location, meta)
+    except Exception as exc:
+        logger.warning('Could not update metadata of %s/%s/%s: %s', company, version, proposal_type, exc)
+
+
+def _convert_and_remove_proposal(
+    storage: Storage,
+    pkg_storage: Storage | None,
+    contents: bytes,
+    company: str,
+    version: str,
+    proposal_type: str,
+) -> bool:
+    """Convert an accepted proposal to a mapping package and remove the proposal.
+
+    Returns False when the conversion fails: the proposal then goes back to the analyst
+    (IN_REVIEW) with conversion_status FAILED, so they see which step went wrong and can
+    approve it again.
+    """
+    from services.packages import DEFAULT_USER, convert_excel_to_package, format_semver
+    from services.proposal_files import delete_proposal_after_conversion, find_proposal
+
+    try:
+        if pkg_storage is None:
+            pkg_storage = get_packages_storage()
+
+        with storage.session() as s:
+            location = find_proposal(s, company, version, proposal_type)
+            meta = read_metadata(s, location)
+            user_created = meta.get('uploadUser') or meta.get('upload_user') or meta.get('createdBy') or DEFAULT_USER
+            package_ver = meta.get('package_version') or format_semver(version)
+
+        _, sftp_path = convert_excel_to_package(
+            pkg_storage,
+            contents,
+            company,
+            version,
+            proposal_type,
+            user_created=user_created,
+            package_version=package_ver,
+        )
+    except Exception as exc:
+        logger.warning('Conversion of %s/%s/%s failed: %s', company, version, proposal_type, exc)
+        _update_metadata(storage, company, version, proposal_type, {
+            'status': ProposalStatus.IN_REVIEW.value,
+            'ai_status': 'FAILED',
+            'conversion_error': str(exc),
+            CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
+        })
+        return False
+
+    logger.info('Proposal %s/%s/%s converted and saved to package: %s', company, version, proposal_type, sftp_path)
+    # The package now holds the mapping; the proposal is removed (conversion succeeded)
+    try:
+        with storage.session() as s:
+            delete_proposal_after_conversion(s, company, version, proposal_type)
+    except Exception as exc:
+        # The package is already saved, so the review and the conversion stay 'Geslaagd'
+        logger.error('Proposal %s/%s/%s was converted, but removing the proposal failed: %s',
+                     company, version, proposal_type, exc)
+        _update_metadata(storage, company, version, proposal_type, {
+            'ai_status': None,
+            'cleanup_error': str(exc),
+            CONVERSION_STATUS_FIELD: StepStatus.SUCCEEDED.value,
+        })
+    return True
+
+
+def trigger_ai_review(
+    storage: Storage,
+    company: str,
+    version: str,
+    proposal_type: str,
+    pkg_storage: Storage | None = None,
+    review_passed: bool = False,
+) -> dict | None:
+    """Download the proposal's Excel file from storage, run the Gemini review,
+    and if accepted by AI, convert the proposal to a mapping package on the packages storage.
+
+    Story IT2627T06-63: keeps review_status and conversion_status up to date. When the
+    conversion fails, the result gets conversion_status FAILED and the proposal stays.
+    With review_passed the AI already accepted this Excel, so only the conversion runs.
+    """
+    from scripts.pipeline import run_review
+    from services.proposal_files import find_proposal, read_metadata, write_metadata
+
+    review_key = (company.strip().lower(), version.strip().lower(), proposal_type.strip().lower())
+    _active_reviews.add(review_key)
+    started = time.monotonic()
+    logger.info('Starting AI review for %s/%s/%s', company, version, proposal_type)
+    try:
+        contents = None
+        with storage.session() as s:
+            location = find_proposal(s, company, version, proposal_type)
+            meta = read_metadata(s, location)
+            filename = meta.get('filename')
+            folder = location.folder
+            if filename and s.exists(f'{folder}/{filename}'):
+                contents = s.read_bytes(f'{folder}/{filename}')
+
+        if contents is None:
+            import sftp_service
+            contents, _ = sftp_service.download_proposal_excel_from_sftp(company, version, proposal_type)
+
+        if review_passed:
+            review_result = {'decision': 'ACCEPTED', 'summary': '', 'findings': []}
+            logger.info('AI review already passed for %s/%s/%s; retrying only the conversion', company, version, proposal_type)
+        else:
+            review_result = run_review(contents)
+        decision = review_result.get('decision', 'ACCEPTED')
+        if not review_passed:
+            logger.info('AI review completed for %s/%s/%s: %s', company, version, proposal_type, decision)
+
+        if decision == 'REJECTED':
+            with storage.session() as s:
+                location = find_proposal(s, company, version, proposal_type)
+                meta = read_metadata(s, location)
+                meta['ai_review'] = review_result
+                meta['status'] = 'RETURNED'
+                meta['ai_status'] = 'FAILED'
+                # Rejected by the AI: the conversion does not start
+                meta[REVIEW_STATUS_FIELD] = StepStatus.FAILED.value
+                meta[CONVERSION_STATUS_FIELD] = StepStatus.NOT_RUN.value
+                write_metadata(s, location, meta)
+        else:
+            _update_metadata(storage, company, version, proposal_type, {
+                REVIEW_STATUS_FIELD: StepStatus.SUCCEEDED.value,
+                CONVERSION_STATUS_FIELD: StepStatus.RUNNING.value,
+            })
+            if not _convert_and_remove_proposal(storage, pkg_storage, contents, company, version, proposal_type):
+                review_result = {**review_result, CONVERSION_STATUS_FIELD: StepStatus.FAILED.value}
+            else:
+                review_result = {**review_result, CONVERSION_STATUS_FIELD: StepStatus.SUCCEEDED.value}
+
+        if not review_passed:
+            metrics.record_ai_review(decision, time.monotonic() - started)
+        return review_result
+
+    except Exception as exc:
+        if not review_passed:
+            metrics.record_ai_review('FAILED', time.monotonic() - started)
+        logger.warning('AI review for %s/%s/%s did not complete: %s', company, version, proposal_type, exc)
+        if review_passed:
+            steps = {REVIEW_STATUS_FIELD: StepStatus.SUCCEEDED.value, CONVERSION_STATUS_FIELD: StepStatus.FAILED.value}
+        else:
+            steps = {REVIEW_STATUS_FIELD: StepStatus.FAILED.value, CONVERSION_STATUS_FIELD: StepStatus.NOT_RUN.value}
+        # Back to the analyst, who can approve it again
+        _update_metadata(storage, company, version, proposal_type, {
+            'status': ProposalStatus.IN_REVIEW.value,
+            'ai_status': 'FAILED',
+            'ai_review_error': str(exc),
+            **steps,
+        })
+        return None
+    finally:
+        _active_reviews.discard(review_key)
+
+
+def find_stuck_proposals(
+    storage: Storage,
+    company: str | None = None,
+    version: str | None = None,
+    proposal_type: str | None = None,
+) -> list[ProposalLocation]:
+    company_filter = company.strip().lower() if company else None
+    version_filter = version.strip().lower() if version else None
+    type_filter = proposal_type.strip().lower() if proposal_type else None
+
+    results: list[ProposalLocation] = []
+    with storage.session() as s:
+        try:
+            customers = s.list_dirs('')
+        except Exception as e:
+            logger.warning('Failed to list root dirs on storage: %s', e)
+            return []
+
+        for cust in customers:
+            if company_filter and cust.lower() != company_filter:
+                continue
+            try:
+                versions = s.list_dirs(cust)
+            except Exception:
+                continue
+            for ver in versions:
+                if not _VERSION.fullmatch(ver):
+                    continue
+                if version_filter and ver.lower() != version_filter:
+                    continue
+                try:
+                    types = s.list_dirs(f'{cust}/{ver}')
+                except Exception:
+                    continue
+                for prop_t in types:
+                    if type_filter and prop_t.lower() != type_filter:
+                        continue
+                    folder = f'{cust}/{ver}/{prop_t}'
+                    meta_path = None
+                    for name in METADATA_FILES:
+                        if s.exists(f'{folder}/{name}'):
+                            meta_path = f'{folder}/{name}'
+                            break
+                    if not meta_path:
+                        continue
+                    try:
+                        meta = json.loads(s.read_text(meta_path))
+                        if not isinstance(meta, dict):
+                            continue
+                    except Exception:
+                        continue
+
+                    # A proposal is stuck in AI review if status is AI_CHECKING_REVIEW
+                    status = meta.get('status')
+                    if status == ProposalStatus.AI_CHECKING_REVIEW.value or status == 'AI_CHECKING_REVIEW':
+                        results.append(ProposalLocation(cust, ver, prop_t, meta_path))
+    return results
+
+
+@router.post('/ai-retry')
+def ai_retry(
+    background_tasks: BackgroundTasks,
+    storage: Annotated[Storage, Depends(get_proposal_storage)],
+    company: Annotated[str | None, Query()] = None,
+    version: Annotated[str | None, Query()] = None,
+    proposal_type: Annotated[str | None, Query(alias='proposalType')] = None,
+) -> dict:
+    """Restart stuck AI reviews for all proposals currently in AI_CHECKING_REVIEW."""
+    stuck_locations = find_stuck_proposals(
+        storage, company=company, version=version, proposal_type=proposal_type
+    )
+    retried = []
+
+    for loc in stuck_locations:
+        key = (loc.customer.lower(), loc.version.lower(), loc.proposal_type.lower())
+        if key in _active_reviews:
+            logger.info('Proposal %s/%s/%s is already actively reviewing; skipping retry enqueue.', loc.customer, loc.version, loc.proposal_type)
+            continue
+
+        try:
+            with storage.session() as s:
+                meta = read_metadata(s, loc)
+                meta['ai_status'] = 'RUNNING'
+                meta.pop('ai_review_error', None)
+                meta.pop('conversion_error', None)
+                # The review runs again from the start
+                meta[REVIEW_STATUS_FIELD] = StepStatus.RUNNING.value
+                meta[CONVERSION_STATUS_FIELD] = StepStatus.NOT_RUN.value
+                write_metadata(s, loc, meta)
+
+            background_tasks.add_task(trigger_ai_review, storage, loc.customer, loc.version, loc.proposal_type)
+            retried.append({
+                'company': loc.customer,
+                'version': loc.version,
+                'proposal_type': loc.proposal_type,
+            })
+            logger.info('Restarted AI review for stuck proposal %s/%s/%s', loc.customer, loc.version, loc.proposal_type)
+        except Exception as e:
+            logger.error('Failed to restart AI review for %s/%s/%s: %s', loc.customer, loc.version, loc.proposal_type, e)
+
+    return {
+        'status': 'ok',
+        'retried_count': len(retried),
+        'retried_proposals': retried,
+    }
+
+
+@router.post('/approve', responses=ERROR_RESPONSES)
+def approve(
+    request: ApproveRequest,
+    storage: Annotated[Storage, Depends(get_proposal_storage)],
+    company: Annotated[str, Query()] = '',
+    version: Annotated[str, Query()] = '',
+    proposal_type: Annotated[str, Query(alias='proposalType')] = '',
+) -> dict:
+    try:
+        result = approve_proposal(storage, company, version, proposal_type, request.description)
+    except ValueError as error:
+        metrics.record_approval('invalid')
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProposalNotFoundError as error:
+        metrics.record_approval('not_found')
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ProposalConflictError as error:
+        metrics.record_approval('conflict')
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except StorageError as error:
+        metrics.record_approval('error')
+        logger.exception('Approving a proposal failed')
+        raise HTTPException(status_code=502, detail='De bestanden zijn tijdelijk niet bereikbaar') from error
+
+    metrics.record_approval('completed')
+    logger.info('Proposal %s/%s/%s approved; running AI review synchronously...', result.company, result.version, result.proposal_type)
+    review_result = trigger_ai_review(
+        storage, result.company, result.version, result.proposal_type, review_passed=result.review_passed)
+
+    if review_result is None:
+        raise HTTPException(
+            status_code=502,
+            detail="De AI-controle kon niet worden voltooid. Het voorstel staat terug op 'In review'; "
+                   'keur het later opnieuw goed.',
+        )
+
+    decision = review_result.get('decision', 'ACCEPTED')
+    if decision == 'REJECTED':
+        summary = review_result.get('summary', 'Het voorstel voldoet niet aan de kwaliteitseisen.')
+        findings = review_result.get('findings', [])
+        findings_str = f" ({'; '.join(findings[:2])})" if findings else ''
+        raise HTTPException(
+            status_code=422,
+            detail=f'Het voorstel is afgekeurd door de AI-controle: {summary}{findings_str}',
+        )
+
+    if review_result.get(CONVERSION_STATUS_FIELD) == StepStatus.FAILED:
+        raise HTTPException(
+            status_code=502,
+            detail='De AI-controle is geslaagd, maar de omzetting naar een mapping package is mislukt. '
+                   "Het voorstel staat terug op 'In review'; keur het opnieuw goed om enkel de omzetting "
+                   'opnieuw te proberen.',
+        )
+
+    return {
+        'status': 'ACCEPTED',
+        'decision': 'ACCEPTED',
+        REVIEW_STATUS_FIELD: StepStatus.SUCCEEDED.value,
+        CONVERSION_STATUS_FIELD: StepStatus.SUCCEEDED.value,
+        'company': result.company,
+        'version': result.version,
+        'proposal_type': result.proposal_type,
+        'approval_description': result.approval_description,
+        'summary': review_result.get('summary', ''),
+        'findings': review_result.get('findings', []),
+        'message': 'Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.',
+    }

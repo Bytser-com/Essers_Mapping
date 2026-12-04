@@ -2,40 +2,59 @@ import { useState, useEffect } from 'react'
 import { useLocation, useInRouterContext } from 'react-router-dom'
 import InterfaceUpload from '../components/InterfaceUpload'
 import ProposalOverview from '../components/ProposalOverview'
-import { uploadInterface } from '../services/uploadService'
-import { useProposalStore } from '../stores/proposalStore'
+import { useProposalStore, type ApprovalMessage } from '../stores/proposalStore'
 import iconSuccess from '../assets/home/icon-success.svg'
+import iconError from '../assets/home/icon-error.svg'
 
-function RouterLocationListener({ onLocationMessage }: { onLocationMessage: (msg: string) => void }) {
+function RouterLocationListener({
+  onLocationDeleteMessage,
+  onLocationApprovalMessage,
+}: {
+  onLocationDeleteMessage: (msg: string) => void
+  onLocationApprovalMessage: (msg: ApprovalMessage) => void
+}) {
   const location = useLocation()
   useEffect(() => {
-    const stateMsg = (location?.state as { deleteSuccessMessage?: string } | null)?.deleteSuccessMessage
-    if (stateMsg) {
-      onLocationMessage(stateMsg)
+    const stateObj = location?.state as {
+      deleteSuccessMessage?: string
+      approvalMessage?: ApprovalMessage
+    } | null
+    if (stateObj?.deleteSuccessMessage) {
+      onLocationDeleteMessage(stateObj.deleteSuccessMessage)
     }
-  }, [location, onLocationMessage])
+    if (stateObj?.approvalMessage) {
+      onLocationApprovalMessage(stateObj.approvalMessage)
+    }
+  }, [location, onLocationDeleteMessage, onLocationApprovalMessage])
   return null
 }
 
 function Home() {
-  // Raised after every successful upload, so the proposals list shows the new proposal
-  const [uploads, setUploads] = useState(0)
-  const storeMessage = useProposalStore((state) => state.deleteSuccessMessage)
+  const storeDeleteMessage = useProposalStore((state) => state.deleteSuccessMessage)
   const clearDeleteSuccessMessage = useProposalStore((state) => state.clearDeleteSuccessMessage)
 
-  const [routerMessage, setRouterMessage] = useState<string | null>(null)
+  const storeApprovalMessage = useProposalStore((state) => state.approvalMessage)
+  const clearApprovalMessage = useProposalStore((state) => state.clearApprovalMessage)
+
+  const [routerDeleteMessage, setRouterDeleteMessage] = useState<string | null>(null)
+  const [routerApprovalMessage, setRouterApprovalMessage] = useState<ApprovalMessage | null>(null)
+
   const inRouter = useInRouterContext()
 
-  const message = storeMessage || routerMessage
+  const deleteMessage = storeDeleteMessage || routerDeleteMessage
+  const approvalBanner = storeApprovalMessage || routerApprovalMessage
 
-  async function upload(customerName: string, files: File[]) {
-    await uploadInterface(customerName, files)
-    setUploads((count) => count + 1)
+  function handleDismissDelete() {
+    clearDeleteSuccessMessage()
+    setRouterDeleteMessage(null)
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState({}, '')
+    }
   }
 
-  function handleDismiss() {
-    clearDeleteSuccessMessage()
-    setRouterMessage(null)
+  function handleDismissApproval() {
+    clearApprovalMessage()
+    setRouterApprovalMessage(null)
     if (typeof window !== 'undefined' && window.history?.replaceState) {
       window.history.replaceState({}, '')
     }
@@ -43,7 +62,12 @@ function Home() {
 
   return (
     <div data-testid="home-page" className="flex flex-col gap-4 px-8 py-7">
-      {inRouter && <RouterLocationListener onLocationMessage={setRouterMessage} />}
+      {inRouter && (
+        <RouterLocationListener
+          onLocationDeleteMessage={setRouterDeleteMessage}
+          onLocationApprovalMessage={setRouterApprovalMessage}
+        />
+      )}
       <div className="flex flex-col gap-[6px]">
         <h1 className="font-['Montserrat',sans-serif] text-[24px] font-bold">Home</h1>
         <p className="text-[13px] text-[#6b6b73]">
@@ -51,7 +75,7 @@ function Home() {
         </p>
       </div>
 
-      {message && (
+      {deleteMessage && (
         <div
           role="status"
           data-testid="delete-success-banner"
@@ -61,12 +85,12 @@ function Home() {
             <img src={iconSuccess} alt="" width={18} height={18} />
             <div className="flex flex-col gap-[2px]">
               <p className="text-[13px] font-semibold">Voorstel succesvol verwijderd.</p>
-              <p className="text-[12px] text-[#6b6b73]">{message}</p>
+              <p className="text-[12px] text-[#6b6b73]">{deleteMessage}</p>
             </div>
           </div>
           <button
             type="button"
-            onClick={handleDismiss}
+            onClick={handleDismissDelete}
             className="cursor-pointer text-xs font-semibold text-[#6b6b73] hover:text-[#1c1c1f] px-2 py-1"
             aria-label="Melding sluiten"
           >
@@ -75,8 +99,39 @@ function Home() {
         </div>
       )}
 
-      <InterfaceUpload onUpload={upload} />
-      <ProposalOverview refreshKey={uploads} />
+      {approvalBanner && (
+        <div
+          role={approvalBanner.type === 'error' ? 'alert' : 'status'}
+          data-testid={approvalBanner.type === 'error' ? 'approval-error-banner' : 'approval-success-banner'}
+          className={`flex items-center justify-between gap-3 rounded-lg border bg-white px-4 py-3 ${
+            approvalBanner.type === 'error' ? 'border-red bg-[#fee2e2]/40' : 'border-[#1c1c1f]'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <img
+              src={approvalBanner.type === 'error' ? iconError : iconSuccess}
+              alt=""
+              width={18}
+              height={18}
+            />
+            <div className="flex flex-col gap-[2px]">
+              <p className="text-[13px] font-semibold text-anthracite">{approvalBanner.title}</p>
+              <p className="text-[12px] text-[#6b6b73]">{approvalBanner.message}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleDismissApproval}
+            className="cursor-pointer text-xs font-semibold text-[#6b6b73] hover:text-[#1c1c1f] px-2 py-1"
+            aria-label="Melding sluiten"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      <InterfaceUpload />
+      <ProposalOverview />
     </div>
   )
 }

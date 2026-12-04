@@ -9,6 +9,12 @@ import {
   type ProposalFileDetailsDto,
 } from "../services/proposalService";
 
+export type ApprovalMessage = {
+  type: "success" | "error";
+  title: string;
+  message: string;
+};
+
 type ProposalState = {
   proposal: Proposal | null;
   loading: boolean;
@@ -17,10 +23,14 @@ type ProposalState = {
   deleteSuccessMessage: string | null;
   setDeleteSuccessMessage: (message: string | null) => void;
   clearDeleteSuccessMessage: () => void;
-  fetchProposal: (company: string) => Promise<void>;
+  approvalMessage: ApprovalMessage | null;
+  setApprovalMessage: (message: ApprovalMessage | null) => void;
+  clearApprovalMessage: () => void;
+  fetchProposal: (company: string, proposalType?: string) => Promise<void>;
+  refreshProposal: (company: string, proposalType?: string) => Promise<void>;
   downloadProposal: (company: string, version: string) => Promise<ProposalFileDetailsDto | null>;
   uploadProposal: (company: string, version: string, file: File) => Promise<boolean>;
-  approveProposal: (company: string, version: string) => Promise<boolean>;
+  approveProposal: (company: string, version: string, description: string) => Promise<boolean>;
   deleteProposal: (company: string, version: string, deleteCheck: string) => Promise<boolean>;
 };
 
@@ -30,24 +40,43 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
   error: null,
   actionError: null,
   deleteSuccessMessage: null,
+  approvalMessage: null,
 
   setDeleteSuccessMessage: (message) => set({ deleteSuccessMessage: message }),
   clearDeleteSuccessMessage: () => set({ deleteSuccessMessage: null }),
+  setApprovalMessage: (message) => set({ approvalMessage: message }),
+  clearApprovalMessage: () => set({ approvalMessage: null }),
 
-  fetchProposal: async (company) => {
+  fetchProposal: async (company, proposalType) => {
     set({ loading: true, error: null });
     try {
-      const proposal = await getProposal(company);
+      const proposal = proposalType
+        ? await getProposal(company, undefined, proposalType)
+        : await getProposal(company);
       set({ proposal: proposal, loading: false });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : "Onbekende fout", loading: false });
     }
   },
 
+  // Reload without the "loading" screen, used while a step is "Bezig". When the proposal
+  // is gone (e.g. converted and removed), the page shows the error instead of the old data.
+  refreshProposal: async (company, proposalType) => {
+    try {
+      const proposal = proposalType
+        ? await getProposal(company, undefined, proposalType)
+        : await getProposal(company);
+      set({ proposal });
+    } catch (err) {
+      set({ proposal: null, error: err instanceof Error ? err.message : "Onbekende fout" });
+    }
+  },
+
   downloadProposal: async (company, version) => {
     set({ actionError: null });
     try {
-      return await getProposalFile(company, version);
+      const proposalType = get().proposal?.proposalType ?? "";
+      return await getProposalFile(company, version, proposalType);
     } catch (err) {
       console.error("Failed to download proposal Excel file:", err);
       set({ actionError: err instanceof Error ? err.message : "Onbekende fout" });
@@ -58,8 +87,13 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
   uploadProposal: async (company, version, file) => {
     set({ actionError: null });
     try {
-      await uploadProposalFile(company, version, file);
-      await get().fetchProposal(company);
+      const proposalType = get().proposal?.proposalType ?? "";
+      await uploadProposalFile(company, version, proposalType, file);
+      if (proposalType) {
+        await get().fetchProposal(company, proposalType);
+      } else {
+        await get().fetchProposal(company);
+      }
       return true;
     } catch (err) {
       set({ actionError: err instanceof Error ? err.message : "Onbekende fout" });
@@ -67,14 +101,30 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
     }
   },
 
-  approveProposal: async (company, version) => {
+  approveProposal: async (company, version, description) => {
     set({ actionError: null });
     try {
-      await approveProposal(company, version);
-      await get().fetchProposal(company);
+      const proposalType = get().proposal?.proposalType ?? "";
+      await approveProposal(company, version, proposalType, description);
+      set({
+        proposal: null,
+        approvalMessage: {
+          type: "success",
+          title: "Voorstel goedgekeurd.",
+          message: "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
+        },
+      });
       return true;
     } catch (err) {
-      set({ actionError: err instanceof Error ? err.message : "Onbekende fout" });
+      const msg = err instanceof Error ? err.message : "Onbekende fout";
+      set({
+        actionError: msg,
+        approvalMessage: {
+          type: "error",
+          title: "Goedkeuren mislukt.",
+          message: msg,
+        },
+      });
       return false;
     }
   },
@@ -82,7 +132,8 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
   deleteProposal: async (company, version, deleteCheck) => {
     set({ actionError: null });
     try {
-      await deleteProposal(company, version, deleteCheck);
+      const proposalType = get().proposal?.proposalType ?? "";
+      await deleteProposal(company, version, proposalType, deleteCheck);
       set({
         proposal: null,
         deleteSuccessMessage: `Voorstel voor ${company} (${version}) is succesvol verwijderd.`,

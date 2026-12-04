@@ -1,6 +1,8 @@
 import type { Proposal } from "../types/proposal";
+import { toStepStatus } from "./stepStatus";
 
 export const VERSION_CONTROL_API = import.meta.env.VITE_VERSION_CONTROL_API || "/api/version-control";
+export const CONVERTER_API = import.meta.env.VITE_CONVERTER_API || "/api/converter";
 
 export type CompanyProposalOverviewDto = {
   company: string;
@@ -9,11 +11,10 @@ export type CompanyProposalOverviewDto = {
   fullPath?: string | null;
   createdDate?: string | null;
   createdBy?: string | null;
-  uploadUser?: string | null;
-  upload_user?: string | null;
   description?: string | null;
   status?: string | null;
   aiStatus?: string | null;
+  proposalType?: string | null;
   mappings?: Proposal["mappings"];
 };
 
@@ -33,12 +34,11 @@ export type ProposalFileDetailsDto = {
 export type ProposalFileDataDto = {
   version: string;
   companyname: string;
+  proposalType?: string | null;
   upload_date?: string | null;
   upload_time?: string | null;
   updated_time?: string | null;
   updated_date?: string | null;
-  upload_user?: string | null;
-  uploadUser?: string | null;
   createdBy?: string | null;
   status?: string | null;
   rows: Array<{
@@ -47,10 +47,18 @@ export type ProposalFileDataDto = {
     score?: string | number | null;
     comment?: string | null;
   }>;
+  ai_review?: {
+    decision?: string;
+    summary?: string;
+    findings?: string[];
+    checked_mappings?: number;
+  } | null;
+  review_status?: string | null;
+  conversion_status?: string | null;
 };
 
-export async function getProposalFileData(company: string, version: string): Promise<ProposalFileDataDto> {
-  const params = new URLSearchParams({ company, version });
+export async function getProposalFileData(company: string, version: string, proposalType: string): Promise<ProposalFileDataDto> {
+  const params = new URLSearchParams({ company, version, proposalType });
   const res = await fetch(`${VERSION_CONTROL_API}/proposals/filedata?${params.toString()}`);
   if (res.status === 502 || res.status === 503) {
     throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
@@ -63,8 +71,14 @@ export async function getProposalFileData(company: string, version: string): Pro
 
 function parseScore(score: string | number | null | undefined): number | null {
   if (score === null || score === undefined || score === '') return null;
-  const num = typeof score === 'number' ? score : parseFloat(String(score).replace('%', '').trim());
+  const num = typeof score === 'number' ? score : Number.parseFloat(String(score).replace(/%/g, '').trim());
   return Number.isFinite(num) ? Math.round(num) : null;
+}
+
+/** Raw status code as the backend writes it, normalised (e.g. "In review" -> "IN_REVIEW"). */
+function normalizeStatusCode(rawStatus?: string | null): string | undefined {
+  if (!rawStatus) return undefined;
+  return rawStatus.trim().toUpperCase().replaceAll(/\s+/g, "_");
 }
 
 function mapStatusLabel(rawStatus?: string | null): string {
@@ -73,16 +87,16 @@ function mapStatusLabel(rawStatus?: string | null): string {
   if (s === "IN_REVIEW" || rawStatus.toLowerCase() === "in review") return "In review";
   if (s === "READY_FOR_REVIEW") return "Klaar om na te kijken";
   if (s === "AI_GENERATING") return "Wordt gegenereerd";
-  if (s === "AI_CHECKING_REVIEW") return "AI controleert";
+  if (s === "AI_CHECKING_REVIEW") return "AI-controle bezig";
   if (s === "RETURNED") return "Teruggestuurd";
   return "Klaar om na te kijken";
 }
 
-export async function getProposal(company: string, version?: string): Promise<Proposal> {
+export async function getProposal(company: string, version?: string, proposalType?: string): Promise<Proposal> {
   // If version is provided, we can directly fetch filedata
-  if (version) {
+  if (version && proposalType) {
     try {
-      const fileData = await getProposalFileData(company, version);
+      const fileData = await getProposalFileData(company, version, proposalType);
       const versionNum = parseInt(String(fileData.version ?? version).replace(/^v/i, ""), 10) || 1;
       const isoUpload = fileData.upload_date
         ? `${fileData.upload_date}T${fileData.upload_time || "00:00:00"}`
@@ -91,7 +105,9 @@ export async function getProposal(company: string, version?: string): Promise<Pr
       const proposal: Proposal = {
         klant: fileData.companyname || company,
         versie: versionNum,
+        
         status: mapStatusLabel(fileData.status),
+        statusCode: normalizeStatusCode(fileData.status),
         geupload: isoUpload,
         mappings: (fileData.rows || []).map((row, index) => ({
           id: `row-${index + 1}`,
@@ -105,8 +121,11 @@ export async function getProposal(company: string, version?: string): Promise<Pr
       if (fileData.upload_time) proposal.uploadTime = fileData.upload_time;
       if (fileData.updated_date) proposal.updatedDate = fileData.updated_date;
       if (fileData.updated_time) proposal.updatedTime = fileData.updated_time;
-      const directUser = fileData.upload_user || fileData.uploadUser || fileData.createdBy;
-      if (directUser) proposal.uploadUser = directUser;
+      if (fileData.createdBy) proposal.createdBy = fileData.createdBy;
+      if (fileData.ai_review) proposal.aiReview = fileData.ai_review;
+      proposal.reviewStatus = toStepStatus(fileData.review_status);
+      proposal.conversionStatus = toStepStatus(fileData.conversion_status);
+      proposal.proposalType = proposalType;
       return proposal;
     } catch (err) {
       // Fallback to overview lookup if filedata specifically fails with non-network error
@@ -117,7 +136,10 @@ export async function getProposal(company: string, version?: string): Promise<Pr
   }
 
   // Fetch overview to find latest version and proposal metadata
-  const res = await fetch(`${VERSION_CONTROL_API}/proposals?company=${encodeURIComponent(company)}`);
+  const overviewUrl = proposalType
+    ? `${VERSION_CONTROL_API}/proposals?company=${encodeURIComponent(company)}&proposalType=${encodeURIComponent(proposalType)}`
+    : `${VERSION_CONTROL_API}/proposals?company=${encodeURIComponent(company)}`;
+  const res = await fetch(overviewUrl);
   if (res.status === 502 || res.status === 503) {
     throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
   }
@@ -136,7 +158,12 @@ export async function getProposal(company: string, version?: string): Promise<Pr
       ? (data as { proposals: CompanyProposalOverviewDto[] }).proposals
       : [data as CompanyProposalOverviewDto];
 
-  const item = items.find((p) => p.company?.toLowerCase() === company.toLowerCase()) || items[0];
+  const item =
+    items.find(
+      (p) =>
+        p.company?.toLowerCase() === company.toLowerCase() &&
+        (!proposalType || p.proposalType?.toLowerCase() === proposalType.toLowerCase()),
+    ) || items[0];
   if (!item) {
     throw new Error(`geen mapping gevonden (status 404)`);
   }
@@ -148,11 +175,13 @@ export async function getProposal(company: string, version?: string): Promise<Pr
       klant: item.company || company,
       versie: versionNum,
       status: mapStatusLabel(item.status),
+      statusCode: normalizeStatusCode(item.status),
       geupload: item.createdDate || new Date().toISOString(),
       mappings: item.mappings,
     };
-    const overviewUser = item.createdBy || item.uploadUser || item.upload_user;
-    if (overviewUser) proposal.uploadUser = overviewUser;
+    const overviewUser = item.createdBy;
+    if (overviewUser) proposal.createdBy = overviewUser;
+    if (item.proposalType) proposal.proposalType = item.proposalType;
     return proposal;
   }
 
@@ -160,7 +189,7 @@ export async function getProposal(company: string, version?: string): Promise<Pr
 
   // Now attempt to load detailed rows and metadata via getProposalFileData
   try {
-    const fileData = await getProposalFileData(item.company || company, resolvedVersion);
+    const fileData = await getProposalFileData(item.company || company, resolvedVersion, item.proposalType ?? "");
     if (!fileData || !Array.isArray(fileData.rows)) {
       throw new Error("Invalid file data");
     }
@@ -173,6 +202,7 @@ export async function getProposal(company: string, version?: string): Promise<Pr
       klant: fileData.companyname || item.company || company,
       versie: versionNum,
       status: mapStatusLabel(fileData.status || item.status),
+      statusCode: normalizeStatusCode(fileData.status || item.status),
       geupload: isoUpload,
       mappings: (fileData.rows || []).map((row, index) => ({
         id: `row-${index + 1}`,
@@ -186,8 +216,12 @@ export async function getProposal(company: string, version?: string): Promise<Pr
     if (fileData.upload_time) proposal.uploadTime = fileData.upload_time;
     if (fileData.updated_date) proposal.updatedDate = fileData.updated_date;
     if (fileData.updated_time) proposal.updatedTime = fileData.updated_time;
-    const user = fileData.upload_user || fileData.uploadUser || item.createdBy || item.uploadUser || item.upload_user;
-    if (user) proposal.uploadUser = user;
+    const user = fileData.createdBy || item.createdBy;
+    if (user) proposal.createdBy = user;
+    if (fileData.ai_review) proposal.aiReview = fileData.ai_review;
+    proposal.reviewStatus = toStepStatus(fileData.review_status);
+    proposal.conversionStatus = toStepStatus(fileData.conversion_status);
+    if (item.proposalType) proposal.proposalType = item.proposalType
     return proposal;
   } catch (err) {
     // If filedata call fails (e.g. backend error or test mock only mocking /proposals), fall back gracefully
@@ -199,17 +233,18 @@ export async function getProposal(company: string, version?: string): Promise<Pr
       klant: item.company || company,
       versie: versionNum,
       status: mapStatusLabel(item.status),
+      statusCode: normalizeStatusCode(item.status),
       geupload: item.createdDate || new Date().toISOString(),
       mappings: item.mappings || [],
     };
-    const fallbackUser = item.createdBy || item.uploadUser || item.upload_user;
-    if (fallbackUser) proposal.uploadUser = fallbackUser;
+    if (item.createdBy) proposal.createdBy = item.createdBy;
+    if (item.proposalType) proposal.proposalType = item.proposalType;
     return proposal;
   }
 }
 
-export async function getProposalFile(company: string, version: string): Promise<ProposalFileDetailsDto> {
-  const params = new URLSearchParams({ company, version });
+export async function getProposalFile(company: string, version: string, proposalType: string): Promise<ProposalFileDetailsDto> {
+  const params = new URLSearchParams({ company, version, proposalType });
   const res = await fetch(`${VERSION_CONTROL_API}/proposals/file?${params.toString()}`);
   if (!res.ok) {
     throw new Error(`Bestand kon niet worden opgehaald (status ${res.status})`);
@@ -217,8 +252,8 @@ export async function getProposalFile(company: string, version: string): Promise
   return res.json();
 }
 
-export async function uploadProposalFile(company: string, version: string, file: File): Promise<void> {
-  const params = new URLSearchParams({ company, version });
+export async function uploadProposalFile(company: string, version: string, proposalType: string, file: File): Promise<void> {
+  const params = new URLSearchParams({ company, version, proposalType });
 
   const res = await fetch(`${VERSION_CONTROL_API}/proposals/file?${params.toString()}`, {
     method: "PUT",
@@ -234,37 +269,39 @@ export async function uploadProposalFile(company: string, version: string, file:
   }
 }
 
-export async function approveProposal(company: string, version: string): Promise<void> {
-  const params = new URLSearchParams({ company, version });
+export async function approveProposal(
+  company: string,
+  version: string,
+  proposalType: string,
+  description: string,
+): Promise<void> {
+  const params = new URLSearchParams({ company, version, proposalType });
 
-  const res = await fetch(`${VERSION_CONTROL_API}/proposals?${params.toString()}`, {
+  const res = await fetch(`${CONVERTER_API}/approve?${params.toString()}`, {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ description }),
   });
-
-  if (res.status === 502 || res.status === 503) {
-    throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
-  }
 
   if (!res.ok) {
     let errorDetail = "";
     try {
       const data = await res.json();
-      errorDetail = data.detail || data.title || "";
+      // FastAPI returns {"detail": "<message>"}; validation errors (422) have a list instead.
+      errorDetail = typeof data?.detail === "string" ? data.detail : data?.title || "";
     } catch {
       // not JSON
     }
-    if (errorDetail) {
-      throw new Error(errorDetail);
+    // A 502 can be a failed conversion (story IT2627T06-63): show the converter's message when there is one
+    if ((res.status === 502 || res.status === 503) && !errorDetail) {
+      throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
     }
-    if (res.status === 501) {
-      throw new Error("Goedkeuren van voorstellen is nog niet geïmplementeerd");
-    }
-    throw new Error(`Voorstel kon niet worden goedgekeurd (status ${res.status})`);
+    throw new Error(errorDetail || `Voorstel kon niet worden goedgekeurd (status ${res.status})`);
   }
 }
 
-export async function deleteProposal(company: string, version: string, deleteCheck: string): Promise<void> {
-  const params = new URLSearchParams({ company, version });
+export async function deleteProposal(company: string, version: string,  proposalType: string, deleteCheck: string): Promise<void> {
+  const params = new URLSearchParams({ company, version, proposalType });
 
   const res = await fetch(`${VERSION_CONTROL_API}/proposals?${params.toString()}`, {
     method: "DELETE",

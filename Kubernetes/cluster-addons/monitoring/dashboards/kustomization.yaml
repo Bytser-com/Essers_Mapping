@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: monitoring
+
+# Pre-packaged ConfigMaps auto-discovered by the Grafana sidecar (grafana_dashboard="1")
+resources:
+  - k8s-cluster-overview-cm.yaml
+  - essers-proposals-ai-pipeline-cm.yaml
+  - essers-services-overview-cm.yaml
+  - essers-pod-logs-cm.yaml

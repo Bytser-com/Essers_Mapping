@@ -1,0 +1,70 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-essers-pod-logs
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: essers-mapping
+  annotations:
+    k8s-sidecar-target-directory: /tmp/dashboards/Essers
+data:
+  essers-pod-logs.json: |
+    {
+      "uid": "essers-pod-logs",
+      "title": "Essers Mapping — Podlogs",
+      "description": "IT2627T06-165: centrale Kubernetes-logs. Kies een omgeving, namespace en pod. De keuzelijsten komen rechtstreeks uit Loki.",
+      "tags": ["essers", "logging", "IT2627T06-165"],
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "10s",
+      "time": {"from": "now-30m", "to": "now"},
+      "timezone": "browser",
+      "templating": {
+        "list": [
+          {
+            "name": "cluster", "label": "Omgeving", "type": "query",
+            "datasource": {"type": "loki", "uid": "loki"},
+            "query": {"type": 1, "label": "cluster", "stream": "{cluster=~\".+\"}", "refId": "LokiVariableQueryEditor-VariableQuery"},
+            "refresh": 2, "sort": 1,
+            "multi": false, "includeAll": false,
+            "current": {"text": "testing", "value": "testing"}
+          },
+          {
+            "name": "namespace", "label": "Namespace", "type": "query",
+            "datasource": {"type": "loki", "uid": "loki"},
+            "query": {"type": 1, "label": "namespace", "stream": "{cluster=~\"$cluster\"}", "refId": "LokiVariableQueryEditor-VariableQuery"},
+            "refresh": 2, "sort": 1,
+            "multi": false, "includeAll": true, "allValue": ".+",
+            "current": {"text": "All", "value": "$__all"}
+          },
+          {
+            "name": "pod", "label": "Pod", "type": "query",
+            "datasource": {"type": "loki", "uid": "loki"},
+            "query": {"type": 1, "label": "pod", "stream": "{cluster=~\"$cluster\", namespace=~\"$namespace\"}", "refId": "LokiVariableQueryEditor-VariableQuery"},
+            "refresh": 2, "sort": 1,
+            "multi": false, "includeAll": true, "allValue": ".+",
+            "current": {"text": "All", "value": "$__all"}
+          },
+          {
+            "name": "search", "label": "Zoektekst", "type": "textbox",
+            "query": "", "current": {"text": "", "value": ""}
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1, "title": "Podlogs — $cluster / $namespace / $pod",
+          "type": "logs",
+          "datasource": {"type": "loki", "uid": "loki"},
+          "gridPos": {"h": 22, "w": 24, "x": 0, "y": 0},
+          "targets": [
+            {"refId": "A", "expr": "{cluster=~\"$cluster\", namespace=~\"$namespace\", pod=~\"$pod\"} |= ${search:doublequote}", "queryType": "range"}
+          ],
+          "options": {
+            "showTime": true, "showLabels": true, "wrapLogMessage": true,
+            "enableLogDetails": true, "sortOrder": "Descending", "dedupStrategy": "none"
+          }
+        }
+      ]
+    }

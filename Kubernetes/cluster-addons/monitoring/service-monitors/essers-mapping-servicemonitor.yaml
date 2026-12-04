@@ -1,0 +1,149 @@
+# ==============================================================================
+# SERVICEMONITOR: ESSERS MAPPING APPLICATION & SFTP METRICS
+# Automatically discovered by Prometheus Operator across namespaces.
+#
+# Targets ONLY services that expose a Prometheus metrics endpoint so Prometheus
+# does not report permanently DOWN 404 scrape targets:
+#   - mapping-proposal        (port 8000, /metrics: proposals by status, AI runs, queue, SFTP)
+#   - mapping-converter       (port 8000, /metrics: approvals, AI review decisions, conversions)
+#   - runtime-backend         (port 8080, /actuator/prometheus: backlog, workers, latency, errors)
+#   - version-control-backend (port 8080, /actuator/prometheus: JVM, HTTP, Actuator metrics)
+#   - sftp-runtime / sftp-shared (port 10000, /metrics: SFTPGo telemetryd connections & I/O)
+#
+# Note:
+#   - frontend (NGINX static proxy) is monitored via kubelet/cAdvisor (CPU, RAM,
+#     Network, Disk), kube-state-metrics (replicas, restarts, readiness), and Loki logs.
+# ==============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: essers-mapping-services
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/part-of: essers-mapping
+spec:
+  namespaceSelector:
+    matchNames:
+      - essers-mapping-testing
+      - essers-mapping-production
+      - essers-mapping-datacenter
+      - essers-mapping
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - mapping-proposal
+          - mapping-converter
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+      relabelings:
+        # Derive `cluster` ("testing" / "production" / "datacenter") from the Kubernetes namespace
+        - sourceLabels: [__meta_kubernetes_namespace]
+          regex: essers-mapping-(testing|production|datacenter)
+          targetLabel: cluster
+          replacement: "$1"
+        - sourceLabels: [__meta_kubernetes_service_label_app_kubernetes_io_name]
+          targetLabel: service
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: essers-mapping-runtime
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/part-of: essers-mapping
+spec:
+  namespaceSelector:
+    matchNames:
+      - essers-mapping-testing
+      - essers-mapping-production
+      - essers-mapping-datacenter
+      - essers-mapping
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runtime-backend
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      # 15s scrape interval gives KEDA responsive backlog visibility during traffic spikes
+      interval: 15s
+      scrapeTimeout: 10s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_namespace]
+          regex: essers-mapping-(testing|production|datacenter)
+          targetLabel: cluster
+          replacement: "$1"
+        - sourceLabels: [__meta_kubernetes_service_label_app_kubernetes_io_name]
+          targetLabel: service
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: essers-mapping-sftp
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/part-of: essers-mapping
+spec:
+  namespaceSelector:
+    matchNames:
+      - essers-mapping-testing
+      - essers-mapping-production
+      - essers-mapping-datacenter
+      - essers-mapping
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - sftp-runtime
+          - sftp-shared
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_namespace]
+          regex: essers-mapping-(testing|production|datacenter)
+          targetLabel: cluster
+          replacement: "$1"
+        - sourceLabels: [__meta_kubernetes_service_label_app_kubernetes_io_name]
+          targetLabel: service
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: essers-mapping-version-control
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/part-of: essers-mapping
+spec:
+  namespaceSelector:
+    matchNames:
+      - essers-mapping-testing
+      - essers-mapping-production
+      - essers-mapping-datacenter
+      - essers-mapping
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: version-control-backend
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      interval: 30s
+      scrapeTimeout: 10s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_namespace]
+          regex: essers-mapping-(testing|production|datacenter)
+          targetLabel: cluster
+          replacement: "$1"
+        - sourceLabels: [__meta_kubernetes_service_label_app_kubernetes_io_name]
+          targetLabel: service

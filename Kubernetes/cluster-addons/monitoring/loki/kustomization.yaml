@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: monitoring
+
+resources:
+  - loki-service.yaml
+  - loki-statefulset.yaml
+
+# A changed configuration rolls out Loki without deleting its stored logs.
+configMapGenerator:
+  - name: loki-config
+    files:
+      - loki.yaml
+
+generatorOptions:
+  labels:
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/part-of: essers-mapping

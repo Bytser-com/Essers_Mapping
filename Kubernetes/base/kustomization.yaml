@@ -12,16 +12,38 @@ configMapGenerator:
     literals:
       - TZ=Europe/Brussels
       - LOG_LEVEL=INFO
+      # AI & LLM Service Configuration (Mapping_Proposal & Mapping_Converter)
+      - GEMINI_MODEL=gemini-3.5-flash-lite
+      - GEMINI_REVIEW_MODEL=gemini-3.5-flash-lite
+      - GEMINI_TIMEOUT_MS=120000
+      - GEMINI_REVIEW_TIMEOUT_SECONDS=60
+      - AI_LIMIT_TARGETS=0
+      - AI_SOURCE_SAMPLES=5
+      - AI_HISTORY_PAIRS=2
+      - AI_BATCH_SIZE=10
+      - GEMINI_MAX_ATTEMPTS=20
+      - AI_RETRY_MAX_ATTEMPTS=3
+      - AI_RETRY_DELAY_SECONDS=30
+      - AI_RETRY_MAX_DELAY_SECONDS=300
       # Shared SFTP Server (In-Between Zone)
       - SFTP_SHARED_HOST=sftp-shared
       - SFTP_SHARED_PORT=22
       - SFTP_SHARED_USER=shareduser
       - SFTP_SHARED_PROPOSALS_DIR=/Proposals
+      - SFTP_SHARED_PACKAGES_DIR=/Packages
       # Runtime SFTP Server (Runtime Zone)
       - SFTP_RUNTIME_HOST=sftp-runtime
       - SFTP_RUNTIME_PORT=22
       - SFTP_RUNTIME_USER=runtimeuser
-      - SFTP_RUNTIME_REMOTE_DIR=/data
+      - SFTP_RUNTIME_REMOTE_DIR=/Clients
+      # Dynamic SSH host keys are generated on PVC until static known_hosts are pinned
+      - SFTP_ALLOW_UNKNOWN_KEYS=true
+      # Runtime poller tuning for high-throughput virtual-thread processing
+      - RUNTIME_WORKER_CONCURRENCY=12
+      - RUNTIME_POLLER_MAX_SCAN_ENTRIES=500
+      - RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW=32
+      - RUNTIME_POLLER_SHUTDOWN_AWAIT_SECONDS=25
+      - SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true
       # Internal Preparation Zone Service URLs
       - MAPPING_CONVERTER_URL=http://mapping-converter:8000
       - MAPPING_PROPOSAL_URL=http://mapping-proposal:8000

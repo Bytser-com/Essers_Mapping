@@ -10,7 +10,9 @@ import { useProposalStore } from '../../stores/proposalStore'
 const PROPOSAL = {
   klant: 'brunos',
   versie: 1,
-  status: 'Klaar om na te kijken',
+  proposalType: 'inbound',
+  status: 'In review',
+  statusCode: 'IN_REVIEW',
   geupload: '2026-10-30T10:00:00',
   mappings: [{ id: 'MP-001', bronveld: 'Klant/Nummer', doelveld: 'Klantnummer', zekerheid: 92, opmerking: '' }],
 }
@@ -43,7 +45,7 @@ describe('ProposalPage integration', () => {
     renderPage()
 
     // Assert
-    expect(await screen.findByText('brunos · v1')).toBeInTheDocument()
+    expect(await screen.findByText('brunos · v1 · inbound')).toBeInTheDocument()
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/proposals?company=brunos'))
   })
 
@@ -71,52 +73,32 @@ describe('ProposalPage integration', () => {
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/proposals?company=brunos'))
   })
 
-  it('displays the 501 error alert banner when clicking Goedkeuren', async () => {
+  it('sends the approval to the converter and shows a 409 as an alert banner', async () => {
     // Arrange
-    const problemDetail = {
-      type: 'about:blank',
-      title: 'Not Implemented',
-      status: 501,
-      detail: "Approving proposal for company 'brunos' and version 'v1' is not implemented yet",
-      company: 'brunos',
-      version: 'v1',
-    }
-
+    const detail = 'De AI-controle is al bezig; dit voorstel kan niet opnieuw goedgekeurd worden'
     const fetchMock = vi.fn().mockImplementation((url, options) => {
       if (options?.method === 'POST') {
-        return Promise.resolve({
-          ok: false,
-          status: 501,
-          json: async () => problemDetail,
-        })
+        return Promise.resolve({ ok: false, status: 409, json: async () => ({ detail }) })
       }
-      return Promise.resolve({
-        ok: true,
-        status: 200,
-        json: async () => PROPOSAL,
-      })
+      return Promise.resolve({ ok: true, status: 200, json: async () => PROPOSAL })
     })
     vi.stubGlobal('fetch', fetchMock)
 
     // Act
     renderPage()
-    expect(await screen.findByText('brunos · v1')).toBeInTheDocument()
-
-    const button = screen.getByRole('button', { name: 'Goedkeuren' })
-    await userEvent.click(button)
+    expect(await screen.findByText('brunos · v1 · inbound')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Goedkeuren' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Bevestigen' }))
 
     // Assert
-    await waitFor(() => {
-      const alert = screen.getByRole('alert')
-      expect(alert).toBeInTheDocument()
-      expect(alert).toHaveTextContent(
-        "Approving proposal for company 'brunos' and version 'v1' is not implemented yet"
-      )
-    })
-
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(detail))
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/proposals?company=brunos&version=v1'),
-      { method: 'POST' }
+      expect.stringContaining('/api/converter/approve?company=brunos&version=v1&proposalType=inbound'),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: 'Eerste versie voor brunos' }),
+      }
     )
   })
 
@@ -139,7 +121,7 @@ describe('ProposalPage integration', () => {
 
     // Act
     renderPage()
-    expect(await screen.findByText('brunos · v1')).toBeInTheDocument()
+    expect(await screen.findByText('brunos · v1 · inbound')).toBeInTheDocument()
 
     // Click delete button to open modal
     await userEvent.click(screen.getByRole('button', { name: 'Verwijderen' }))
@@ -155,7 +137,7 @@ describe('ProposalPage integration', () => {
     // Assert
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining('/proposals?company=brunos&version=v1'),
+        expect.stringContaining('/proposals?company=brunos&version=v1&proposalType=inbound'),
         {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
@@ -198,7 +180,7 @@ describe('ProposalPage integration', () => {
 
     // Act
     renderPage()
-    expect(await screen.findByText('brunos · v1')).toBeInTheDocument()
+    expect(await screen.findByText('brunos · v1 · inbound')).toBeInTheDocument()
 
     // Click delete button to open modal
     await userEvent.click(screen.getByRole('button', { name: 'Verwijderen' }))

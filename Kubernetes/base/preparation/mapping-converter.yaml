@@ -47,6 +47,15 @@ spec:
         essers.io/sftp-shared-access: "true"
     spec:
       serviceAccountName: mapping-converter-sa
+      terminationGracePeriodSeconds: 45
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: mapping-converter
+              essers.io/zone: preparation
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -68,6 +77,11 @@ spec:
           env:
             - name: SERVICE_NAME
               value: "mapping-converter"
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gemini-api
+                  key: GEMINI_API_KEY
             - name: SFTP_SHARED_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -91,20 +105,26 @@ spec:
               cpu: 500m
               memory: 512Mi
           startupProbe:
-            tcpSocket:
+            httpGet:
+              path: /health
               port: http
             failureThreshold: 30
             periodSeconds: 5
+            timeoutSeconds: 3
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /health
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 3
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /health
               port: http
             initialDelaySeconds: 15
             periodSeconds: 20
+            timeoutSeconds: 3
           volumeMounts:
             - name: tmp-dir
               mountPath: /tmp

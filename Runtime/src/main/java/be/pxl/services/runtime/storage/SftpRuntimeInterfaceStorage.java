@@ -1,0 +1,461 @@
+package be.pxl.services.runtime.storage;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.apache.sshd.sftp.client.SftpClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.integration.file.remote.session.Session;
+import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
+import org.springframework.stereotype.Service;
+
+import be.pxl.services.runtime.config.RuntimePollerProperties;
+import be.pxl.services.runtime.config.RuntimeSftpConfig;
+import be.pxl.services.runtime.config.RuntimeSftpProperties;
+import be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode;
+import be.pxl.services.runtime.domain.ClaimedInterface;
+import be.pxl.services.runtime.domain.IncomingInterface;
+import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
+import be.pxl.services.runtime.exception.RuntimeStorageException;
+
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.ERROR_DIR;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.ERROR_NOTE_SUFFIX;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.PROCESSED_DIR;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.PROCESSING_DIR;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildClaimedFilename;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildConvertedTempFilename;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildErrorNote;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isMissingFileError;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isSafeSegment;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.joinPath;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.normalizeRoot;
+
+/**
+ * SFTP-backed implementation of {@link RuntimeInterfaceStorage} using atomic SFTP rename
+ * claims for multi-instance safety across Kubernetes replicas.
+ *
+ * <p>Layout under {@code sftp.runtime.remote-dir}:
+ * {@code /Clients/<customer>/<messageType>/{incoming,processing,processed,error}/}
+ */
+@Service
+public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(SftpRuntimeInterfaceStorage.class);
+    private static final String CLAIMED_REQUIRED_MESSAGE = "claimed must not be null";
+    static final int MAX_BACKLOG_OBSERVATION_COUNT = SftpIncomingScanner.MAX_BACKLOG_OBSERVATION_COUNT;
+    private static final DateTimeFormatter UTC_DATE_PARTITION =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
+
+    private final SftpRemoteFileTemplate sftpTemplate;
+    private final String clientsRoot;
+    private final long maxFileSizeBytes;
+    private final ProcessedMode processedMode;
+    private final Clock clock;
+    private final AtomicBoolean warnedDeleteModeDelivery = new AtomicBoolean(false);
+    private final SftpDirectoryOperations directoryOps;
+    private final SftpIncomingScanner incomingScanner;
+    private final SftpStaleClaimRecovery staleRecovery;
+
+    @Autowired
+    public SftpRuntimeInterfaceStorage(
+            @Qualifier(RuntimeSftpConfig.RUNTIME_SFTP_TEMPLATE) SftpRemoteFileTemplate sftpTemplate,
+            RuntimeSftpProperties sftpProperties,
+            RuntimePollerProperties pollerProperties,
+            Clock clock
+    ) {
+        this(sftpTemplate, sftpProperties.remoteDir(), sftpProperties.maxFileSizeBytes(),
+                pollerProperties.maxScanEntries(), sftpProperties.processedMode(), clock);
+    }
+
+    public SftpRuntimeInterfaceStorage(
+            SftpRemoteFileTemplate sftpTemplate,
+            RuntimeSftpProperties sftpProperties,
+            Clock clock
+    ) {
+        this(sftpTemplate, sftpProperties.remoteDir(), sftpProperties.maxFileSizeBytes(),
+                RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES, sftpProperties.processedMode(), clock);
+    }
+
+    SftpRuntimeInterfaceStorage(
+            SftpRemoteFileTemplate sftpTemplate,
+            String clientsRoot,
+            long maxFileSizeBytes,
+            Clock clock
+    ) {
+        this(sftpTemplate, clientsRoot, maxFileSizeBytes,
+                RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES, ProcessedMode.FLAT, clock);
+    }
+
+    SftpRuntimeInterfaceStorage(
+            SftpRemoteFileTemplate sftpTemplate,
+            String clientsRoot,
+            long maxFileSizeBytes,
+            int maxScanEntries,
+            Clock clock
+    ) {
+        this(sftpTemplate, clientsRoot, maxFileSizeBytes, maxScanEntries, ProcessedMode.FLAT, clock);
+    }
+
+    SftpRuntimeInterfaceStorage(
+            SftpRemoteFileTemplate sftpTemplate,
+            String clientsRoot,
+            long maxFileSizeBytes,
+            int maxScanEntries,
+            boolean partitionProcessedByDate,
+            Clock clock
+    ) {
+        this(sftpTemplate, clientsRoot, maxFileSizeBytes, maxScanEntries,
+                partitionProcessedByDate ? ProcessedMode.DATE_PARTITIONED : ProcessedMode.FLAT, clock);
+    }
+
+    SftpRuntimeInterfaceStorage(
+            SftpRemoteFileTemplate sftpTemplate,
+            String clientsRoot,
+            long maxFileSizeBytes,
+            int maxScanEntries,
+            ProcessedMode processedMode,
+            Clock clock
+    ) {
+        this.sftpTemplate = sftpTemplate;
+        this.clientsRoot = normalizeRoot(clientsRoot);
+        this.maxFileSizeBytes = maxFileSizeBytes > 0
+                ? maxFileSizeBytes
+                : RuntimeSftpProperties.DEFAULT_MAX_FILE_SIZE_BYTES;
+        int effectiveMaxScanEntries = maxScanEntries > 0
+                ? maxScanEntries
+                : RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES;
+        this.processedMode = processedMode != null ? processedMode : ProcessedMode.FLAT;
+        this.clock = clock;
+        this.directoryOps = new SftpDirectoryOperations(this.clientsRoot, clock);
+        this.incomingScanner = new SftpIncomingScanner(this.directoryOps, this.clientsRoot, effectiveMaxScanEntries);
+        this.staleRecovery = new SftpStaleClaimRecovery(this.directoryOps, this.clientsRoot, effectiveMaxScanEntries);
+    }
+
+    @Override
+    public int lastObservedBacklogCount() {
+        return incomingScanner.lastObservedBacklogCount();
+    }
+
+    @Override
+    public List<IncomingInterface> listReadyIncoming(Duration minFileAge) {
+        Duration effectiveAge = (minFileAge == null || minFileAge.isNegative()) ? Duration.ZERO : minFileAge;
+        Instant cutoff = clock.instant().minus(effectiveAge);
+        try {
+            List<IncomingInterface> result = SftpSessionRetrySupport.executeWithRetry(
+                    sftpTemplate, session -> incomingScanner.scanIncoming(session, cutoff));
+            return result != null ? result : List.of();
+        } catch (Exception ex) {
+            throw new RuntimeStorageException("Failed to list incoming interfaces under " + clientsRoot, ex);
+        }
+    }
+
+    @Override
+    public Optional<ClaimedInterface> tryClaim(IncomingInterface candidate, String instanceId) {
+        Objects.requireNonNull(candidate, "candidate must not be null");
+        String processingDir = joinPath(candidate.baseDir(), PROCESSING_DIR);
+        String claimedPath = joinPath(
+                processingDir, buildClaimedFilename(candidate.filename(), clock.instant()));
+        try {
+            boolean claimed = Boolean.TRUE.equals(
+                    SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+                        return directoryOps.renameClaimIntoEnsuredDirectory(
+                                session, candidate.remotePath(), processingDir, claimedPath);
+                    }));
+            return claimed
+                    ? Optional.of(new ClaimedInterface(
+                            candidate.customer(), candidate.messageType(), candidate.filename(),
+                            candidate.baseDir(), claimedPath))
+                    : Optional.empty();
+        } catch (Exception ex) {
+            throw new RuntimeStorageException("Failed to claim incoming interface " + candidate.remotePath(), ex);
+        }
+    }
+
+    @Override
+    public byte[] readBytes(ClaimedInterface claimed) {
+        Objects.requireNonNull(claimed, CLAIMED_REQUIRED_MESSAGE);
+        try {
+            byte[] bytes = SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+                int initialCapacity = verifyRemoteSizeWithinLimit(session, claimed);
+                BoundedByteArrayOutputStream output =
+                        new BoundedByteArrayOutputStream(initialCapacity, maxFileSizeBytes, claimed.filename());
+                session.read(claimed.claimedPath(), output);
+                return output.toExactByteArray();
+            });
+            return bytes != null ? bytes : new byte[0];
+        } catch (Exception ex) {
+            InterfacePayloadTooLargeException tooLarge = findPayloadTooLarge(ex);
+            if (tooLarge != null) {
+                throw tooLarge;
+            }
+            throw new RuntimeStorageException("Failed to read claimed interface " + claimed.claimedPath(), ex);
+        }
+    }
+
+    @Override
+    public void moveToProcessed(ClaimedInterface claimed) {
+        Objects.requireNonNull(claimed, CLAIMED_REQUIRED_MESSAGE);
+        if (processedMode == ProcessedMode.DELETE) {
+            deleteClaimed(claimed);
+            return;
+        }
+        String processedRoot = joinPath(claimed.baseDir(), PROCESSED_DIR);
+        boolean partitioned = (processedMode == ProcessedMode.DATE_PARTITIONED);
+        String targetDir = resolveProcessedTargetDir(processedRoot, partitioned);
+        try {
+            SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+                directoryOps.renameIntoEnsuredDirectory(
+                        session, claimed.claimedPath(), partitioned ? processedRoot : null,
+                        targetDir, claimed.filename());
+                return null;
+            });
+        } catch (Exception ex) {
+            throw new RuntimeStorageException("Failed to move " + claimed.claimedPath() + " to processed/", ex);
+        }
+    }
+
+    @Override
+    public String deliverConvertedToProcessed(ClaimedInterface claimed, byte[] convertedXml) {
+        Objects.requireNonNull(claimed, CLAIMED_REQUIRED_MESSAGE);
+        if (convertedXml == null || convertedXml.length == 0) {
+            throw new IllegalArgumentException(
+                    "Converted XML payload must not be empty for file: " + claimed.filename());
+        }
+        if (!isSafeSegment(claimed.filename())) {
+            throw new IllegalArgumentException(
+                    "Unsafe filename for converted delivery: " + claimed.filename());
+        }
+        if (processedMode == ProcessedMode.DELETE && warnedDeleteModeDelivery.compareAndSet(false, true)) {
+            LOGGER.warn("SFTP_RUNTIME_PROCESSED_MODE=DELETE is ignored for converted XML delivery; "
+                    + "writing converted files to flat processed/ so output is never discarded");
+        }
+
+        String processedRoot = joinPath(claimed.baseDir(), PROCESSED_DIR);
+        boolean partitioned = (processedMode == ProcessedMode.DATE_PARTITIONED);
+        String targetDir = resolveProcessedTargetDir(processedRoot, partitioned);
+        String processingDir = joinPath(claimed.baseDir(), PROCESSING_DIR);
+
+        AtomicBoolean retryClaimRemoval = new AtomicBoolean(false);
+        String deliveredPath;
+        try {
+            deliveredPath = SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+                retryClaimRemoval.set(false);
+                String tempPath = joinPath(
+                        processingDir, buildConvertedTempFilename(claimed.filename(), clock.instant()));
+                Optional<String> destination;
+                try {
+                    directoryOps.writeIntoEnsuredDirectory(session, processingDir, tempPath, convertedXml);
+                    destination = directoryOps.renameIntoEnsuredDirectory(
+                            session, tempPath, partitioned ? processedRoot : null, targetDir, claimed.filename());
+                } catch (IOException | RuntimeException ex) {
+                    directoryOps.removeBestEffort(session, tempPath, ex);
+                    throw ex;
+                }
+                if (destination.isEmpty()) {
+                    directoryOps.removeBestEffort(session, tempPath, null);
+                    throw new IOException("Converted temp file disappeared before rename into " + targetDir);
+                }
+                boolean needsFreshSessionRetry = directoryOps.removeClaimedBestEffort(
+                        session, claimed.claimedPath(), destination.get());
+                retryClaimRemoval.set(needsFreshSessionRetry);
+                return destination.get();
+            });
+        } catch (Exception ex) {
+            throw new RuntimeStorageException(
+                    "Failed to deliver converted XML for " + claimed.claimedPath() + " to processed/", ex);
+        }
+
+        if (retryClaimRemoval.get()) {
+            removeClaimedOnFreshSessionBestEffort(claimed.claimedPath(), deliveredPath);
+        }
+        return deliveredPath;
+    }
+
+    @Override
+    public void moveToError(ClaimedInterface claimed, String reason) {
+        Objects.requireNonNull(claimed, CLAIMED_REQUIRED_MESSAGE);
+        String errorDir = joinPath(claimed.baseDir(), ERROR_DIR);
+        try {
+            SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+                Optional<String> destination = directoryOps.renameIntoEnsuredDirectory(
+                        session, claimed.claimedPath(), null, errorDir, claimed.filename());
+                destination.ifPresent(dest -> writeErrorNoteBestEffort(session, claimed, reason, dest));
+                return null;
+            });
+        } catch (Exception ex) {
+            throw new RuntimeStorageException("Failed to move " + claimed.claimedPath() + " to error/", ex);
+        }
+    }
+
+    @Override
+    public int recoverStaleClaims(Duration maxAge) {
+        if (maxAge == null || maxAge.isNegative() || maxAge.isZero()) {
+            throw new IllegalArgumentException("maxAge must be positive");
+        }
+        Instant staleCutoff = clock.instant().minus(maxAge);
+        try {
+            Integer recovered = SftpSessionRetrySupport.executeWithRetry(
+                    sftpTemplate, session -> staleRecovery.scanAndRecoverStale(session, staleCutoff));
+            return recovered != null ? recovered : 0;
+        } catch (Exception ex) {
+            throw new RuntimeStorageException("Failed to recover stale claims under " + clientsRoot, ex);
+        }
+    }
+
+    private String resolveProcessedTargetDir(String processedRoot, boolean partitioned) {
+        return partitioned
+                ? joinPath(processedRoot, UTC_DATE_PARTITION.format(clock.instant()))
+                : processedRoot;
+    }
+
+    private void deleteClaimed(ClaimedInterface claimed) {
+        try {
+            SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+                try {
+                    session.remove(claimed.claimedPath());
+                } catch (IOException ex) {
+                    if (!isMissingFileError(ex)) {
+                        throw ex;
+                    }
+                    LOGGER.debug("Claimed file {} was already removed", claimed.claimedPath());
+                }
+                return null;
+            });
+        } catch (Exception ex) {
+            throw new RuntimeStorageException("Failed to delete processed interface " + claimed.claimedPath(), ex);
+        }
+    }
+
+    private int verifyRemoteSizeWithinLimit(Session<SftpClient.DirEntry> session, ClaimedInterface claimed)
+            throws IOException {
+        if (session.getClientInstance() instanceof SftpClient sftpClient) {
+            SftpClient.Attributes attrs = sftpClient.stat(claimed.claimedPath());
+            if (attrs != null) {
+                long size = attrs.getSize();
+                if (size > maxFileSizeBytes) {
+                    throw payloadTooLarge(claimed.filename(), maxFileSizeBytes);
+                }
+                if (size >= 0 && size <= Integer.MAX_VALUE) {
+                    return (int) size;
+                }
+            }
+        }
+        return 8_192;
+    }
+
+    private void removeClaimedOnFreshSessionBestEffort(String claimedPath, String deliveredPath) {
+        try {
+            sftpTemplate.execute(session -> {
+                try {
+                    session.remove(claimedPath);
+                } catch (IOException | RuntimeException ex) {
+                    if (isMissingFileError(ex)) {
+                        return null;
+                    }
+                    if (SftpSessionRetrySupport.isRecoverableTransportError(ex)) {
+                        session.dirty();
+                    }
+                    LOGGER.warn("Delivered converted XML to {} but failed to remove original claim {} on retry: {}",
+                            deliveredPath, claimedPath, ex.getMessage());
+                }
+                return null;
+            });
+        } catch (RuntimeException ex) {
+            LOGGER.warn("Delivered converted XML to {} but failed to obtain fresh SFTP session to remove original claim {}: {}",
+                    deliveredPath, claimedPath, ex.getMessage());
+        }
+    }
+
+    private void writeErrorNoteBestEffort(
+            Session<SftpClient.DirEntry> session,
+            ClaimedInterface claimed,
+            String reason,
+            String destination
+    ) {
+        try {
+            byte[] noteBytes = buildErrorNote(claimed, reason, clock.instant()).getBytes(StandardCharsets.UTF_8);
+            session.write(new ByteArrayInputStream(noteBytes), destination + ERROR_NOTE_SUFFIX);
+        } catch (IOException | RuntimeException noteEx) {
+            if (SftpSessionRetrySupport.isRecoverableTransportError(noteEx)) {
+                session.dirty();
+            }
+            LOGGER.warn("Moved {} to {} in error/, but failed to write companion error note: {}",
+                    claimed.claimedPath(), destination, noteEx.getMessage());
+        }
+    }
+
+    private static InterfacePayloadTooLargeException payloadTooLarge(String filename, long maxBytes) {
+        return new InterfacePayloadTooLargeException(
+                "Interface file '" + filename + "' exceeds maximum allowed size of " + maxBytes + " bytes");
+    }
+
+    private static InterfacePayloadTooLargeException findPayloadTooLarge(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof InterfacePayloadTooLargeException tooLarge) {
+                return tooLarge;
+            }
+            current = current.getCause();
+        }
+        return null;
+    }
+
+    /**
+     * In-memory stream that enforces {@code maxBytes} before buffering to prevent OOM crash loops
+     * and avoids a second full array allocation when pre-sized from SFTP {@code stat()}.
+     */
+    private static final class BoundedByteArrayOutputStream extends ByteArrayOutputStream {
+
+        private final long maxBytes;
+        private final String filename;
+        private long written;
+
+        BoundedByteArrayOutputStream(int initialCapacity, long maxBytes, String filename) {
+            super(Math.max(0, initialCapacity));
+            this.maxBytes = maxBytes;
+            this.filename = filename;
+        }
+
+        @Override
+        public synchronized void write(int b) {
+            checkLimit(1);
+            super.write(b);
+            written++;
+        }
+
+        @Override
+        public synchronized void write(byte[] b, int off, int len) {
+            Objects.checkFromIndexSize(off, len, b.length);
+            checkLimit(len);
+            super.write(b, off, len);
+            written += len;
+        }
+
+        synchronized byte[] toExactByteArray() {
+            if (count == buf.length) {
+                return buf;
+            }
+            return super.toByteArray();
+        }
+
+        private void checkLimit(int incomingBytes) {
+            if (incomingBytes > maxBytes - written) {
+                throw payloadTooLarge(filename, maxBytes);
+            }
+        }
+    }
+}

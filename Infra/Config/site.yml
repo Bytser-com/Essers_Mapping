@@ -16,3 +16,10 @@
     - runner
     - cicd
     - github_runner
+
+- name: Stage 4 - Virtual Machine Host Telemetry (Node Exporter & Alloy)
+  ansible.builtin.import_playbook: playbooks/monitoring.yml
+  tags:
+    - node_monitoring
+    - alloy
+    - node_exporter

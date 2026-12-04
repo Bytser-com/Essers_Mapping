@@ -54,6 +54,12 @@ pushes compare the previous commit with the new head.
 
 Test reports are uploaded even when a check fails, if any were generated. Reports
 are retained for 14 days; successful build artifacts are retained for 7 days.
+Independent CI checks continue after another check fails, provided their own
+prerequisites succeeded and the run was not cancelled. For example, Python tests
+still run after lint failures, and dependency audits still run after test or
+container failures. Container health checks require a successful image build;
+frontend browser and container checks require the production bundle. Failures
+still fail the service CI gate and block CD; they are not ignored.
 Frontend browser tests use Vite preview to serve the production build. A separate
 container smoke test checks Nginx health and SPA fallback. No CI test deploys to
 the Kubernetes environment.
@@ -117,31 +123,33 @@ pull request waiting for a status indefinitely.
 
 Coverage reports are generated and uploaded for implemented services. Service
 workflows need no Sonar secrets and do not impose a separate coverage percentage.
-The SonarQube workflow blocks on hosted quality-gate failures except new-code
+The SonarQube workflow blocks on server quality-gate failures except new-code
 coverage, which produces a GitHub Actions warning.
 
 The team's minimum is **70% overall coverage**. Sonar's built-in gate separately
 requires **80% coverage on new code**; these are different requirements.
 Sonar's `Coverage` combines line and condition coverage, so use overall `Coverage`,
 not only `Line coverage`, to assess the team target. No numerical threshold is
-configured in this repository. A hosted gate enforcing 70% overall coverage
-requires a [custom quality gate](https://docs.sonarsource.com/sonarqube-cloud/standards/managing-quality-gates/managing-custom-quality-gates),
-available on Team and Enterprise plans. The hosted gate is unchanged and can
+configured in this repository. Community Build supports custom quality gates;
+a gate enforcing 70% overall coverage can be configured on the server. This
+migration does not change the gate or the workflow's advisory coverage policy. The server gate can
 remain red when this workflow passes due to advisory new-code coverage.
 The 70% overall target is a team requirement, not an automated threshold here.
 
-### Hosted SonarQube and local feature work
+### Self-hosted SonarQube and local feature work
 
 [SonarQube](./sonarqube.yml) runs one combined analysis after each push to
 `Development`, including a merged feature PR. It can also be started manually
 with `Development` selected. It does not scan PRs or release branches.
 
-The shared project key defaults to `Bytser-com_Essers_Mapping`; organization
-defaults to `bytser-com`. Repository variables `SONAR_HOST_URL`,
-`SONAR_PROJECT_KEY`, and optional `SONAR_ORGANIZATION` override these settings.
-The repository secret `SONAR_TOKEN` is required. Configure `Development` as the
-project's main branch in SonarQube Cloud and disable automatic analysis when
-using this CI-based analysis.
+The server is available at `https://sonar-essers.shystack.com` through Cloudflare
+Tunnel. Set repository variable `SONAR_HOST_URL` to that URL; there is no implicit
+SonarCloud fallback. Set `SONAR_PROJECT_KEY` to the key created on this server
+(default: `Bytser-com_Essers_Mapping`). Replace repository secret `SONAR_TOKEN`
+with a project analysis token generated on this instance. A SonarCloud token
+cannot authenticate to this server, and `SONAR_ORGANIZATION` is no longer used.
+Configure `Development` as the project's main branch. See the
+[setup guide](../../docs/SONARQUBE_SETUP.md) for project creation and the first run.
 
 The workflow pins and caches the signature-verified SonarScanner CLI. The cache
 is saved even when analysis fails its quality gate, so repeated scans can reuse
@@ -150,14 +158,16 @@ command to 30 seconds plus a 5-second termination grace period. This lets the
 official action try its fallback keyserver instead of waiting for many minutes.
 Signature verification is required; installation fails if it cannot be verified.
 
-The [Free plan](https://docs.sonarsource.com/sonarqube-cloud/administering-sonarcloud/managing-subscription/subscription-plans)
-supports the main-branch setup within its private-code and user limits. This
-repository already uses one shared project, so independent service scans must
-not publish partial results to that same key.
+[Community Build](https://docs.sonarsource.com/sonarqube-community-build/feature-comparison-table)
+supports main-branch analysis, but does not provide native pull-request analysis.
+This repository uses one shared project, so independent service scans must not
+publish partial results to that same key.
 
 The scan generates a complete coverage snapshot by rerunning the coverage tests
 for every implemented service at the same commit, including unchanged services.
-It imports Vitest LCOV, merged JaCoCo XML and pytest coverage XML using
+It includes Frontend, Runtime, Version_Control, Mapping_Proposal and
+Mapping_Converter. It imports Vitest LCOV, merged JaCoCo XML from both Java
+services and pytest coverage XML using
 [sonar-project.properties](../../sonar-project.properties). Python dependencies
 are isolated per service; placeholders defer coverage. Service linting and
 Playwright checks remain in the individual service workflows. Combined reports
@@ -171,20 +181,21 @@ result, which could belong to another commit. Only a failed `new_coverage`
 condition is advisory. Other failures, missing/invalid results, processing
 failures, API errors and timeouts still fail CI. The JSON gate response is saved
 as `test-results/sonarqube-quality-gate.json` in the reports artifact.
-Local CLI scans retain `sonar.qualitygate.wait=true` and enforce the hosted gate.
+Local CLI scans retain `sonar.qualitygate.wait=true` and enforce the server gate.
 
-The standalone scanner receives Runtime's compiled production/test classes and
+The standalone scanner receives both Java services' compiled production/test classes and
 dependency JARs explicitly. A Maven `copy-dependencies` step copies the resolved
-dependencies, including test libraries, into `Runtime/target/sonar-libraries`.
+dependencies, including test libraries, into each service's `target/sonar-libraries`.
 Python analysis targets version 3.12 to match CI. The coverage pattern
 `Mapping_*/coverage.xml` imports reports from implemented Python services without
 requiring a report from README-only placeholders.
 
 Use the free [SonarQube for IDE](https://www.sonarsource.com/products/sonarqube/ide/)
 extension (formerly SonarLint) for local feature-branch analysis, alongside the
-local test and coverage commands below. It can align rules with SonarQube Cloud
+local test and coverage commands below. It can align rules with this server
 using Connected Mode. The extension does not replace test coverage collection.
-A local CLI scan that publishes to Cloud is still subject to Cloud branch limits.
+Publish CLI analyses to this project only from `Development`, so feature work
+does not overwrite the shared main-branch result.
 
 `SonarQube Quality Gate` is a post-merge check on `Development`; do not require
 it as a PR status check. The four service CI gates above still protect PRs.
@@ -250,26 +261,42 @@ validation via pull requests targeting `Development` without deploying.
 | --- | --- | --- |
 | [Frontend CD](./frontend-cd.yml) | `Frontend CI` | `frontend` |
 | [Runtime CD](./runtime-cd.yml) | `Runtime CI` | `runtime-backend` |
+| [Version Control CD](./version-control-cd.yml) | `Version Control CI` | `version-control-backend` |
 | [Mapping Proposal CD](./mapping-proposal-cd.yml) | `Mapping Proposal CI` | `mapping-proposal` |
 | [Mapping Converter CD](./mapping-converter-cd.yml) | `Mapping Converter CI` | `mapping-converter` |
 
-The workflows share [service-cd.yml](./service-cd.yml). A successful **push** CI
-run on `Testing` or `main` triggers CD via `workflow_run`. PR and fork runs never
-deploy. `Development` keeps CI and its combined SonarQube analysis. Manual CD
-requires a successful push CI run for the current revision of `Testing` or `main`.
-Keep CD deployment checks out of the required PR checks; they run after pushes.
+The workflows share [service-cd.yml](./service-cd.yml). CI calls it directly
+after successful checks for a changed service on `Testing` or `main` (push or
+manual CI). The separate service CD files are manual recovery entry points;
+there is no second automatic `workflow_run` route. PR and fork runs never deploy.
+`Development` keeps CI and its combined SonarQube analysis. Manual CD requires
+successful CI for the current branch revision. Keep CD out of required PR checks.
 
-GitHub only starts `workflow_run` workflows after their definitions exist on the
-repository's default branch. Merge these workflow definitions there before
-expecting automatic CD from `Testing`.
+**Build once:** Testing CI builds and smoke-tests the container, then uploads it
+as `<service-path>-image`. Testing CD downloads that exact artifact, verifies its
+revision label, and publishes it without rebuilding. After a successful rollout,
+CD records the immutable image digest and service source tree in `release.json`.
+Only a later, separate merge to `main` deploys production. Main CI still runs
+tests, but skips Docker builds; production CD downloads a matching successful
+Testing release and uses exactly its GHCR digest.
 
-CD verifies the workflow/repository/branch and current SHA, then downloads the
-build artifact from that exact CI run. Frontend packages CI's `dist/` and Java
-services package CI's JAR. Python images build from the tested source revision. Container
-startup and HTTP health checks pass before publication. Images use
-`ghcr.io/<owner>/<repository>/<service>:sha-<full-commit>`; Kubernetes deploys the
-returned immutable registry digest. Unchanged/placeholder services without
-artifacts skip CD; expired artifacts require CI to be rerun.
+Matching uses the service directory's Git tree hash, so a different merge commit
+SHA does not require another build. The artifact must come from the same
+repository's successful Testing CI or manual CD workflow. Missing/expired releases
+or different service source stop production; CD never rebuilds as a fallback.
+Containers are retained as CI artifacts for 7 days; release records for 90 days.
+The image itself stays in GHCR. First deploy through the new Testing flow before
+promoting to production. Rerun Testing CI if a required artifact has expired.
+
+Change detection remains active on release pushes. Unchanged services stay on
+their current images. If an unrelated commit supersedes a waiting deployment,
+run that service's CI manually on the newest Testing revision to recover.
+Testing and production keep separate pods, runtime configuration, Secrets and
+storage. Frontend API paths are relative and its proxy configuration is mounted
+by Kubernetes; environment-specific URLs must not be baked into the bundle.
+Testing publishes only `sha-<commit>` and `testing` tags. It leaves the legacy
+`latest` bootstrap tag unchanged, so producing a Testing image cannot update an
+old production pod that still uses that tag. CD always deploys by digest.
 
 `Testing` deploys to GitHub environment `Testing` / namespace
 `essers-mapping-testing`; `main` deploys to `Production` /
@@ -312,8 +339,7 @@ Full live Kubernetes deployment and Mapping Proposal service CD fail when the
 key is missing. CI and validation modes need no key and use mocked Gemini calls.
 Service CD restarts Mapping Proposal so a changed key is loaded even when the
 image is unchanged. Use full Kubernetes CD's `restart` mode for a key-only
-rotation there. Mapping Proposal still needs a Dockerfile before service CD
-can publish its image.
+rotation there.
 
 ### Infrastructure CD
 
@@ -355,9 +381,10 @@ Kubernetes apply/diff dry-run is required. Client-side object serialization is
 used only during live reconciliation to preserve released image digests.
 
 Ansible lint explicitly includes `site.yml`, `playbooks/` and `roles/`, rather
-than relying on directory discovery. The existing shared variable prefixes are
-reported as visible `var-naming[no-role-prefix]` warnings to retain the inventory
-configuration API; other lint failures block CI. Task-name style is enforced.
+than relying on directory discovery. The `var-naming[no-role-prefix]` convention
+is skipped because inventories and cooperating roles share public variable
+names. Other variable-naming checks and lint failures still block CI.
+Task-name style is enforced.
 
 The existing order is Terraform plan/apply -> Ansible -> Kubernetes. Ansible
 also runs when an authorized apply request produces a successful no-change plan;

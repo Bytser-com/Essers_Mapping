@@ -11,6 +11,8 @@ labels:
 resources:
   - ../../base
   - hpa.yaml
+  - keda-scaledobject.yaml
+  - testing-public-exposure.yaml
 
 # ==============================================================================
 # REPLICA SCALING (TESTING WITH +1 HOT SPARE)
@@ -60,6 +62,7 @@ configMapGenerator:
     behavior: merge
     literals:
       - ENVIRONMENT=testing
+      - SEED_PROPOSALS=true
       - LOG_LEVEL=DEBUG
       - SPRING_PROFILES_ACTIVE=testing
       - PUBLIC_FRONTEND_IP=192.168.100.101

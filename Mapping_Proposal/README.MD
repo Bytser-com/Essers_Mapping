@@ -40,8 +40,7 @@ Mapping_Proposal/
 │   ├── readprompt.py       Builds Gemini's request; handles API calls, quota/retries
 │   ├── mapping_validator.py  Flags unknown source/target paths or invalid rule types
 │   ├── excel_generator.py  Fills the original mapping Excel template
-│   ├── experiment_tracker.py  Writes the experiment log
-│   └── dev_seed.py         Example proposals for local development
+│   └── experiment_tracker.py  Writes the experiment log
 ├── tests/                  unit/, integration/, api/ and fixtures/ (small test XML, in Git)
 ├── data/
 │   ├── source/             Original XML files from the NEW customer (currently Nouryon)
@@ -305,10 +304,10 @@ The `proposal.json` of one version:
 **Where the data comes from.** Each version of a proposal is a folder with a `proposal.json` (layout and format: see `services/proposals.py`):
 
 ```text
-<shared storage>/proposals/<customer-folder>/v<version>/proposal.json
+<shared storage>/proposals/<customer-folder>/v<version>/<proposal-type>/proposal.json
 ```
 
-- The proposals are stored on an SFTP server, in `<SFTP_SHARED_PROPOSALS_DIR>/<customer>/v<N>/`. This service connects to it directly over SFTP (`services/storage.py`, with paramiko). `/Proposals` is also the folder the Version_Control service reads, so both services find the same files. The folder name can be configured with `SFTP_SHARED_PROPOSALS_DIR`.
+- The proposals are stored on an SFTP server, in `<SFTP_SHARED_PROPOSALS_DIR>/<customer>/v<N>/<proposal-type>/`. This service connects to it directly over SFTP (`services/storage.py`, with paramiko). `/Proposals` is also the folder the Version_Control service reads, so both services find the same files. The folder name can be configured with `SFTP_SHARED_PROPOSALS_DIR`.
 - In Kubernetes the settings come from the `common-config` ConfigMap and the `sftp-shared-credentials` Secret (`SFTP_SHARED_HOST=sftp-shared`). Later the SFTP server at Essers will be used: then only these settings change. Because those servers are not always reachable, **locally SFTPGo runs in Docker** (`Scripts/docker-compose.sftp.yml` from repo root):
 
   ```powershell
@@ -326,15 +325,15 @@ The `proposal.json` of one version:
   ```
 
   The files on that server are visible in `data/sftp-server/`. `pytest -m integration` tests against it (skipped when it is not running).
-- Without `SFTP_SHARED_HOST` (no Docker) the local folder `data/sftp-shared/proposals/` is used instead. Fill it with example data: `python -m scripts.dev_seed`.
+- Without `SFTP_SHARED_HOST` (no Docker) the local folder `data/sftp-shared/proposals/` is used instead. Fill it with example data: `python Scripts/seed.py`.
 - When the SFTP server cannot be reached, uploads wait in the source folder until it is back.
 
-**Run locally** (from `Mapping_Proposal/`):
+**Run locally** (from repository root):
 
 ```powershell
-python -m pip install -r requirements.txt
-python -m scripts.dev_seed
-uvicorn api:app --reload --port 8000
+python -m pip install -r Mapping_Proposal/requirements.txt
+python Scripts/seed.py
+uvicorn api:app --reload --port 8000  # inside Mapping_Proposal
 ```
 
 Open http://localhost:8000/docs to try the endpoints. When the Vite frontend calls the API directly, add `CORS_ORIGINS=http://localhost:5173` to `.env`.
@@ -355,7 +354,7 @@ The frontend refreshes the list every 2 seconds while a proposal is "Bezig" and 
 
 ### Uploading (POST /upload)
 
-The Home page sends the customer name and all chosen XML files in one request (`customer_name` + `files`, multipart). `routers/upload.py` stores them together in a new folder in the source folder (`data/source/<YYYYMMDD-HHMMSS>_<customer>_<random>/`) and writes `upload.json` last, so the watcher below starts the AI.
+The Home page sends the customer name, proposal type and all chosen XML files in one request (`customer_name` + `proposal_type` + `files`, multipart). `routers/upload.py` stores them together in a new folder in the source folder (`data/source/<YYYYMMDD-HHMMSS>_<customer>_<random>/`) and writes `upload.json` last, so the watcher below starts the AI. The `proposal_type` parameter is case-insensitive, normalized to lowercase, and stored on the SFTP server in lowercase (e.g. `/Proposals/<customer>/<version>/<proposal_type>/`).
 
 ### Automatic AI start for uploads
 

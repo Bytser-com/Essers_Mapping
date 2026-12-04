@@ -17,18 +17,26 @@ ROOT = Path(__file__).resolve().parent.parent
 
 DATA_DIR = ROOT / 'data'
 SOURCE_DIR = DATA_DIR / 'source'
-HISTORICAL_DIR = (
-    Path(os.getenv('HISTORICAL_DIR')) if os.getenv('HISTORICAL_DIR')
-    else (DATA_DIR / 'historical' if (DATA_DIR / 'historical').is_dir() and any((DATA_DIR / 'historical').iterdir())
-          else (ROOT / 'tests' / 'fixtures' / 'historical' if (ROOT / 'tests' / 'fixtures' / 'historical').is_dir()
-                else DATA_DIR / 'historical'))
-)
-OUTPUT_DIR = ROOT / 'output'
-RUNS_DIR = OUTPUT_DIR / 'runs'
-TEMPLATE_PATH = ROOT / 'templates' / 'mapping_template.xlsx'
-PROMPT_PATH = ROOT / 'prompt.txt'
 
-DEFAULT_MODEL = 'gemini-3.5-flash-lite'
+def _resolve_historical_dir() -> Path:
+    """Resolve the historical directory using the configured fallback order."""
+    configured = os.getenv('HISTORICAL_DIR')
+
+    if configured:
+        return Path(configured)
+
+    historical = DATA_DIR / 'historical'
+
+    if historical.is_dir() and any(historical.iterdir()):
+        return historical
+
+    fixtures = ROOT / 'tests' / 'fixtures' / 'historical'
+
+    if fixtures.is_dir():
+        return fixtures
+
+    return historical
+
 
 # Remembers whether .env was already read, so it is loaded only once per process.
 _env_loaded = False
@@ -39,6 +47,23 @@ def _load_env() -> None:
     if not _env_loaded:
         load_dotenv(ROOT / '.env')
         _env_loaded = True
+
+
+def _resolve_output_dir() -> Path:
+    _load_env()
+    configured = os.getenv('OUTPUT_DIR')
+    if configured and configured.strip():
+        return Path(configured.strip())
+    return ROOT / 'output'
+
+
+HISTORICAL_DIR = _resolve_historical_dir()
+OUTPUT_DIR = _resolve_output_dir()
+RUNS_DIR = OUTPUT_DIR / 'runs'
+TEMPLATE_PATH = ROOT / 'templates' / 'mapping_template.xlsx'
+PROMPT_PATH = ROOT / 'prompt.txt'
+
+DEFAULT_MODEL = 'gemini-3.5-flash-lite'
 
 
 # frozen=True: the settings cannot be changed by accident after loading.
@@ -102,6 +127,30 @@ def sftp_shared_config() -> dict | None:
     }
 
 
+def sftp_shared_packages_config() -> dict | None:
+    """Connection settings for packages on the shared SFTP server, or None when SFTP_SHARED_HOST is empty."""
+    _load_env()
+    host = os.getenv('SFTP_SHARED_HOST', '').strip()
+    if not host:
+        return None
+    try:
+        port = int(os.getenv('SFTP_SHARED_PORT', '22'))
+    except ValueError:
+        port = 22
+    pkg = os.getenv('SFTP_SHARED_PACKAGES_DIR', '/Packages').strip() or '/Packages'
+    if not pkg.startswith('/'):
+        pkg = '/' + pkg
+
+    return {
+        'host': host,
+        'port': port,
+        'user': os.getenv('SFTP_SHARED_USER', '').strip(),
+        'password': os.getenv('SFTP_SHARED_PASSWORD', ''),
+        'base_dir': pkg,
+        'proposals_dir': '',
+    }
+
+
 def shared_storage_dir() -> Path:
     """Local stand-in for the SFTP server (used when SFTP_SHARED_HOST is not set)."""
     return LOCAL_SHARED_DIR
@@ -112,6 +161,14 @@ def proposals_dir() -> Path:
     return shared_storage_dir() / 'proposals'
 
 
+def packages_dir() -> Path:
+    """Local folder with one subfolder per customer for packages."""
+    caps = shared_storage_dir() / 'Packages'
+    if caps.is_dir():
+        return caps
+    return shared_storage_dir() / 'packages'
+
+
 def cors_origins() -> list[str]:
     """Browser origins allowed to call the API directly (comma-separated CORS_ORIGINS).
 
@@ -120,6 +177,26 @@ def cors_origins() -> list[str]:
     """
     _load_env()
     return [origin.strip() for origin in os.getenv('CORS_ORIGINS', '').split(',') if origin.strip()]
+
+
+def is_swagger_enabled() -> bool:
+    """Whether Swagger UI and OpenAPI docs should be served.
+
+    Enabled in development and testing. Strictly disabled in staging and production.
+    """
+    _load_env()
+    override = os.getenv('SWAGGER_ENABLED', '').strip().lower()
+    if override in {'false', '0', 'no', 'off'}:
+        return False
+
+    env = os.getenv('ENVIRONMENT', '').strip().lower()
+    if env in {'staging', 'stage', 'production', 'prod'}:
+        return False
+
+    if override in {'true', '1', 'yes', 'on'}:
+        return True
+
+    return not env or env in {'development', 'dev', 'local', 'testing', 'test'}
 
 
 # ---------------------------------------------------------------------------

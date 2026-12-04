@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { approveProposal, deleteProposal, getProposal, getProposalFile, VERSION_CONTROL_API } from '../../services/proposalService'
-
+import { approveProposal, CONVERTER_API, deleteProposal, getProposal, getProposalFile, VERSION_CONTROL_API } from '../../services/proposalService'
 // Fake fetch response: only the fields proposalService reads
 function respond(status: number, body?: unknown) {
   return vi.fn().mockResolvedValue({ ok: status >= 200 && status < 300, status, json: async () => body })
@@ -75,6 +74,7 @@ describe('proposalService', () => {
         klant: 'Brunos',
         versie: 3,
         status: 'In review',
+        statusCode: 'IN_REVIEW',
         geupload: '2026-10-30T10:00:00',
         mappings: DTO.mappings,
       })
@@ -187,6 +187,34 @@ describe('proposalService', () => {
     })
   })
 
+  describe('review and conversion status (story IT2627T06-63)', () => {
+    const FILE_DATA = { version: 'v1', companyname: 'nouryon', status: 'AI_CHECKING_REVIEW', rows: [] }
+
+    it('TC-63-04 reads review_status and conversion_status from the file data', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, { ...FILE_DATA, review_status: 'SUCCEEDED', conversion_status: 'failed' }))
+
+      // Act
+      const proposal = await getProposal('nouryon', 'v1', 'inbound')
+
+      // Assert
+      expect(proposal.reviewStatus).toBe('SUCCEEDED')
+      expect(proposal.conversionStatus).toBe('FAILED')
+    })
+
+    it('TC-63-01 uses NOT_RUN when the file data has no status', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, FILE_DATA))
+
+      // Act
+      const proposal = await getProposal('nouryon', 'v1', 'inbound')
+
+      // Assert
+      expect(proposal.reviewStatus).toBe('NOT_RUN')
+      expect(proposal.conversionStatus).toBe('NOT_RUN')
+    })
+  })
+
   describe('getProposalFile', () => {
     it('requests the file of a company and version', async () => {
       // Arrange
@@ -194,11 +222,11 @@ describe('proposalService', () => {
       vi.stubGlobal('fetch', respond(200, file))
 
       // Act
-      const result = await getProposalFile('brunos', 'v1')
+      const result = await getProposalFile('brunos', 'v1', 'inbound')
 
       // Assert
       expect(result).toEqual(file)
-      expect(fetch).toHaveBeenCalledWith(`${VERSION_CONTROL_API}/proposals/file?company=brunos&version=v1`)
+      expect(fetch).toHaveBeenCalledWith(`${VERSION_CONTROL_API}/proposals/file?company=brunos&version=v1&proposalType=inbound`)
     })
 
     it('throws when the file cannot be fetched', async () => {
@@ -206,47 +234,45 @@ describe('proposalService', () => {
       vi.stubGlobal('fetch', respond(404))
 
       // Act + Assert
-      await expect(getProposalFile('brunos', 'v1')).rejects.toThrow('Bestand kon niet worden opgehaald (status 404)')
+      await expect(getProposalFile('brunos', 'v1', 'inbound')).rejects.toThrow('Bestand kon niet worden opgehaald (status 404)')
     })
   })
 
   describe('approveProposal', () => {
-    it('sends a POST request to approve the proposal', async () => {
+    it('sends a POST with the description to the converter', async () => {
       // Arrange
-      vi.stubGlobal('fetch', respond(200))
+      vi.stubGlobal('fetch', respond(200, { status: 'AI_CHECKING_REVIEW' }))
 
       // Act
-      await approveProposal('Brunos', 'v3')
+      await approveProposal('Brunos', 'v3', 'inbound', 'Eerste versie voor Brunos')
 
       // Assert
       expect(fetch).toHaveBeenCalledWith(
-        `${VERSION_CONTROL_API}/proposals?company=Brunos&version=v3`,
-        { method: 'POST' }
+        `${CONVERTER_API}/approve?company=Brunos&version=v3&proposalType=inbound`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ description: 'Eerste versie voor Brunos' }),
+        }
       )
     })
 
-    it('throws backend problem detail when 501 Not Implemented', async () => {
+    it('throws the backend detail when the AI review is already running (409)', async () => {
       // Arrange
-      const problemDetail = {
-        title: 'Not Implemented',
-        status: 501,
-        detail: "Approving proposal for company 'Brunos' and version 'v3' is not implemented yet",
-      }
-      vi.stubGlobal('fetch', respond(501, problemDetail))
+      const detail = 'De AI-controle is al bezig; dit voorstel kan niet opnieuw goedgekeurd worden'
+      vi.stubGlobal('fetch', respond(409, { detail }))
 
       // Act + Assert
-      await expect(approveProposal('Brunos', 'v3')).rejects.toThrow(
-        "Approving proposal for company 'Brunos' and version 'v3' is not implemented yet"
-      )
+      await expect(approveProposal('Brunos', 'v3', 'inbound', 'Tweede')).rejects.toThrow(detail)
     })
 
-    it('throws generic error when 501 has no detail', async () => {
-      // Arrange
-      vi.stubGlobal('fetch', respond(501))
+    it('throws a generic error when the response has no usable detail', async () => {
+      // Arrange: FastAPI validation errors (422) return a list instead of a string
+      vi.stubGlobal('fetch', respond(422, { detail: [{ msg: 'field required' }] }))
 
       // Act + Assert
-      await expect(approveProposal('Brunos', 'v3')).rejects.toThrow(
-        'Goedkeuren van voorstellen is nog niet geïmplementeerd'
+      await expect(approveProposal('Brunos', 'v3', 'inbound', 'Ok')).rejects.toThrow(
+        'Voorstel kon niet worden goedgekeurd (status 422)'
       )
     })
 
@@ -255,9 +281,18 @@ describe('proposalService', () => {
       vi.stubGlobal('fetch', respond(503))
 
       // Act + Assert
-      await expect(approveProposal('Brunos', 'v3')).rejects.toThrow(
+      await expect(approveProposal('Brunos', 'v3', 'inbound', 'Ok')).rejects.toThrow(
         'De bestanden zijn tijdelijk niet bereikbaar (status 503)'
       )
+    })
+
+    it('TC-63-04 shows the converter message when the conversion failed (502)', async () => {
+      // Arrange
+      const detail = 'De AI-controle is geslaagd, maar de omzetting naar een mapping package is mislukt.'
+      vi.stubGlobal('fetch', respond(502, { detail }))
+
+      // Act + Assert
+      await expect(approveProposal('Brunos', 'v3', 'inbound', 'Ok')).rejects.toThrow(detail)
     })
   })
 
@@ -267,11 +302,11 @@ describe('proposalService', () => {
       vi.stubGlobal('fetch', respond(204))
 
       // Act
-      await deleteProposal('vanroey', 'v2', 'vanroey')
+      await deleteProposal('vanroey', 'v2', 'inbound', 'vanroey')
 
       // Assert
       expect(fetch).toHaveBeenCalledWith(
-        `${VERSION_CONTROL_API}/proposals?company=vanroey&version=v2`,
+        `${VERSION_CONTROL_API}/proposals?company=vanroey&version=v2&proposalType=inbound`,
         {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
@@ -290,7 +325,7 @@ describe('proposalService', () => {
       vi.stubGlobal('fetch', respond(400, problemDetail))
 
       // Act + Assert
-      await expect(deleteProposal('vanroey', 'v2', 'wrong')).rejects.toThrow(
+      await expect(deleteProposal('vanroey', 'v2', 'inbound', 'wrong')).rejects.toThrow(
         "Confirmation check failed: deleteCheck ('wrong') must match company name ('vanroey')"
       )
     })
@@ -300,7 +335,7 @@ describe('proposalService', () => {
       vi.stubGlobal('fetch', respond(502))
 
       // Act + Assert
-      await expect(deleteProposal('vanroey', 'v2', 'vanroey')).rejects.toThrow(
+      await expect(deleteProposal('vanroey', 'v2', 'inbound', 'vanroey')).rejects.toThrow(
         'De bestanden zijn tijdelijk niet bereikbaar (status 502)'
       )
     })

@@ -2,62 +2,177 @@
 
 POST /upload  (multipart form)
     customer_name   the customer entered on the Home page
+    proposal_type   type of proposal (e.g. inbound, outbound, inboud-accept)
     files           one or more XML files of that customer
 
-All files of one upload are stored together in a new folder in the source folder
-(data/source/, or INCOMING_DIR), in the layout the incoming watcher expects:
+The metadata document is first created directly on the shared storage (SFTP server).
+If storing the metadata on SFTP fails, an HTTP error is returned immediately and nothing
+is stored locally.
+
+Once the metadata document exists on SFTP, the uploaded files are stored together in a new
+folder in the source folder (data/source/, or INCOMING_DIR):
 
     data/source/<YYYYMMDD-HHMMSS>_<customer>_<random>/
         order_1.xml, order_2.xml, ...
-        upload.json          written LAST: {"customer": "Ostavel"}
+        proposal_ref.json    {"customer": "Ostavel", "version": 1, "folder": "ostavel/v1/inbound", "proposal_type": "inbound"}
+        upload.json          written LAST: {"customer": "Ostavel", "proposal_type": "inbound"}
 
-As soon as upload.json is there, the watcher (services/incoming_watcher.py) starts the
-AI for this upload and the proposal appears on Home with "AI maakt voorstel".
+As soon as upload.json is there, the watcher (services/incoming_watcher.py) picks up the
+existing proposal reference and runs the AI mapping.
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
+import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 
 from scripts.config import incoming_dir
-from services.incoming_watcher import UPLOAD_MARKER
-from services.proposals import customer_folder_name
+from services.incoming_watcher import PROPOSAL_REF, UPLOAD_MARKER
+from services.metrics import metrics
+from services.proposals import AiStatus, ProposalStatus, ProposalStore, customer_folder_name
+from services.storage import proposal_storage
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def get_proposal_store() -> ProposalStore:
+    return ProposalStore(proposal_storage())
 
 
 @router.post('/upload', status_code=201)
 async def upload_xml(
     files: list[UploadFile] = File(...),
     customer_name: str = Form(''),
+    proposal_type: str | None = Form(None),
+    store: ProposalStore = Depends(get_proposal_store),
 ):
     customer = customer_name.strip()
     if not customer:
+        metrics.record_upload('rejected_validation')
         raise HTTPException(status_code=400, detail='Upload mislukt: Vul eerst een klant in.')
+
+    prop_type = (proposal_type or '').strip().lower()
+    if not prop_type:
+        metrics.record_upload('rejected_validation')
+        raise HTTPException(status_code=400, detail='Upload mislukt: proposal_type is verplicht (field is required).')
 
     # Only keep the file name, so a name like "../x.xml" cannot leave the folder
     names = [Path(file.filename or '').name for file in files]
     if not names:
+        metrics.record_upload('rejected_validation')
         raise HTTPException(status_code=400, detail='Upload mislukt: kies eerst een XML-bestand.')
     # Only XML files are allowed (same message as the frontend shows); nothing is stored otherwise
     if any(not name.lower().endswith('.xml') for name in names):
+        metrics.record_upload('rejected_validation')
         raise HTTPException(status_code=400, detail='Upload mislukt: dit is geen XML-bestand.')
+
+    file_contents = [(name, await file.read()) for name, file in zip(names, files)]
+
+    # Check on SFTP if an active (non-failed) proposal already exists for this company + type
+    try:
+        if store.has_proposal(customer, proposal_type=prop_type):
+            metrics.record_upload('rejected_active')
+            raise HTTPException(
+                status_code=400,
+                detail=f'Upload mislukt: er is momenteel al een voorstel actief voor {customer} ({prop_type}). Dit voorstel moet eerst afgerond worden.',
+            )
+    except HTTPException:
+        raise
+    except Exception as error:
+        metrics.record_upload('error')
+        logger.error('Failed to check existing proposals on SFTP for %r: %s', customer, error)
+        raise HTTPException(
+            status_code=500,
+            detail=f'Upload mislukt: kan metadata niet opslaan op SFTP server: {error}',
+        )
+
+    # First create the proposal metadata document on the SFTP storage.
+    # If the SFTP server is unreachable or fails, return an error code instead of 200/201.
+    try:
+        ref = store.create_proposal(customer, proposal_type=prop_type)
+    except Exception as error:
+        metrics.record_upload('error')
+        logger.error('Failed to create proposal metadata on SFTP for %r: %s', customer, error)
+        raise HTTPException(
+            status_code=500,
+            detail=f'Upload mislukt: kan metadata niet opslaan op SFTP server: {error}',
+        )
 
     # A new folder per upload, so the AI handles all files of this upload together
     upload_id = f'{datetime.now():%Y%m%d-%H%M%S}_{customer_folder_name(customer)}_{uuid.uuid4().hex[:6]}'
     folder = incoming_dir() / upload_id
-    folder.mkdir(parents=True)
-    for name, file in zip(names, files):
-        (folder / name).write_bytes(await file.read())
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, content in file_contents:
+            (folder / name).write_bytes(content)
 
-    # upload.json LAST (written under another name first): only now the watcher picks it up
-    temp = folder / f'.{UPLOAD_MARKER}.tmp'
-    temp.write_text(json.dumps({'customer': customer}, ensure_ascii=False), encoding='utf-8')
-    os.replace(temp, folder / UPLOAD_MARKER)
+        # proposal_ref.json links this upload to the proposal already created on SFTP
+        temp_ref = folder / f'.{PROPOSAL_REF}.tmp'
+        temp_ref.write_text(
+            json.dumps({'customer': ref.customer, 'version': ref.version, 'folder': ref.folder, 'proposal_type': ref.proposal_type}),
+            encoding='utf-8',
+        )
+        os.replace(temp_ref, folder / PROPOSAL_REF)
 
-    return {'upload_id': upload_id, 'customer': customer, 'files': names}
+        # upload.json LAST (written under another name first): only now the watcher picks it up
+        temp = folder / f'.{UPLOAD_MARKER}.tmp'
+        temp.write_text(json.dumps({'customer': customer, 'proposal_type': prop_type}, ensure_ascii=False), encoding='utf-8')
+        os.replace(temp, folder / UPLOAD_MARKER)
+    except Exception as error:
+        metrics.record_upload('error')
+        shutil.rmtree(folder, ignore_errors=True)
+        try:
+            store.set_status(ref, ProposalStatus.AI_GENERATING, AiStatus.FAILED, error=f'Upload error: {error}'[:300])
+        except Exception:
+            pass
+        logger.error('Failed to save uploaded files for upload %s: %s', upload_id, error)
+        raise HTTPException(status_code=500, detail=f'Upload mislukt: {error}')
+
+    metrics.record_upload('accepted')
+    return {'upload_id': upload_id, 'customer': customer, 'proposal_type': prop_type, 'files': names}
+
+
+def trigger_watcher_retry(store: ProposalStore) -> None:
+    from services.incoming_watcher import IncomingWatcher
+    try:
+        IncomingWatcher(incoming_dir(), store).run_once()
+    except Exception as e:
+        logger.warning('Error running watcher after ai-retry: %s', e)
+
+
+@router.post('/ai-retry')
+def ai_retry(
+    background_tasks: BackgroundTasks,
+    store: ProposalStore = Depends(get_proposal_store),
+    customer: str | None = Query(None),
+    version: int | None = Query(None),
+    proposal_type: str | None = Query(None, alias='proposalType'),
+) -> dict:
+    """Restart stuck (mislukt) proposals by recovering failed uploads and resetting status."""
+    from services.retry import retry_failed_proposals
+
+    retried = retry_failed_proposals(
+        store=store,
+        incoming=incoming_dir(),
+        customer=customer,
+        version=version,
+        proposal_type=proposal_type,
+    )
+
+    metrics.record_retry(len(retried))
+    background_tasks.add_task(trigger_watcher_retry, store)
+
+    return {
+        'status': 'ok',
+        'retried_count': len(retried),
+        'retried_proposals': retried,
+    }
+
