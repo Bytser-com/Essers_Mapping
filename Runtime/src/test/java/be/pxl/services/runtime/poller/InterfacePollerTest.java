@@ -14,11 +14,16 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
 
 import be.pxl.services.runtime.config.RuntimePollerProperties;
@@ -26,6 +31,7 @@ import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
+import be.pxl.services.runtime.exception.InvalidXmlException;
 import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
 import be.pxl.services.runtime.exception.RuntimeStorageException;
 import be.pxl.services.runtime.exception.SharedStorageException;
@@ -36,6 +42,8 @@ import be.pxl.services.runtime.storage.RuntimeInterfaceStorage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -466,6 +474,86 @@ class InterfacePollerTest {
 
         assertEquals(DrainOutcome.DRAINED, outcome);
         assertEquals(2_496, metrics.backlogCount());
+    }
+
+    @Test
+    @DisplayName("Structured logs emit INFO on success, WARN without stack trace on expected errors, and ERROR with stack trace on unexpected bugs")
+    void structuredLogsDistinguishSuccessExpectedRejectionTransientAndUnexpectedError() {
+        Logger pollerLogger = (Logger) LoggerFactory.getLogger(InterfacePoller.class);
+        Level originalLevel = pollerLogger.getLevel();
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        pollerLogger.setLevel(Level.INFO);
+        pollerLogger.addAppender(appender);
+
+        try {
+            IncomingInterface okIncoming = incomingFile("ok.xml");
+            IncomingInterface invalidXmlIncoming = incomingFile("bad_xml.xml");
+            IncomingInterface transientIncoming = incomingFile("sftp_blip.xml");
+            IncomingInterface bugIncoming = incomingFile("bug.xml");
+
+            ClaimedInterface okClaimed = claimedFile("ok.xml");
+            ClaimedInterface invalidXmlClaimed = claimedFile("bad_xml.xml");
+            ClaimedInterface transientClaimed = claimedFile("sftp_blip.xml");
+            ClaimedInterface bugClaimed = claimedFile("bug.xml");
+
+            when(storage.listReadyIncoming(any()))
+                    .thenReturn(List.of(okIncoming, invalidXmlIncoming, transientIncoming, bugIncoming));
+            when(storage.tryClaimAndRead(okIncoming, INSTANCE_ID))
+                    .thenReturn(ClaimReadResult.ready(okClaimed, SAMPLE_XML));
+            when(storage.tryClaimAndRead(invalidXmlIncoming, INSTANCE_ID))
+                    .thenReturn(ClaimReadResult.ready(invalidXmlClaimed, SAMPLE_XML));
+            when(storage.tryClaimAndRead(transientIncoming, INSTANCE_ID))
+                    .thenReturn(ClaimReadResult.transientReadFailure(
+                            transientClaimed, new RuntimeStorageException("NFS glitch")));
+            when(storage.tryClaimAndRead(bugIncoming, INSTANCE_ID))
+                    .thenReturn(ClaimReadResult.ready(bugClaimed, SAMPLE_XML));
+
+            doThrow(new InvalidXmlException("Premature end of file"))
+                    .when(processor).process(eq(invalidXmlClaimed), any());
+            doThrow(new NullPointerException("unexpected null"))
+                    .when(processor).process(eq(bugClaimed), any());
+
+            poller.drainOnce();
+            poller.stop();
+
+            ILoggingEvent okLog = findLogContaining(appender.list, "event=interface_processed");
+            assertEquals(Level.INFO, okLog.getLevel());
+            assertTrue(okLog.getFormattedMessage().contains("customer=nouryon type=outbound file=ok.xml"));
+            assertTrue(okLog.getFormattedMessage().contains("destination=processed"));
+            assertNull(okLog.getThrowableProxy(), "Success log must not attach a throwable");
+
+            ILoggingEvent rejectedLog = findLogContaining(appender.list, "event=interface_rejected");
+            assertEquals(Level.WARN, rejectedLog.getLevel());
+            assertTrue(rejectedLog.getFormattedMessage().contains("file=bad_xml.xml"));
+            assertTrue(rejectedLog.getFormattedMessage().contains("code=INVALID_XML"));
+            assertTrue(rejectedLog.getFormattedMessage().contains("destination=error"));
+            assertNull(rejectedLog.getThrowableProxy(), "Expected XML rejection must not dump a stack trace");
+
+            ILoggingEvent deferredLog = findLogContaining(appender.list, "event=interface_deferred");
+            assertEquals(Level.WARN, deferredLog.getLevel());
+            assertTrue(deferredLog.getFormattedMessage().contains("file=sftp_blip.xml"));
+            assertTrue(deferredLog.getFormattedMessage().contains("code=TRANSIENT_STORAGE_ERROR"));
+            assertTrue(deferredLog.getFormattedMessage().contains("destination=processing"));
+            assertNull(deferredLog.getThrowableProxy(), "Transient SFTP error must not dump a stack trace");
+
+            ILoggingEvent errorLog = findLogContaining(appender.list, "event=interface_error");
+            assertEquals(Level.ERROR, errorLog.getLevel());
+            assertTrue(errorLog.getFormattedMessage().contains("file=bug.xml"));
+            assertTrue(errorLog.getFormattedMessage().contains("code=UNEXPECTED_ERROR"));
+            assertTrue(errorLog.getFormattedMessage().contains("exception=NullPointerException"));
+            assertNotNull(errorLog.getThrowableProxy(), "Unexpected runtime bugs must preserve stack trace");
+        } finally {
+            pollerLogger.detachAppender(appender);
+            pollerLogger.setLevel(originalLevel);
+        }
+    }
+
+    private static ILoggingEvent findLogContaining(List<ILoggingEvent> events, String needle) {
+        return events.stream()
+                .filter(event -> event.getFormattedMessage().contains(needle))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Expected log containing: " + needle));
     }
 
     private RuntimePollerProperties defaultProperties(long maxJitterMs, int concurrency) {

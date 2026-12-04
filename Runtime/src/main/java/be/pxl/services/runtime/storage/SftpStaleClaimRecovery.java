@@ -172,7 +172,7 @@ final class SftpStaleClaimRecovery {
         Optional<String> recoveredPath = directoryOps.renameIntoEnsuredDirectory(
                 session, sourcePath, null, incomingDir, originalFilename);
         if (recoveredPath.isPresent()) {
-            LOGGER.warn("Recovered stale claim {} back to {}", sourcePath, recoveredPath.get());
+            LOGGER.warn("event=stale_claim_recovered source={} destination={}", sourcePath, recoveredPath.get());
             return true;
         }
         return false;
@@ -186,7 +186,7 @@ final class SftpStaleClaimRecovery {
         String tempPath = joinPath(processingDir, entry.getFilename());
         try {
             session.remove(tempPath);
-            LOGGER.warn("Removed stale orphaned converted temp file {}", tempPath);
+            LOGGER.warn("event=stale_temp_removed path={}", tempPath);
             return true;
         } catch (IOException ex) {
             if (!isMissingFileError(ex)) {

@@ -1,7 +1,6 @@
 package be.pxl.services.runtime.poller;
 
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Pattern;
 
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
@@ -11,9 +10,10 @@ import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
 import be.pxl.services.runtime.exception.XmlConversionException;
 
 /**
- * Builds the reason that is written next to a failed interface in {@code error/}
- * (story IT2627T06-154): a fixed sentence the analyst can read, followed by the
- * technical detail for the system administrator.
+ * Classifies processing failures and builds the reason written next to a failed interface in
+ * {@code error/} (story IT2627T06-154) as well as structured log fields: a stable error code,
+ * a readable sentence for the analyst, and whether the failure is an expected data/business
+ * rejection (logged concisely without a stack trace) or an unexpected runtime error.
  *
  * <p>Only messages of the Runtime's own exceptions are copied as detail. Those are
  * built by our code and describe the interface or the mapping package. For any other
@@ -23,15 +23,24 @@ import be.pxl.services.runtime.exception.XmlConversionException;
 final class FailureReasons {
 
     static final String UNEXPECTED_ERROR = "Onverwachte fout bij het verwerken";
+    static final String CODE_INVALID_XML = "INVALID_XML";
+    static final String CODE_MAPPING_PACKAGE_NOT_FOUND = "MAPPING_PACKAGE_NOT_FOUND";
+    static final String CODE_INVALID_MAPPING_PACKAGE = "INVALID_MAPPING_PACKAGE";
+    static final String CODE_XML_CONVERSION_ERROR = "XML_CONVERSION_ERROR";
+    static final String CODE_PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE";
+    static final String CODE_UNEXPECTED_ERROR = "UNEXPECTED_ERROR";
     static final int MAX_DETAIL_LENGTH = 300;
 
-    // Checked in this order; subclasses of these exceptions get the same sentence
-    private static final List<Map.Entry<Class<? extends Exception>, String>> READABLE = List.of(
-            Map.entry(InvalidXmlException.class, "Interface is geen geldige XML"),
-            Map.entry(MappingPackageNotFoundException.class, "Geen actief mapping package voor deze klant en dit type"),
-            Map.entry(InvalidMappingPackageException.class, "Mapping package kan niet ingelezen worden"),
-            Map.entry(XmlConversionException.class, "Fout tijdens de conversie"),
-            Map.entry(InterfacePayloadTooLargeException.class, "Interface is te groot om te verwerken")
+    // Checked in this order; subclasses of these exceptions get the same code and sentence
+    private static final List<KnownFailure> KNOWN_FAILURES = List.of(
+            new KnownFailure(InvalidXmlException.class, CODE_INVALID_XML, "Interface is geen geldige XML"),
+            new KnownFailure(MappingPackageNotFoundException.class, CODE_MAPPING_PACKAGE_NOT_FOUND,
+                    "Geen actief mapping package voor deze klant en dit type"),
+            new KnownFailure(InvalidMappingPackageException.class, CODE_INVALID_MAPPING_PACKAGE,
+                    "Mapping package kan niet ingelezen worden"),
+            new KnownFailure(XmlConversionException.class, CODE_XML_CONVERSION_ERROR, "Fout tijdens de conversie"),
+            new KnownFailure(InterfacePayloadTooLargeException.class, CODE_PAYLOAD_TOO_LARGE,
+                    "Interface is te groot om te verwerken")
     );
 
     // Limits the walk through wrapped causes (and protects against cause cycles)
@@ -47,30 +56,55 @@ final class FailureReasons {
     private FailureReasons() {
     }
 
+    record FailureClassification(String code, String reason, boolean expectedBusinessFailure) {
+    }
+
+    private record KnownFailure(Class<? extends Exception> type, String code, String sentence) {
+    }
+
+    /**
+     * Classify a processing failure into a stable code, analyst-readable reason, and
+     * whether it represents an expected data/business rejection rather than an unexpected bug.
+     */
+    static FailureClassification classify(Throwable failure) {
+        Throwable current = failure;
+        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+            KnownFailure known = findKnownFailure(current);
+            if (known != null) {
+                return new FailureClassification(
+                        known.code(),
+                        withDetail(known.sentence(), current.getMessage()),
+                        true);
+            }
+            current = current.getCause();
+        }
+        if (failure == null) {
+            return new FailureClassification(CODE_UNEXPECTED_ERROR, UNEXPECTED_ERROR, false);
+        }
+        // Unknown failure: only the type, never its message
+        String reason = UNEXPECTED_ERROR + " (" + failure.getClass().getSimpleName() + ")";
+        return new FailureClassification(CODE_UNEXPECTED_ERROR, reason, false);
+    }
+
     /**
      * Readable reason for a processing failure, e.g.
      * {@code "Interface is geen geldige XML (Interface XML contains no root element)"}.
      */
     static String describe(Throwable failure) {
-        Throwable current = failure;
-        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
-            String sentence = readableSentence(current);
-            if (sentence != null) {
-                return withDetail(sentence, current.getMessage());
-            }
-            current = current.getCause();
-        }
-        if (failure == null) {
-            return UNEXPECTED_ERROR;
-        }
-        // Unknown failure: only the type, never its message
-        return UNEXPECTED_ERROR + " (" + failure.getClass().getSimpleName() + ")";
+        return classify(failure).reason();
     }
 
-    private static String readableSentence(Throwable failure) {
-        for (Map.Entry<Class<? extends Exception>, String> entry : READABLE) {
-            if (entry.getKey().isInstance(failure)) {
-                return entry.getValue();
+    /**
+     * Sanitize a value for quoted key=value structured log fields (single line, no control chars or double quotes).
+     */
+    static String sanitizeLogValue(String value) {
+        return cleanDetail(value).replace('"', '\'');
+    }
+
+    private static KnownFailure findKnownFailure(Throwable failure) {
+        for (KnownFailure entry : KNOWN_FAILURES) {
+            if (entry.type().isInstance(failure)) {
+                return entry;
             }
         }
         return null;

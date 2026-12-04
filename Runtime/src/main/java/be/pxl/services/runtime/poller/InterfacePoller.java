@@ -117,7 +117,7 @@ public class InterfacePoller implements SmartLifecycle {
             wakeupRequested = false;
             waitingForWorkerSlot = false;
             long initialDelayMs = nextRandomDelay(properties.baseIntervalMs());
-            LOGGER.info("Starting SFTP InterfacePoller instanceId={} concurrency={} baseIntervalMs={} maxJitterMs={}",
+            LOGGER.info("event=poller_started instanceId={} concurrency={} baseIntervalMs={} maxJitterMs={}",
                     properties.instanceId(), properties.workerConcurrency(),
                     properties.baseIntervalMs(), properties.maxJitterMs());
             scheduleNextPollLocked(initialDelayMs);
@@ -168,7 +168,7 @@ public class InterfacePoller implements SmartLifecycle {
             }
             int recovered = storage.recoverStaleClaims(Duration.ofMillis(properties.staleClaimTimeoutMs()));
             if (recovered > 0) {
-                LOGGER.info("Recovered {} stale interface claim(s) back to incoming/", recovered);
+                LOGGER.info("event=stale_claims_recovered count={}", recovered);
             }
             return recovered;
         } finally {
@@ -205,7 +205,7 @@ public class InterfacePoller implements SmartLifecycle {
             nextDelay = nextDelayMs(outcome);
         } catch (Exception ex) {
             metrics.recordPollError();
-            LOGGER.warn("SFTP poll cycle failed; retrying after backoff: {}", ex.getMessage());
+            LOGGER.warn("event=poll_cycle_failed reason=\"{}\"", FailureReasons.sanitizeLogValue(ex.getMessage()));
             nextDelay = computeIdleDelayMs();
         }
 
@@ -233,7 +233,7 @@ public class InterfacePoller implements SmartLifecycle {
             recoverStaleOnce();
         } catch (Exception ex) {
             metrics.recordPollError();
-            LOGGER.warn("Stale-claim recovery failed; retrying later: {}", ex.getMessage());
+            LOGGER.warn("event=stale_recovery_failed reason=\"{}\"", FailureReasons.sanitizeLogValue(ex.getMessage()));
         }
         scheduleNextRecovery(properties.staleRecoveryIntervalMs() + nextJitterMs());
     }
@@ -363,7 +363,9 @@ public class InterfacePoller implements SmartLifecycle {
             return true;
         } catch (RuntimeException ex) {
             workerSlots.release();
-            LOGGER.error("Failed to dispatch incoming interface {}: {}", candidate.remotePath(), ex.getMessage());
+            LOGGER.error("event=interface_dispatch_failed customer={} type={} file={} reason=\"{}\"",
+                    candidate.customer(), candidate.messageType(), candidate.filename(),
+                    FailureReasons.sanitizeLogValue(ex.getMessage()));
             return false;
         }
     }
@@ -383,23 +385,18 @@ public class InterfacePoller implements SmartLifecycle {
                         InterfacePayloadTooLargeException tooLargeEx
                 ) -> {
                     claimed = true;
-                    LOGGER.error("Failed to process interface {} for customer {}: {}",
-                            claimedInterface.filename(), claimedInterface.customer(), tooLargeEx.getMessage(), tooLargeEx);
-                    moveToErrorSafely(claimedInterface, formatFailureReason(tooLargeEx));
-                    metrics.recordFailed();
+                    handleProcessingFailure(claimedInterface, tooLargeEx, startNanos);
                 }
                 case ClaimReadResult.TransientReadFailure(
                         ClaimedInterface claimedInterface,
                         RuntimeStorageException storageEx
                 ) -> {
                     claimed = true;
-                    metrics.recordStorageError();
-                    LOGGER.warn("Transient SFTP error reading {}; leaving in processing/ for recovery: {}",
-                            claimedInterface.claimedPath(), storageEx.getMessage());
+                    handleTransientStorageFailure(claimedInterface, "read", storageEx, startNanos);
                 }
                 case ClaimReadResult.Ready(ClaimedInterface claimedInterface, byte[] xmlContent) -> {
                     claimed = true;
-                    processClaimedPayload(claimedInterface, xmlContent);
+                    processClaimedPayload(claimedInterface, xmlContent, startNanos);
                 }
             }
         } finally {
@@ -417,39 +414,70 @@ public class InterfacePoller implements SmartLifecycle {
             ClaimReadResult result = storage.tryClaimAndRead(candidate, properties.instanceId());
             return result != null ? result : ClaimReadResult.alreadyClaimed();
         } catch (Exception ex) {
-            LOGGER.warn("Failed to claim {}: {}", candidate.remotePath(), ex.getMessage());
+            LOGGER.warn("event=interface_claim_failed customer={} type={} file={} reason=\"{}\"",
+                    candidate.customer(), candidate.messageType(), candidate.filename(),
+                    FailureReasons.sanitizeLogValue(ex.getMessage()));
             return ClaimReadResult.alreadyClaimed();
         }
     }
 
-    private void processClaimedPayload(ClaimedInterface claimed, byte[] xmlContent) {
+    private void processClaimedPayload(ClaimedInterface claimed, byte[] xmlContent, long startNanos) {
         try {
             processor.process(claimed, xmlContent);
-            if (processor.handlesProcessedFinalization() || finalizeProcessed(claimed)) {
+            if (processor.handlesProcessedFinalization() || finalizeProcessed(claimed, startNanos)) {
                 metrics.recordProcessed();
+                LOGGER.info("event=interface_processed customer={} type={} file={} durationMs={} destination=processed",
+                        claimed.customer(), claimed.messageType(), claimed.filename(), elapsedMillis(startNanos));
             }
         } catch (SharedStorageException | RuntimeStorageException storageEx) {
             // Transient SFTP failure (sftp-shared or downstream storage): leave in processing/ for stale-claim recovery instead of error/.
-            metrics.recordStorageError();
-            LOGGER.warn("Transient SFTP error processing {} for customer {}; leaving in processing/ for recovery: {}",
-                    claimed.claimedPath(), claimed.customer(), storageEx.getMessage());
+            handleTransientStorageFailure(claimed, "process", storageEx, startNanos);
         } catch (Exception ex) {
-            LOGGER.error("Failed to process interface {} for customer {}: {}",
-                    claimed.filename(), claimed.customer(), ex.getMessage(), ex);
-            moveToErrorSafely(claimed, formatFailureReason(ex));
-            metrics.recordFailed();
+            handleProcessingFailure(claimed, ex, startNanos);
         }
     }
 
-    private boolean finalizeProcessed(ClaimedInterface claimed) {
+    private void handleTransientStorageFailure(
+            ClaimedInterface claimed,
+            String stage,
+            Exception storageEx,
+            long startNanos
+    ) {
+        metrics.recordStorageError();
+        LOGGER.warn("event=interface_deferred customer={} type={} file={} stage={} code=TRANSIENT_STORAGE_ERROR "
+                        + "durationMs={} destination=processing reason=\"{}\"",
+                claimed.customer(), claimed.messageType(), claimed.filename(), stage,
+                elapsedMillis(startNanos), FailureReasons.sanitizeLogValue(storageEx.getMessage()));
+        LOGGER.debug("Stack trace for transient storage error on {}", claimed.claimedPath(), storageEx);
+    }
+
+    private void handleProcessingFailure(ClaimedInterface claimed, Exception ex, long startNanos) {
+        FailureReasons.FailureClassification classification = FailureReasons.classify(ex);
+        long durationMs = elapsedMillis(startNanos);
+        String safeReason = FailureReasons.sanitizeLogValue(classification.reason());
+        if (classification.expectedBusinessFailure()) {
+            LOGGER.warn("event=interface_rejected customer={} type={} file={} code={} durationMs={} "
+                            + "destination=error reason=\"{}\"",
+                    claimed.customer(), claimed.messageType(), claimed.filename(),
+                    classification.code(), durationMs, safeReason);
+            LOGGER.debug("Stack trace for expected rejection of {}", claimed.filename(), ex);
+        } else {
+            LOGGER.error("event=interface_error customer={} type={} file={} code={} exception={} durationMs={} "
+                            + "destination=error reason=\"{}\"",
+                    claimed.customer(), claimed.messageType(), claimed.filename(),
+                    classification.code(), ex.getClass().getSimpleName(), durationMs, safeReason, ex);
+        }
+        moveToErrorSafely(claimed, classification.reason());
+        metrics.recordFailed();
+    }
+
+    private boolean finalizeProcessed(ClaimedInterface claimed, long startNanos) {
         try {
             storage.moveToProcessed(claimed);
             return true;
         } catch (RuntimeStorageException storageEx) {
             // Processing already succeeded; record storage error without moving to error/.
-            metrics.recordStorageError();
-            LOGGER.error("Processed {} successfully but failed to move to processed/: {}",
-                    claimed.claimedPath(), storageEx.getMessage(), storageEx);
+            handleTransientStorageFailure(claimed, "finalize", storageEx, startNanos);
             return false;
         }
     }
@@ -458,9 +486,15 @@ public class InterfacePoller implements SmartLifecycle {
         try {
             storage.moveToError(claimed, reason);
         } catch (Exception storageEx) {
-            LOGGER.error("Also failed to move {} to error/: {}",
-                    claimed.claimedPath(), storageEx.getMessage(), storageEx);
+            LOGGER.error("event=interface_move_to_error_failed customer={} type={} file={} reason=\"{}\"",
+                    claimed.customer(), claimed.messageType(), claimed.filename(),
+                    FailureReasons.sanitizeLogValue(storageEx.getMessage()));
+            LOGGER.debug("Stack trace for moveToError failure on {}", claimed.claimedPath(), storageEx);
         }
+    }
+
+    private static long elapsedMillis(long startNanos) {
+        return TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
     }
 
     private void wakePollerIfWaiting() {
@@ -546,11 +580,6 @@ public class InterfacePoller implements SmartLifecycle {
         }
         long bound = maxInclusiveMs == Long.MAX_VALUE ? Long.MAX_VALUE : maxInclusiveMs + 1;
         return ThreadLocalRandom.current().nextLong(bound);
-    }
-
-    // Reason in the error note next to the failed file; readable for the analyst (IT2627T06-154)
-    static String formatFailureReason(Exception cause) {
-        return FailureReasons.describe(cause);
     }
 
     private static void cancelFuture(ScheduledFuture<?> future) {
