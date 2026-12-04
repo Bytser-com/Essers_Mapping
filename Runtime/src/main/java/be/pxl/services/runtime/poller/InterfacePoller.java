@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
@@ -29,8 +28,10 @@ import org.springframework.stereotype.Component;
 
 import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.config.RuntimeSftpConfig;
+import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
+import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
 import be.pxl.services.runtime.exception.RuntimeStorageException;
 import be.pxl.services.runtime.exception.SharedStorageException;
 import be.pxl.services.runtime.metrics.RuntimeMetrics;
@@ -54,12 +55,6 @@ public class InterfacePoller implements SmartLifecycle {
         IDLE,
         DRAINED,
         WORKERS_BUSY
-    }
-
-    private enum ClaimAttempt {
-        DISPATCHED,
-        ALREADY_CLAIMED,
-        FAILED
     }
 
     private final RuntimeInterfaceStorage storage;
@@ -277,8 +272,7 @@ public class InterfacePoller implements SmartLifecycle {
             if (!workerSlots.tryAcquire()) {
                 return new DrainBatchResult(true, handledCount);
             }
-            ClaimAttempt attempt = claimAndDispatch(pendingCandidates.pollFirst());
-            if (attempt == ClaimAttempt.DISPATCHED || attempt == ClaimAttempt.ALREADY_CLAIMED) {
+            if (submitToWorker(pendingCandidates.pollFirst())) {
                 handledCount++;
             }
         }
@@ -363,42 +357,74 @@ public class InterfacePoller implements SmartLifecycle {
         }
     }
 
-    private ClaimAttempt claimAndDispatch(IncomingInterface candidate) {
-        Optional<ClaimedInterface> claimed;
+    private boolean submitToWorker(IncomingInterface candidate) {
         try {
-            claimed = storage.tryClaim(candidate, properties.instanceId());
-        } catch (Exception ex) {
-            workerSlots.release();
-            LOGGER.warn("Failed to claim {}: {}", candidate.remotePath(), ex.getMessage());
-            return ClaimAttempt.FAILED;
-        }
-        if (claimed.isEmpty()) {
-            workerSlots.release();
-            return ClaimAttempt.ALREADY_CLAIMED;
-        }
-        return submitToWorker(claimed.get()) ? ClaimAttempt.DISPATCHED : ClaimAttempt.FAILED;
-    }
-
-    private boolean submitToWorker(ClaimedInterface claimed) {
-        try {
-            workerExecutor.execute(() -> processClaimed(claimed));
+            workerExecutor.execute(() -> claimAndProcess(candidate));
             return true;
         } catch (RuntimeException ex) {
             workerSlots.release();
-            LOGGER.error("Failed to dispatch claimed interface {}: {}", claimed.claimedPath(), ex.getMessage());
+            LOGGER.error("Failed to dispatch incoming interface {}: {}", candidate.remotePath(), ex.getMessage());
             return false;
         }
     }
 
-    private void processClaimed(ClaimedInterface claimed) {
+    private void claimAndProcess(IncomingInterface candidate) {
         long startNanos = System.nanoTime();
         metrics.workerStarted();
+        boolean claimed = false;
         try {
-            Optional<byte[]> xmlContent = readClaimedBytes(claimed);
-            if (xmlContent.isEmpty()) {
-                return;
+            ClaimReadResult claimResult = claimAndReadCandidate(candidate);
+            switch (claimResult) {
+                case ClaimReadResult.AlreadyClaimed ignored -> {
+                    // Claimed by another pod or worker; release slot without skewing latency metrics.
+                }
+                case ClaimReadResult.PayloadTooLarge(
+                        ClaimedInterface claimedInterface,
+                        InterfacePayloadTooLargeException tooLargeEx
+                ) -> {
+                    claimed = true;
+                    LOGGER.error("Failed to process interface {} for customer {}: {}",
+                            claimedInterface.filename(), claimedInterface.customer(), tooLargeEx.getMessage(), tooLargeEx);
+                    moveToErrorSafely(claimedInterface, formatFailureReason(tooLargeEx));
+                    metrics.recordFailed();
+                }
+                case ClaimReadResult.TransientReadFailure(
+                        ClaimedInterface claimedInterface,
+                        RuntimeStorageException storageEx
+                ) -> {
+                    claimed = true;
+                    metrics.recordStorageError();
+                    LOGGER.warn("Transient SFTP error reading {}; leaving in processing/ for recovery: {}",
+                            claimedInterface.claimedPath(), storageEx.getMessage());
+                }
+                case ClaimReadResult.Ready(ClaimedInterface claimedInterface, byte[] xmlContent) -> {
+                    claimed = true;
+                    processClaimedPayload(claimedInterface, xmlContent);
+                }
             }
-            processor.process(claimed, xmlContent.get());
+        } finally {
+            if (claimed) {
+                metrics.recordProcessingDuration(System.nanoTime() - startNanos);
+            }
+            metrics.workerFinished();
+            workerSlots.release();
+            wakePollerIfWaiting();
+        }
+    }
+
+    private ClaimReadResult claimAndReadCandidate(IncomingInterface candidate) {
+        try {
+            ClaimReadResult result = storage.tryClaimAndRead(candidate, properties.instanceId());
+            return result != null ? result : ClaimReadResult.alreadyClaimed();
+        } catch (Exception ex) {
+            LOGGER.warn("Failed to claim {}: {}", candidate.remotePath(), ex.getMessage());
+            return ClaimReadResult.alreadyClaimed();
+        }
+    }
+
+    private void processClaimedPayload(ClaimedInterface claimed, byte[] xmlContent) {
+        try {
+            processor.process(claimed, xmlContent);
             if (processor.handlesProcessedFinalization() || finalizeProcessed(claimed)) {
                 metrics.recordProcessed();
             }
@@ -412,24 +438,6 @@ public class InterfacePoller implements SmartLifecycle {
                     claimed.filename(), claimed.customer(), ex.getMessage(), ex);
             moveToErrorSafely(claimed, formatFailureReason(ex));
             metrics.recordFailed();
-        } finally {
-            metrics.recordProcessingDuration(System.nanoTime() - startNanos);
-            metrics.workerFinished();
-            workerSlots.release();
-            wakePollerIfWaiting();
-        }
-    }
-
-    private Optional<byte[]> readClaimedBytes(ClaimedInterface claimed) {
-        try {
-            byte[] bytes = storage.readBytes(claimed);
-            return Optional.of(bytes != null ? bytes : new byte[0]);
-        } catch (RuntimeStorageException storageEx) {
-            // Transient SFTP failure: record metric & leave in processing/ for stale-claim recovery.
-            metrics.recordStorageError();
-            LOGGER.warn("Transient SFTP error reading {}; leaving in processing/ for recovery: {}",
-                    claimed.claimedPath(), storageEx.getMessage());
-            return Optional.empty();
         }
     }
 

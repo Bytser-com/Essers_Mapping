@@ -46,6 +46,7 @@ import org.springframework.integration.sftp.session.DefaultSftpSessionFactory;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
 
 import be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode;
+import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
@@ -53,6 +54,7 @@ import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -586,6 +588,43 @@ class SftpRuntimeInterfaceStorageIT {
         assertTrue(Files.exists(processingDir));
         assertEquals("<CONVERTED>healed</CONVERTED>", Files.readString(
                 sftpHome.resolve("Clients/nouryon/inbound/processed/healed.xml"), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    @DisplayName("Real SFTP tryClaimAndRead atomically claims and reads in one session and handles size limits")
+    void realSftpTryClaimAndReadWorksEndToEnd() throws Exception {
+        Path incomingDir = Files.createDirectories(sftpHome.resolve("Clients/nouryon/outbound/incoming"));
+        Instant oldTime = testClock.instant().minus(Duration.ofSeconds(30));
+
+        byte[] okPayload = "<DELVRY03><IDOC>single-session</IDOC></DELVRY03>".getBytes(StandardCharsets.UTF_8);
+        Path okFile = incomingDir.resolve("single_ok.xml");
+        Files.write(okFile, okPayload);
+        Files.setLastModifiedTime(okFile, FileTime.from(oldTime));
+
+        Path bigFile = incomingDir.resolve("single_big.xml");
+        Files.write(bigFile, new byte[(int) MAX_FILE_BYTES + 32]);
+        Files.setLastModifiedTime(bigFile, FileTime.from(oldTime));
+
+        List<IncomingInterface> ready = storage.listReadyIncoming(Duration.ofSeconds(3));
+        assertEquals(2, ready.size());
+        IncomingInterface okCandidate = ready.stream()
+                .filter(f -> f.filename().equals("single_ok.xml")).findFirst().orElseThrow();
+        IncomingInterface bigCandidate = ready.stream()
+                .filter(f -> f.filename().equals("single_big.xml")).findFirst().orElseThrow();
+
+        ClaimReadResult firstAttempt = storage.tryClaimAndRead(okCandidate, "pod-1");
+        ClaimReadResult.Ready claimedOk = assertInstanceOf(ClaimReadResult.Ready.class, firstAttempt);
+        assertArrayEquals(okPayload, claimedOk.payload());
+        assertFalse(Files.exists(okFile));
+
+        // Second pod racing on the same incoming file observes AlreadyClaimed
+        assertInstanceOf(ClaimReadResult.AlreadyClaimed.class, storage.tryClaimAndRead(okCandidate, "pod-2"));
+
+        // Oversized file returns PayloadTooLarge with ClaimedInterface handle for quarantine
+        ClaimReadResult bigAttempt = storage.tryClaimAndRead(bigCandidate, "pod-1");
+        ClaimReadResult.PayloadTooLarge tooLarge = assertInstanceOf(ClaimReadResult.PayloadTooLarge.class, bigAttempt);
+        storage.moveToError(tooLarge.claimed(), tooLarge.failure().getMessage());
+        assertTrue(Files.exists(sftpHome.resolve("Clients/nouryon/outbound/error/single_big.xml")));
     }
 
     private static final class MutableClock extends Clock {

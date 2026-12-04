@@ -5,11 +5,15 @@ import java.time.Instant;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
 import be.pxl.services.runtime.exception.RuntimeStorageException;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InterfaceDomainTest {
 
@@ -73,5 +77,39 @@ class InterfaceDomainTest {
         assertEquals("Read failed", withCause.getMessage());
         assertSame(cause, withCause.getCause());
         assertEquals("Not found", messageOnly.getMessage());
+    }
+
+    @Test
+    @DisplayName("ClaimReadResult variants validate inputs and compare Ready payloads by content")
+    void claimReadResultValidatesAndComparesByContent() {
+        ClaimedInterface claimed = new ClaimedInterface(
+                "nouryon", "outbound", "order1.xml", "/Clients/nouryon/outbound",
+                "/Clients/nouryon/outbound/processing/order1.xml.1700000000000.abcdef.processing"
+        );
+
+        assertSame(ClaimReadResult.alreadyClaimed(), ClaimReadResult.alreadyClaimed());
+
+        ClaimReadResult.Ready r1 = ClaimReadResult.ready(claimed, new byte[] { 1, 2, 3 });
+        ClaimReadResult.Ready r2 = ClaimReadResult.ready(claimed, new byte[] { 1, 2, 3 });
+        ClaimReadResult.Ready empty = ClaimReadResult.ready(claimed, null);
+        assertEquals(r1, r2);
+        assertEquals(r1.hashCode(), r2.hashCode());
+        assertNotEquals(r1, empty);
+        assertArrayEquals(new byte[0], empty.payload());
+        assertTrue(r1.toString().contains("payloadBytes=3"));
+
+        InterfacePayloadTooLargeException tooLargeEx = new InterfacePayloadTooLargeException("too big");
+        ClaimReadResult.PayloadTooLarge tooLarge = ClaimReadResult.payloadTooLarge(claimed, tooLargeEx);
+        assertSame(claimed, tooLarge.claimed());
+        assertSame(tooLargeEx, tooLarge.failure());
+
+        RuntimeStorageException storageEx = new RuntimeStorageException("blip");
+        ClaimReadResult.TransientReadFailure transientFail = ClaimReadResult.transientReadFailure(claimed, storageEx);
+        assertSame(claimed, transientFail.claimed());
+        assertSame(storageEx, transientFail.failure());
+
+        assertThrows(NullPointerException.class, () -> ClaimReadResult.ready(null, new byte[0]));
+        assertThrows(NullPointerException.class, () -> ClaimReadResult.payloadTooLarge(claimed, null));
+        assertThrows(NullPointerException.class, () -> ClaimReadResult.transientReadFailure(claimed, null));
     }
 }

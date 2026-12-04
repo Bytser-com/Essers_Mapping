@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
@@ -27,6 +28,7 @@ import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.config.RuntimeSftpConfig;
 import be.pxl.services.runtime.config.RuntimeSftpProperties;
 import be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode;
+import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
@@ -186,16 +188,51 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     }
 
     @Override
+    public ClaimReadResult tryClaimAndRead(IncomingInterface candidate, String instanceId) {
+        Objects.requireNonNull(candidate, "candidate must not be null");
+        String processingDir = joinPath(candidate.baseDir(), PROCESSING_DIR);
+        String claimedPath = joinPath(
+                processingDir, buildClaimedFilename(candidate.filename(), clock.instant()));
+        AtomicReference<ClaimedInterface> claimedRef = new AtomicReference<>();
+        try {
+            ClaimReadResult result = SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+                ClaimedInterface claimed = claimedRef.get();
+                if (claimed == null) {
+                    boolean renamed = directoryOps.renameClaimIntoEnsuredDirectory(
+                            session, candidate.remotePath(), processingDir, claimedPath);
+                    if (!renamed) {
+                        return ClaimReadResult.alreadyClaimed();
+                    }
+                    claimed = new ClaimedInterface(
+                            candidate.customer(), candidate.messageType(), candidate.filename(),
+                            candidate.baseDir(), claimedPath);
+                    claimedRef.set(claimed);
+                }
+                byte[] bytes = readClaimedInSession(session, claimed);
+                return ClaimReadResult.ready(claimed, bytes);
+            });
+            return result != null ? result : ClaimReadResult.alreadyClaimed();
+        } catch (Exception ex) {
+            ClaimedInterface claimed = claimedRef.get();
+            InterfacePayloadTooLargeException tooLarge = findPayloadTooLarge(ex);
+            if (tooLarge != null && claimed != null) {
+                return ClaimReadResult.payloadTooLarge(claimed, tooLarge);
+            }
+            if (claimed != null) {
+                RuntimeStorageException storageEx = new RuntimeStorageException(
+                        "Failed to read claimed interface " + claimed.claimedPath(), ex);
+                return ClaimReadResult.transientReadFailure(claimed, storageEx);
+            }
+            throw new RuntimeStorageException("Failed to claim incoming interface " + candidate.remotePath(), ex);
+        }
+    }
+
+    @Override
     public byte[] readBytes(ClaimedInterface claimed) {
         Objects.requireNonNull(claimed, CLAIMED_REQUIRED_MESSAGE);
         try {
-            byte[] bytes = SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
-                int initialCapacity = verifyRemoteSizeWithinLimit(session, claimed);
-                BoundedByteArrayOutputStream output =
-                        new BoundedByteArrayOutputStream(initialCapacity, maxFileSizeBytes, claimed.filename());
-                session.read(claimed.claimedPath(), output);
-                return output.toExactByteArray();
-            });
+            byte[] bytes = SftpSessionRetrySupport.executeWithRetry(
+                    sftpTemplate, session -> readClaimedInSession(session, claimed));
             return bytes != null ? bytes : new byte[0];
         } catch (Exception ex) {
             InterfacePayloadTooLargeException tooLarge = findPayloadTooLarge(ex);
@@ -204,6 +241,15 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             }
             throw new RuntimeStorageException("Failed to read claimed interface " + claimed.claimedPath(), ex);
         }
+    }
+
+    private byte[] readClaimedInSession(Session<SftpClient.DirEntry> session, ClaimedInterface claimed)
+            throws IOException {
+        int initialCapacity = verifyRemoteSizeWithinLimit(session, claimed);
+        BoundedByteArrayOutputStream output =
+                new BoundedByteArrayOutputStream(initialCapacity, maxFileSizeBytes, claimed.filename());
+        session.read(claimed.claimedPath(), output);
+        return output.toExactByteArray();
     }
 
     @Override

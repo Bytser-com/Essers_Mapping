@@ -4,8 +4,11 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
+import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
+import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
+import be.pxl.services.runtime.exception.RuntimeStorageException;
 
 /**
  * Storage contract for discovering, atomically claiming, reading, and finalizing
@@ -38,6 +41,27 @@ public interface RuntimeInterfaceStorage {
      * Read the full XML payload of a claimed interface in memory.
      */
     byte[] readBytes(ClaimedInterface claimed);
+
+    /**
+     * Atomically claim an incoming file into {@code processing/} and read its XML payload
+     * within a single SFTP session so multi-replica SFTP servers behind shared NFS storage
+     * always observe their own rename immediately.
+     */
+    default ClaimReadResult tryClaimAndRead(IncomingInterface candidate, String instanceId) {
+        Optional<ClaimedInterface> claimedOpt = tryClaim(candidate, instanceId);
+        if (claimedOpt.isEmpty()) {
+            return ClaimReadResult.alreadyClaimed();
+        }
+        ClaimedInterface claimed = claimedOpt.get();
+        try {
+            byte[] payload = readBytes(claimed);
+            return ClaimReadResult.ready(claimed, payload);
+        } catch (InterfacePayloadTooLargeException ex) {
+            return ClaimReadResult.payloadTooLarge(claimed, ex);
+        } catch (RuntimeStorageException ex) {
+            return ClaimReadResult.transientReadFailure(claimed, ex);
+        }
+    }
 
     /**
      * Move a successfully processed interface from {@code processing/} to {@code processed/}.

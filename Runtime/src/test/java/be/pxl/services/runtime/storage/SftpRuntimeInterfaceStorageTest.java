@@ -25,6 +25,7 @@ import org.springframework.integration.file.remote.SessionCallback;
 import org.springframework.integration.file.remote.session.Session;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
 
+import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
@@ -33,6 +34,7 @@ import be.pxl.services.runtime.exception.RuntimeStorageException;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -722,6 +724,110 @@ class SftpRuntimeInterfaceStorageTest {
         assertEquals(0, recovered);
         verify(session).remove("/Clients/nouryon/outbound/processing/" + staleTemp);
         verify(session, never()).remove("/Clients/nouryon/outbound/processing/" + freshTemp);
+    }
+
+    @Test
+    @DisplayName("tryClaimAndRead renames and reads payload within a single SFTP session")
+    void tryClaimAndReadExecutesRenameAndReadInSingleSession() throws Exception {
+        IncomingInterface candidate = sampleIncoming();
+        byte[] expected = "<DELVRY03><IDOC/></DELVRY03>".getBytes(StandardCharsets.UTF_8);
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        doAnswer(invocation -> {
+            OutputStream out = invocation.getArgument(1);
+            out.write(expected);
+            return null;
+        }).when(session).read(anyString(), any(OutputStream.class));
+
+        ClaimReadResult result = storage.tryClaimAndRead(candidate, "runtime-pod-1");
+
+        ClaimReadResult.Ready ready = assertInstanceOf(ClaimReadResult.Ready.class, result);
+        assertArrayEquals(expected, ready.payload());
+        assertTrue(ready.claimed().claimedPath().startsWith("/Clients/nouryon/outbound/processing/order_1.xml."));
+        verify(template, times(1)).execute(any());
+        verify(session).rename(eq(candidate.remotePath()), eq(ready.claimed().claimedPath()));
+        verify(session).read(eq(ready.claimed().claimedPath()), any(OutputStream.class));
+    }
+
+    @Test
+    @DisplayName("tryClaimAndRead returns AlreadyClaimed without reading when another pod won the rename")
+    void tryClaimAndReadReturnsAlreadyClaimedOnRenameRace() throws Exception {
+        IncomingInterface candidate = sampleIncoming();
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        doThrow(new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "No such file"))
+                .when(session).rename(eq(candidate.remotePath()), anyString());
+
+        ClaimReadResult result = storage.tryClaimAndRead(candidate, "runtime-pod-2");
+
+        assertInstanceOf(ClaimReadResult.AlreadyClaimed.class, result);
+        verify(session, never()).read(anyString(), any(OutputStream.class));
+    }
+
+    @Test
+    @DisplayName("tryClaimAndRead returns PayloadTooLarge with ClaimedInterface so poller can quarantine it")
+    void tryClaimAndReadReturnsPayloadTooLargeWithClaimedHandle() throws Exception {
+        IncomingInterface candidate = sampleIncoming();
+        SftpClient sftpClient = mock(SftpClient.class);
+        SftpClient.Attributes attrs = new SftpClient.Attributes();
+        attrs.setSize(MAX_FILE_BYTES + 100);
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        when(session.getClientInstance()).thenReturn(sftpClient);
+        when(sftpClient.stat(anyString())).thenReturn(attrs);
+
+        ClaimReadResult result = storage.tryClaimAndRead(candidate, "runtime-pod-1");
+
+        ClaimReadResult.PayloadTooLarge tooLarge = assertInstanceOf(ClaimReadResult.PayloadTooLarge.class, result);
+        assertEquals("order_1.xml", tooLarge.claimed().filename());
+        verify(session, never()).read(anyString(), any(OutputStream.class));
+    }
+
+    @Test
+    @DisplayName("tryClaimAndRead retries read on a fresh session after transport drop without re-renaming")
+    void tryClaimAndReadRetriesReadAfterTransportDropWithoutReRenaming() throws Exception {
+        IncomingInterface candidate = sampleIncoming();
+        byte[] expected = "<order id=\"retry\"/>".getBytes(StandardCharsets.UTF_8);
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        doThrow(new SshException("Connection reset"))
+                .doAnswer(invocation -> {
+                    OutputStream out = invocation.getArgument(1);
+                    out.write(expected);
+                    return null;
+                })
+                .when(session).read(anyString(), any(OutputStream.class));
+
+        ClaimReadResult result = storage.tryClaimAndRead(candidate, "runtime-pod-1");
+
+        ClaimReadResult.Ready ready = assertInstanceOf(ClaimReadResult.Ready.class, result);
+        assertArrayEquals(expected, ready.payload());
+        verify(session, times(1)).rename(eq(candidate.remotePath()), eq(ready.claimed().claimedPath()));
+        verify(session, times(2)).read(eq(ready.claimed().claimedPath()), any(OutputStream.class));
+        verify(session, times(1)).dirty();
+    }
+
+    @Test
+    @DisplayName("tryClaimAndRead returns TransientReadFailure when read fails after rename succeeded")
+    void tryClaimAndReadReturnsTransientReadFailureAfterRename() throws Exception {
+        IncomingInterface candidate = sampleIncoming();
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        doThrow(new SftpException(SftpConstants.SSH_FX_FAILURE, "Transient NFS error"))
+                .when(session).read(anyString(), any(OutputStream.class));
+
+        ClaimReadResult result = storage.tryClaimAndRead(candidate, "runtime-pod-1");
+
+        ClaimReadResult.TransientReadFailure failure =
+                assertInstanceOf(ClaimReadResult.TransientReadFailure.class, result);
+        assertEquals("order_1.xml", failure.claimed().filename());
+        assertTrue(failure.failure().getMessage().contains("Failed to read claimed interface"));
+    }
+
+    @Test
+    @DisplayName("tryClaimAndRead throws RuntimeStorageException when rename fails before claim")
+    void tryClaimAndReadThrowsWhenRenameFailsBeforeClaim() throws Exception {
+        IncomingInterface candidate = sampleIncoming();
+        when(session.exists("/Clients/nouryon/outbound/processing")).thenReturn(true);
+        doThrow(new SftpException(SftpConstants.SSH_FX_PERMISSION_DENIED, "Permission denied"))
+                .when(session).rename(eq(candidate.remotePath()), anyString());
+
+        assertThrows(RuntimeStorageException.class, () -> storage.tryClaimAndRead(candidate, "runtime-pod-1"));
     }
 
     private IncomingInterface sampleIncoming() {
