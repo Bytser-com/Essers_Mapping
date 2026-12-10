@@ -286,12 +286,15 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
     // Removes a folder that has nothing left in it; failing to do so does not fail the delete
     private void removeIfEmpty(Session<SftpClient.DirEntry> session, String path, String kind) {
-        for (SftpClient.DirEntry entry : folders.list(path)) {
-            if (!SftpFolders.isSpecial(entry.getFilename())) {
-                return;
-            }
-        }
         try {
+            SftpClient.DirEntry[] entries = session.list(path);
+            if (entries != null) {
+                for (SftpClient.DirEntry entry : entries) {
+                    if (!SftpFolders.isSpecial(entry.getFilename())) {
+                        return;
+                    }
+                }
+            }
             session.rmdir(path);
             log.info("Cleaned up empty {} directory '{}'", kind, path);
         } catch (IOException | RuntimeException e) {
@@ -313,12 +316,12 @@ public class SftpProposalStorageService implements ProposalStorageService {
     // Type folder name, else the requested type, else the type in the metadata; always lowercase
     private static String uploadType(ProposalLocation location, ProposalMetadata metadata, String requestedType) {
         if (location.type() != null) {
-            return location.type().toLowerCase();
+            return location.type().toLowerCase(Locale.ROOT);
         }
         if (requestedType != null) {
-            return requestedType.toLowerCase();
+            return requestedType.toLowerCase(Locale.ROOT);
         }
-        return metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : null;
+        return metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase(Locale.ROOT) : null;
     }
 
     /**
@@ -388,7 +391,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
         String versionPath = SftpFolders.path(companyPath, resolvedVersion);
         String type = null;
         if (proposalType != null && !proposalType.isBlank()) {
-            type = folders.findSubfolder(versionPath, SftpFolders.sanitizeSegment(proposalType).toLowerCase());
+            type = folders.findSubfolder(versionPath, SftpFolders.sanitizeSegment(proposalType).toLowerCase(Locale.ROOT));
             // Older proposals keep their files directly in the version folder
             if (type == null && !metadataFile.exists(versionPath)) {
                 throw new EntityNotFoundException("Proposal type directory '" + proposalType + "' does not exist for company '"
@@ -430,12 +433,12 @@ public class SftpProposalStorageService implements ProposalStorageService {
     // Type folder name, else the type in the metadata, else the requested type; always lowercase
     private static String proposalTypeOf(ProposalLocation location, ProposalMetadata metadata, String requestedType) {
         if (location.type() != null) {
-            return location.type().toLowerCase();
+            return location.type().toLowerCase(Locale.ROOT);
         }
         if (metadata != null && metadata.proposalType() != null) {
-            return metadata.proposalType().toLowerCase();
+            return metadata.proposalType().toLowerCase(Locale.ROOT);
         }
-        return requestedType != null ? requestedType.toLowerCase() : null;
+        return requestedType != null ? requestedType.toLowerCase(Locale.ROOT) : null;
     }
 
     private void validateExcelBytes(byte[] fileBytes) {
@@ -465,7 +468,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             return null;
         }
         validateProposalTypeIfPresent(proposalType);
-        return SftpFolders.sanitizeSegment(proposalType).toLowerCase();
+        return SftpFolders.sanitizeSegment(proposalType).toLowerCase(Locale.ROOT);
     }
 
     private void validateCompany(String company) {

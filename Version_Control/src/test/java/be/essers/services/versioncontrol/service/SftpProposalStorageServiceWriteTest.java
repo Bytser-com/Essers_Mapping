@@ -327,7 +327,7 @@ class SftpProposalStorageServiceWriteTest {
             when(session.list(VERSION + "/archief")).thenReturn(new SftpClient.DirEntry[]{
                     folder(".."), file("oud.xlsx"), folder("diep")});
             when(session.list(VERSION + "/archief/diep")).thenReturn(new SftpClient.DirEntry[]{file("x.json")});
-            when(template.list(COMPANY)).thenReturn(new SftpClient.DirEntry[]{folder("v1")});
+            when(session.list(COMPANY)).thenReturn(new SftpClient.DirEntry[]{folder("v1")});
             runOnSession();
 
             service.deleteProposal("vanroey", "v3");
@@ -347,7 +347,7 @@ class SftpProposalStorageServiceWriteTest {
         void emptyCompany_isRemoved() throws IOException {
             existing(COMPANY, VERSION);
             when(template.list(VERSION)).thenReturn(new SftpClient.DirEntry[]{file("x.xlsx")});
-            when(template.list(COMPANY)).thenReturn(new SftpClient.DirEntry[]{folder("."), folder("..")});
+            when(session.list(COMPANY)).thenReturn(new SftpClient.DirEntry[]{folder("."), folder("..")});
             runOnSession();
 
             service.deleteProposal("vanroey", "v3");
@@ -360,7 +360,7 @@ class SftpProposalStorageServiceWriteTest {
         void companyRemovalFails_deleteStillSucceeds() throws IOException {
             existing(COMPANY, VERSION);
             when(template.list(VERSION)).thenReturn(new SftpClient.DirEntry[]{file("x.xlsx")});
-            when(template.list(COMPANY)).thenReturn(null);
+            when(session.list(COMPANY)).thenReturn(null);
             lenient().doThrow(new IOException("not empty")).when(session).rmdir(COMPANY);
             runOnSession();
 
@@ -373,8 +373,8 @@ class SftpProposalStorageServiceWriteTest {
         void typeDelete_keepsVersionWithOtherTypes() throws IOException {
             existing(COMPANY, VERSION, VERSION + "/inbound");
             when(template.list(VERSION + "/inbound")).thenReturn(new SftpClient.DirEntry[]{file("x.xlsx")});
-            when(template.list(VERSION)).thenReturn(new SftpClient.DirEntry[]{folder("."), folder("outbound")});
-            when(template.list(COMPANY)).thenReturn(new SftpClient.DirEntry[]{folder("v3")});
+            when(session.list(VERSION)).thenReturn(new SftpClient.DirEntry[]{folder("."), folder("outbound")});
+            when(session.list(COMPANY)).thenReturn(new SftpClient.DirEntry[]{folder("v3")});
             runOnSession();
 
             service.deleteProposal("vanroey", "v3", "inbound");
@@ -390,9 +390,9 @@ class SftpProposalStorageServiceWriteTest {
         void typeDelete_removesEmptyVersion() throws IOException {
             existing(COMPANY, VERSION, VERSION + "/inbound");
             when(template.list(VERSION + "/inbound")).thenReturn(new SftpClient.DirEntry[]{file("x.xlsx")});
-            when(template.list(VERSION)).thenReturn(new SftpClient.DirEntry[]{folder(".")});
+            when(session.list(VERSION)).thenReturn(new SftpClient.DirEntry[]{folder(".")});
             lenient().doThrow(new IOException("busy")).when(session).rmdir(VERSION);
-            when(template.list(COMPANY)).thenReturn(new SftpClient.DirEntry[0]);
+            when(session.list(COMPANY)).thenReturn(new SftpClient.DirEntry[0]);
             runOnSession();
 
             assertDoesNotThrow(() -> service.deleteProposal("vanroey", "v3", "inbound"));
@@ -407,7 +407,7 @@ class SftpProposalStorageServiceWriteTest {
             existing(COMPANY, VERSION);
             versionHasMetadata();
             when(template.list(VERSION)).thenReturn(new SftpClient.DirEntry[]{file("x.xlsx"), file("metadata.json")});
-            when(template.list(COMPANY)).thenReturn(new SftpClient.DirEntry[]{folder("v1")});
+            when(session.list(COMPANY)).thenReturn(new SftpClient.DirEntry[]{folder("v1")});
             runOnSession();
 
             service.deleteProposal("vanroey", "v3", "inbound");

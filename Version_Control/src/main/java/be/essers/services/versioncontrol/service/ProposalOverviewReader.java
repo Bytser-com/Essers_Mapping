@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -100,7 +101,7 @@ final class ProposalOverviewReader {
                 addVersionFolder(latestByType, company, version, versionPath, versionEntries, typeFilter);
             }
             for (String typeName : typeFolders) {
-                if (matches(typeName, typeFilter) && !latestByType.containsKey(typeName.toLowerCase())) {
+                if (matches(typeName, typeFilter) && !latestByType.containsKey(typeName.toLowerCase(Locale.ROOT))) {
                     addTypeFolder(latestByType, company, version, SftpFolders.path(versionPath, typeName), typeName);
                 }
             }
@@ -117,7 +118,7 @@ final class ProposalOverviewReader {
         SftpClient.DirEntry[] entries = folders.list(typePath);
         ProposalMetadata metadata = metadataFile.read(typePath, entries);
         if (isShowable(metadata, typePath)) {
-            String type = typeName.toLowerCase();
+            String type = typeName.toLowerCase(Locale.ROOT);
             latestByType.put(type, toOverview(company, version, typePath, type, entries, metadata));
         }
     }
@@ -129,7 +130,7 @@ final class ProposalOverviewReader {
         if (!isShowable(metadata, versionPath)) {
             return;
         }
-        String type = metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : "";
+        String type = metadata.proposalType() != null ? metadata.proposalType().toLowerCase(Locale.ROOT) : "";
         if (typeFilter == null || typeFilter.equalsIgnoreCase(type)) {
             latestByType.computeIfAbsent(type, key -> toOverview(company, version, versionPath, key, entries, metadata));
         }
@@ -142,12 +143,12 @@ final class ProposalOverviewReader {
             if (matches(typeFolder, typeFilter)) {
                 String typePath = SftpFolders.path(versionPath, typeFolder);
                 SftpClient.DirEntry[] typeEntries = folders.list(typePath);
-                return toOverview(company, version, typePath, typeFolder.toLowerCase(), typeEntries,
+                return toOverview(company, version, typePath, typeFolder.toLowerCase(Locale.ROOT), typeEntries,
                         metadataFile.read(typePath, typeEntries));
             }
         }
         ProposalMetadata metadata = metadataFile.read(versionPath, versionEntries);
-        String type = metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : null;
+        String type = metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase(Locale.ROOT) : null;
         if (typeFilter != null && (type == null || !type.equalsIgnoreCase(typeFilter))) {
             return null;
         }
@@ -221,9 +222,9 @@ final class ProposalOverviewReader {
     // Type folder name, else the type in the metadata; lowercase
     private static String overviewType(String proposalType, ProposalMetadata metadata) {
         if (proposalType != null && !proposalType.isBlank()) {
-            return proposalType.toLowerCase();
+            return proposalType.toLowerCase(Locale.ROOT);
         }
-        return metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : null;
+        return metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase(Locale.ROOT) : null;
     }
 
     // Version folders of a company, sorted from oldest to newest (v2 before v10)

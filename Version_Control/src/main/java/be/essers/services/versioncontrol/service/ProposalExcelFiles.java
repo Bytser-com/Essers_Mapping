@@ -2,6 +2,8 @@ package be.essers.services.versioncontrol.service;
 
 import org.apache.sshd.sftp.client.SftpClient;
 
+import java.util.Locale;
+
 /** Recognising the Excel of a proposal among the files of its folder. */
 final class ProposalExcelFiles {
 
@@ -24,7 +26,7 @@ final class ProposalExcelFiles {
             }
         }
         for (SftpClient.DirEntry entry : entries) {
-            String name = entry.getFilename().toLowerCase();
+            String name = entry.getFilename().toLowerCase(Locale.ROOT);
             if (!SftpFolders.isDirectory(entry) && (name.endsWith(".xlsx") || name.endsWith(".xls"))) {
                 return entry;
             }
@@ -33,6 +35,6 @@ final class ProposalExcelFiles {
     }
 
     static String contentType(String filename) {
-        return filename != null && filename.toLowerCase().endsWith(".xlsx") ? XLSX_MIME : XLS_MIME;
+        return filename != null && filename.toLowerCase(Locale.ROOT).endsWith(".xlsx") ? XLSX_MIME : XLS_MIME;
     }
 }

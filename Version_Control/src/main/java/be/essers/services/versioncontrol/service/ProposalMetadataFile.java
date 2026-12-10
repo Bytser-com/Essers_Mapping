@@ -72,7 +72,7 @@ final class ProposalMetadataFile {
     void writeAfterUpload(String folderPath, SftpClient.DirEntry[] entries, Upload upload, OffsetDateTime now) {
         String filename = filename(folderPath, entries);
         String path = SftpFolders.path(folderPath, filename != null ? filename : FILENAME);
-        ObjectNode metadata = readJson(path);
+        ObjectNode metadata = filename != null ? readJson(path) : objectMapper.createObjectNode();
         String nowIso = now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
 
         metadata.put("status", "In review");
