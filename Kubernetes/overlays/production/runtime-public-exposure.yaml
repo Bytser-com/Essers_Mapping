@@ -5,7 +5,7 @@
 # Routed through the Production NGINX Ingress Controller (192.168.100.201) and
 # Cloudflare Tunnel (`essers-k8s-production`).
 #
-# Swagger (/docs, /swagger, /v3/api-docs) remains strictly disabled (404) via
+# Swagger (/docs, /v3/api-docs) remains strictly disabled (404) via
 # ENVIRONMENT=production. SFTPGo Web UIs remain private (no public Ingress).
 # ==============================================================================
 apiVersion: networking.k8s.io/v1

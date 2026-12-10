@@ -24,14 +24,37 @@ class SwaggerEndpointTest {
     @DisplayName("Swagger endpoints respond in default/development environment")
     void swaggerAvailableInDevelopment() throws Exception {
         MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        mvc.perform(get("/swagger"))
+        mvc.perform(get("/docs"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(header().string("Location", "/docs"));
+                .andExpect(header().string("Location", "/swagger-ui/index.html"));
+        mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/swagger"))
+                .andExpect(status().isNotFound());
     }
 
     @Nested
     @SpringBootTest
-    @TestPropertySource(properties = "ENVIRONMENT=production")
+    @TestPropertySource(properties = "ENVIRONMENT=testing")
+    class TestingSwaggerTest {
+        @Autowired
+        private WebApplicationContext context;
+
+        @Test
+        @DisplayName("Swagger endpoints respond when ENVIRONMENT is testing")
+        void swaggerEnabledInTesting() throws Exception {
+            MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
+            mvc.perform(get("/docs"))
+                    .andExpect(status().is3xxRedirection())
+                    .andExpect(header().string("Location", "/swagger-ui/index.html"));
+            mvc.perform(get("/v3/api-docs")).andExpect(status().isOk());
+            mvc.perform(get("/swagger")).andExpect(status().isNotFound());
+        }
+    }
+
+    @Nested
+    @SpringBootTest
+    @TestPropertySource(properties = { "ENVIRONMENT=production", "SWAGGER_ENABLED=true" })
     class ProductionSwaggerTest {
         @Autowired
         private WebApplicationContext context;
