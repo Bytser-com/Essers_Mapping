@@ -114,8 +114,8 @@ Every pod CPU, RAM, throttling, network, disk, restart, and log panel filters on
 | **Prometheus CPU (req / limit)** | `150m` / `750m` | `250m` / `1000m` |
 | **Prometheus RAM (req / limit)** | `512Mi` / `1280Mi` | `768Mi` / `1536Mi` |
 | **Grafana PVC (Longhorn)** | `5Gi` (`ReadWriteOnce`) | `5Gi` (`ReadWriteOnce`) |
-| **Grafana CPU (req / limit)** | `50m` / `300m` | `100m` / `400m` |
-| **Grafana RAM (req / limit)** | `128Mi` / `384Mi` | `192Mi` / `512Mi` |
+| **Grafana CPU (req / limit)** | `100m` / `1000m` | `100m` / `1000m` |
+| **Grafana RAM (req / limit)** | `256Mi` / `768Mi` | `256Mi` / `768Mi` |
 | **Grafana Sidecar CPU / RAM** | `10m / 100m`, `32Mi / 128Mi` | `10m / 100m`, `32Mi / 128Mi` |
 | **Alertmanager Retention / PVC** | `120h` (5d) / `2Gi` | `168h` (7d) / `2Gi` |
 | **Alertmanager CPU (req / limit)** | `25m` / `100m` | `25m` / `100m` |
