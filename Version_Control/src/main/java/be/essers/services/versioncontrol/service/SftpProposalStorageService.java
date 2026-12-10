@@ -14,7 +14,6 @@ import tools.jackson.databind.node.ObjectNode;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.sshd.sftp.client.SftpClient;
-import org.apache.sshd.sftp.common.SftpConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.integration.file.remote.session.Session;
@@ -58,6 +57,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
     private final SftpProperties properties;
     private final ObjectMapper objectMapper;
     private final ExcelProposalParser excelProposalParser;
+    private final SftpFolders folders;
 
     @org.springframework.beans.factory.annotation.Autowired
     public SftpProposalStorageService(@org.springframework.beans.factory.annotation.Qualifier("sftpRemoteFileTemplate") SftpRemoteFileTemplate template,
@@ -65,6 +65,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
                                       ObjectMapper objectMapper,
                                       ExcelProposalParser excelProposalParser) {
         this.template = template;
+        this.folders = new SftpFolders(template);
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.excelProposalParser = excelProposalParser != null ? excelProposalParser : new ExcelProposalParser();
@@ -86,13 +87,13 @@ public class SftpProposalStorageService implements ProposalStorageService {
                 if (company.length() > MAX_COMPANY_LENGTH) {
                     throw new IllegalArgumentException("Company parameter must not exceed " + MAX_COMPANY_LENGTH + " characters");
                 }
-                String sanitized = sanitizePathSegment(company);
+                String sanitized = SftpFolders.sanitizeSegment(company);
                 String sanitizedType = null;
                 if (proposalType != null && !proposalType.isBlank()) {
                     if (proposalType.length() > MAX_PROPOSAL_TYPE_LENGTH) {
                         throw new IllegalArgumentException("Proposal type parameter must not exceed " + MAX_PROPOSAL_TYPE_LENGTH + " characters");
                     }
-                    sanitizedType = sanitizePathSegment(proposalType).toLowerCase();
+                    sanitizedType = SftpFolders.sanitizeSegment(proposalType).toLowerCase();
                 }
                 return getOverviewsForCompany(sanitized, sanitizedType);
             } else {
@@ -101,7 +102,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
                     if (proposalType.length() > MAX_PROPOSAL_TYPE_LENGTH) {
                         throw new IllegalArgumentException("Proposal type parameter must not exceed " + MAX_PROPOSAL_TYPE_LENGTH + " characters");
                     }
-                    sanitizedType = sanitizePathSegment(proposalType).toLowerCase();
+                    sanitizedType = SftpFolders.sanitizeSegment(proposalType).toLowerCase();
                 }
                 return listAllProposals(sanitizedType);
             }
@@ -124,34 +125,34 @@ public class SftpProposalStorageService implements ProposalStorageService {
         validateVersion(version);
         validateProposalTypeIfPresent(proposalType);
 
-        String sanitizedCompany = sanitizePathSegment(company);
-        String sanitizedVersion = sanitizePathSegment(version);
+        String sanitizedCompany = SftpFolders.sanitizeSegment(company);
+        String sanitizedVersion = SftpFolders.sanitizeSegment(version);
         String sanitizedProposalType = (proposalType != null && !proposalType.isBlank())
-                ? sanitizePathSegment(proposalType).toLowerCase()
+                ? SftpFolders.sanitizeSegment(proposalType).toLowerCase()
                 : null;
 
         try {
             String rootPath = normalizePath(properties.basePath());
-            String resolvedCompany = resolveDirectoryName(rootPath, sanitizedCompany);
+            String resolvedCompany = folders.findSubfolder(rootPath, sanitizedCompany);
             if (resolvedCompany == null) {
                 throw new EntityNotFoundException("Company directory '" + company + "' does not exist");
             }
 
-            String companyPath = rootPath + "/" + resolvedCompany;
-            String resolvedVersion = resolveDirectoryName(companyPath, sanitizedVersion);
+            String companyPath = SftpFolders.path(rootPath, resolvedCompany);
+            String resolvedVersion = folders.findSubfolder(companyPath, sanitizedVersion);
             if (resolvedVersion == null) {
                 throw new EntityNotFoundException("Version directory '" + version + "' does not exist for company '" + resolvedCompany + "'");
             }
 
-            String versionPath = companyPath + "/" + resolvedVersion;
+            String versionPath = SftpFolders.path(companyPath, resolvedVersion);
             String targetPath = null;
             String resolvedProposalType = null;
 
             if (sanitizedProposalType != null) {
-                resolvedProposalType = resolveDirectoryName(versionPath, sanitizedProposalType);
+                resolvedProposalType = folders.findSubfolder(versionPath, sanitizedProposalType);
                 if (resolvedProposalType != null) {
-                    targetPath = versionPath + "/" + resolvedProposalType;
-                } else if (template.exists(versionPath + "/" + METADATA_FILENAME) || template.exists(versionPath + "/" + FALLBACK_METADATA_FILENAME)) {
+                    targetPath = SftpFolders.path(versionPath, resolvedProposalType);
+                } else if (template.exists(SftpFolders.path(versionPath, METADATA_FILENAME)) || template.exists(SftpFolders.path(versionPath, FALLBACK_METADATA_FILENAME))) {
                     targetPath = versionPath;
                 } else {
                     throw new EntityNotFoundException("Proposal type directory '" + proposalType + "' does not exist for company '" + resolvedCompany + "' and version '" + resolvedVersion + "'");
@@ -160,8 +161,8 @@ public class SftpProposalStorageService implements ProposalStorageService {
                 SftpClient.DirEntry[] vEntries = template.list(versionPath);
                 if (vEntries != null) {
                     for (SftpClient.DirEntry entry : vEntries) {
-                        if (!isSpecialDirectory(entry.getFilename()) && isDirectory(entry)) {
-                            targetPath = versionPath + "/" + entry.getFilename();
+                        if (!SftpFolders.isSpecial(entry.getFilename()) && SftpFolders.isDirectory(entry)) {
+                            targetPath = SftpFolders.path(versionPath, entry.getFilename());
                             resolvedProposalType = entry.getFilename();
                             break;
                         }
@@ -184,7 +185,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             }
 
             String excelFilename = excelEntry.getFilename();
-            String excelFullPath = targetPath + "/" + excelFilename;
+            String excelFullPath = SftpFolders.path(targetPath, excelFilename);
 
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             boolean readSuccess = template.get(excelFullPath, in -> in.transferTo(baos));
@@ -237,34 +238,34 @@ public class SftpProposalStorageService implements ProposalStorageService {
         validateVersion(version);
         validateProposalTypeIfPresent(proposalType);
 
-        String sanitizedCompany = sanitizePathSegment(company);
-        String sanitizedVersion = sanitizePathSegment(version);
+        String sanitizedCompany = SftpFolders.sanitizeSegment(company);
+        String sanitizedVersion = SftpFolders.sanitizeSegment(version);
         String sanitizedProposalType = (proposalType != null && !proposalType.isBlank())
-                ? sanitizePathSegment(proposalType).toLowerCase()
+                ? SftpFolders.sanitizeSegment(proposalType).toLowerCase()
                 : null;
 
         try {
             String rootPath = normalizePath(properties.basePath());
-            String resolvedCompany = resolveDirectoryName(rootPath, sanitizedCompany);
+            String resolvedCompany = folders.findSubfolder(rootPath, sanitizedCompany);
             if (resolvedCompany == null) {
                 throw new EntityNotFoundException("Company directory '" + company + "' does not exist");
             }
 
-            String companyPath = rootPath + "/" + resolvedCompany;
-            String resolvedVersion = resolveDirectoryName(companyPath, sanitizedVersion);
+            String companyPath = SftpFolders.path(rootPath, resolvedCompany);
+            String resolvedVersion = folders.findSubfolder(companyPath, sanitizedVersion);
             if (resolvedVersion == null) {
                 throw new EntityNotFoundException("Version directory '" + version + "' does not exist for company '" + resolvedCompany + "'");
             }
 
-            String versionPath = companyPath + "/" + resolvedVersion;
+            String versionPath = SftpFolders.path(companyPath, resolvedVersion);
             String targetPath = null;
             String resolvedProposalType = null;
 
             if (sanitizedProposalType != null) {
-                resolvedProposalType = resolveDirectoryName(versionPath, sanitizedProposalType);
+                resolvedProposalType = folders.findSubfolder(versionPath, sanitizedProposalType);
                 if (resolvedProposalType != null) {
-                    targetPath = versionPath + "/" + resolvedProposalType;
-                } else if (template.exists(versionPath + "/" + METADATA_FILENAME) || template.exists(versionPath + "/" + FALLBACK_METADATA_FILENAME)) {
+                    targetPath = SftpFolders.path(versionPath, resolvedProposalType);
+                } else if (template.exists(SftpFolders.path(versionPath, METADATA_FILENAME)) || template.exists(SftpFolders.path(versionPath, FALLBACK_METADATA_FILENAME))) {
                     targetPath = versionPath;
                 } else {
                     throw new EntityNotFoundException("Proposal type directory '" + proposalType + "' does not exist for company '" + resolvedCompany + "' and version '" + resolvedVersion + "'");
@@ -273,8 +274,8 @@ public class SftpProposalStorageService implements ProposalStorageService {
                 SftpClient.DirEntry[] vEntries = template.list(versionPath);
                 if (vEntries != null) {
                     for (SftpClient.DirEntry entry : vEntries) {
-                        if (!isSpecialDirectory(entry.getFilename()) && isDirectory(entry)) {
-                            targetPath = versionPath + "/" + entry.getFilename();
+                        if (!SftpFolders.isSpecial(entry.getFilename()) && SftpFolders.isDirectory(entry)) {
+                            targetPath = SftpFolders.path(versionPath, entry.getFilename());
                             resolvedProposalType = entry.getFilename();
                             break;
                         }
@@ -297,7 +298,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             }
 
             String excelFilename = excelEntry.getFilename();
-            String excelFullPath = targetPath + "/" + excelFilename;
+            String excelFullPath = SftpFolders.path(targetPath, excelFilename);
 
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             boolean readSuccess = template.get(excelFullPath, in -> in.transferTo(baos));
@@ -373,34 +374,34 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
         validateExcelBytes(fileBytes);
 
-        String sanitizedCompany = sanitizePathSegment(company);
-        String sanitizedVersion = sanitizePathSegment(version);
+        String sanitizedCompany = SftpFolders.sanitizeSegment(company);
+        String sanitizedVersion = SftpFolders.sanitizeSegment(version);
         String sanitizedProposalType = (proposalType != null && !proposalType.isBlank())
-                ? sanitizePathSegment(proposalType).toLowerCase()
+                ? SftpFolders.sanitizeSegment(proposalType).toLowerCase()
                 : null;
 
         try {
             String rootPath = normalizePath(properties.basePath());
-            String resolvedCompany = resolveDirectoryName(rootPath, sanitizedCompany);
+            String resolvedCompany = folders.findSubfolder(rootPath, sanitizedCompany);
             if (resolvedCompany == null) {
                 throw new EntityNotFoundException("Company directory '" + company + "' does not exist");
             }
 
-            String companyPath = rootPath + "/" + resolvedCompany;
-            String resolvedVersion = resolveDirectoryName(companyPath, sanitizedVersion);
+            String companyPath = SftpFolders.path(rootPath, resolvedCompany);
+            String resolvedVersion = folders.findSubfolder(companyPath, sanitizedVersion);
             if (resolvedVersion == null) {
                 throw new EntityNotFoundException("Version directory '" + version + "' does not exist for company '" + resolvedCompany + "'");
             }
 
-            String versionPath = companyPath + "/" + resolvedVersion;
+            String versionPath = SftpFolders.path(companyPath, resolvedVersion);
             String targetFolderPath = null;
             String resolvedProposalType = null;
 
             if (sanitizedProposalType != null) {
-                resolvedProposalType = resolveDirectoryName(versionPath, sanitizedProposalType);
+                resolvedProposalType = folders.findSubfolder(versionPath, sanitizedProposalType);
                 if (resolvedProposalType != null) {
-                    targetFolderPath = versionPath + "/" + resolvedProposalType;
-                } else if (template.exists(versionPath + "/" + METADATA_FILENAME) || template.exists(versionPath + "/" + FALLBACK_METADATA_FILENAME)) {
+                    targetFolderPath = SftpFolders.path(versionPath, resolvedProposalType);
+                } else if (template.exists(SftpFolders.path(versionPath, METADATA_FILENAME)) || template.exists(SftpFolders.path(versionPath, FALLBACK_METADATA_FILENAME))) {
                     targetFolderPath = versionPath;
                 } else {
                     throw new EntityNotFoundException("Proposal type directory '" + proposalType + "' does not exist for company '" + resolvedCompany + "' and version '" + resolvedVersion + "'");
@@ -409,8 +410,8 @@ public class SftpProposalStorageService implements ProposalStorageService {
                 SftpClient.DirEntry[] vEntries = template.list(versionPath);
                 if (vEntries != null) {
                     for (SftpClient.DirEntry entry : vEntries) {
-                        if (!isSpecialDirectory(entry.getFilename()) && isDirectory(entry)) {
-                            targetFolderPath = versionPath + "/" + entry.getFilename();
+                        if (!SftpFolders.isSpecial(entry.getFilename()) && SftpFolders.isDirectory(entry)) {
+                            targetFolderPath = SftpFolders.path(versionPath, entry.getFilename());
                             resolvedProposalType = entry.getFilename();
                             break;
                         }
@@ -433,12 +434,12 @@ public class SftpProposalStorageService implements ProposalStorageService {
             if (existingExcelEntry != null) {
                 targetFilename = existingExcelEntry.getFilename();
             } else if (originalFilename != null && !originalFilename.isBlank()) {
-                targetFilename = sanitizePathSegment(originalFilename);
+                targetFilename = SftpFolders.sanitizeSegment(originalFilename);
             } else {
                 targetFilename = "mappingproposal.xlsx";
             }
 
-            String targetFullPath = targetFolderPath + "/" + targetFilename;
+            String targetFullPath = SftpFolders.path(targetFolderPath, targetFilename);
 
             // 1. Write the new Excel file to SFTP (overwriting existing file)
             template.execute(session -> {
@@ -456,7 +457,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             if (metadataFileName == null) {
                 metadataFileName = METADATA_FILENAME;
             }
-            String metadataFullPath = targetFolderPath + "/" + metadataFileName;
+            String metadataFullPath = SftpFolders.path(targetFolderPath, metadataFileName);
 
             // Read existing metadata raw JSON if possible, else create new
             ByteArrayOutputStream metaBaos = new ByteArrayOutputStream();
@@ -548,35 +549,35 @@ public class SftpProposalStorageService implements ProposalStorageService {
         validateVersion(version);
         validateProposalTypeIfPresent(proposalType);
 
-        String sanitizedCompany = sanitizePathSegment(company);
-        String sanitizedVersion = sanitizePathSegment(version);
+        String sanitizedCompany = SftpFolders.sanitizeSegment(company);
+        String sanitizedVersion = SftpFolders.sanitizeSegment(version);
         String sanitizedProposalType = (proposalType != null && !proposalType.isBlank())
-                ? sanitizePathSegment(proposalType).toLowerCase()
+                ? SftpFolders.sanitizeSegment(proposalType).toLowerCase()
                 : null;
 
         try {
             String rootPath = normalizePath(properties.basePath());
-            String resolvedCompany = resolveDirectoryName(rootPath, sanitizedCompany);
+            String resolvedCompany = folders.findSubfolder(rootPath, sanitizedCompany);
             if (resolvedCompany == null) {
                 throw new EntityNotFoundException("Company directory '" + company + "' does not exist");
             }
 
-            String companyPath = rootPath + "/" + resolvedCompany;
-            String resolvedVersion = resolveDirectoryName(companyPath, sanitizedVersion);
+            String companyPath = SftpFolders.path(rootPath, resolvedCompany);
+            String resolvedVersion = folders.findSubfolder(companyPath, sanitizedVersion);
             if (resolvedVersion == null) {
                 throw new EntityNotFoundException("Version directory '" + version + "' does not exist for company '" + resolvedCompany + "'");
             }
 
-            String versionPath = companyPath + "/" + resolvedVersion;
+            String versionPath = SftpFolders.path(companyPath, resolvedVersion);
             String targetDeletePath;
             boolean isTypeSubdir = false;
 
             if (sanitizedProposalType != null) {
-                String resolvedProposalType = resolveDirectoryName(versionPath, sanitizedProposalType);
+                String resolvedProposalType = folders.findSubfolder(versionPath, sanitizedProposalType);
                 if (resolvedProposalType != null) {
-                    targetDeletePath = versionPath + "/" + resolvedProposalType;
+                    targetDeletePath = SftpFolders.path(versionPath, resolvedProposalType);
                     isTypeSubdir = true;
-                } else if (template.exists(versionPath + "/" + METADATA_FILENAME) || template.exists(versionPath + "/" + FALLBACK_METADATA_FILENAME)) {
+                } else if (template.exists(SftpFolders.path(versionPath, METADATA_FILENAME)) || template.exists(SftpFolders.path(versionPath, FALLBACK_METADATA_FILENAME))) {
                     targetDeletePath = versionPath;
                 } else {
                     throw new EntityNotFoundException("Proposal type directory '" + proposalType + "' does not exist for company '" + resolvedCompany + "' and version '" + resolvedVersion + "'");
@@ -592,11 +593,11 @@ public class SftpProposalStorageService implements ProposalStorageService {
                 if (targetEntries != null) {
                     for (SftpClient.DirEntry entry : targetEntries) {
                         String name = entry.getFilename();
-                        if (isSpecialDirectory(name)) {
+                        if (SftpFolders.isSpecial(name)) {
                             continue;
                         }
-                        String childPath = targetDeletePath + "/" + name;
-                        if (isDirectory(entry)) {
+                        String childPath = SftpFolders.path(targetDeletePath, name);
+                        if (SftpFolders.isDirectory(entry)) {
                             deleteRecursively(session, childPath);
                         } else {
                             session.remove(childPath);
@@ -611,7 +612,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
                     boolean versionEmpty = true;
                     if (remainingInVersion != null) {
                         for (SftpClient.DirEntry entry : remainingInVersion) {
-                            if (!isSpecialDirectory(entry.getFilename())) {
+                            if (!SftpFolders.isSpecial(entry.getFilename())) {
                                 versionEmpty = false;
                                 break;
                             }
@@ -632,7 +633,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
                 boolean isEmpty = true;
                 if (remaining != null) {
                     for (SftpClient.DirEntry entry : remaining) {
-                        if (!isSpecialDirectory(entry.getFilename())) {
+                        if (!SftpFolders.isSpecial(entry.getFilename())) {
                             isEmpty = false;
                             break;
                         }
@@ -663,11 +664,11 @@ public class SftpProposalStorageService implements ProposalStorageService {
         if (entries != null) {
             for (SftpClient.DirEntry entry : entries) {
                 String name = entry.getFilename();
-                if (isSpecialDirectory(name)) {
+                if (SftpFolders.isSpecial(name)) {
                     continue;
                 }
-                String childPath = path + "/" + name;
-                if (isDirectory(entry)) {
+                String childPath = SftpFolders.path(path, name);
+                if (SftpFolders.isDirectory(entry)) {
                     deleteRecursively(session, childPath);
                 } else {
                     session.remove(childPath);
@@ -691,12 +692,12 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
     private List<CompanyProposalOverviewDto> getOverviewsForCompany(String company, String proposalTypeFilter) {
         String rootPath = normalizePath(properties.basePath());
-        String resolvedCompany = resolveDirectoryName(rootPath, company);
+        String resolvedCompany = folders.findSubfolder(rootPath, company);
         if (resolvedCompany == null) {
             throw new EntityNotFoundException("Company directory '" + company + "' does not exist at " + rootPath);
         }
 
-        String companyPath = rootPath + "/" + resolvedCompany;
+        String companyPath = SftpFolders.path(rootPath, resolvedCompany);
         List<String> versions = listVersions(companyPath);
         if (versions.isEmpty()) {
             throw new EntityNotFoundException("No proposal versions found for company '" + resolvedCompany + "'");
@@ -705,8 +706,8 @@ public class SftpProposalStorageService implements ProposalStorageService {
         List<CompanyProposalOverviewDto> overviews = findLatestProposalsForCompany(rootPath, resolvedCompany, versions, proposalTypeFilter);
         if (overviews.isEmpty()) {
             String latestVersion = versions.get(versions.size() - 1);
-            String versionPath = companyPath + "/" + latestVersion;
-            SftpClient.DirEntry[] versionEntries = listVersionEntries(versionPath);
+            String versionPath = SftpFolders.path(companyPath, latestVersion);
+            SftpClient.DirEntry[] versionEntries = folders.list(versionPath);
             CompanyProposalOverviewDto fallback = buildCompanyOverviewFallback(resolvedCompany, latestVersion, versionPath, versionEntries, proposalTypeFilter);
             if (fallback != null) {
                 return List.of(fallback);
@@ -731,11 +732,11 @@ public class SftpProposalStorageService implements ProposalStorageService {
         List<CompanyProposalOverviewDto> results = new ArrayList<>();
         for (SftpClient.DirEntry entry : entries) {
             String entryName = entry.getFilename();
-            if (isSpecialDirectory(entryName) || !isDirectory(entry)) {
+            if (SftpFolders.isSpecial(entryName) || !SftpFolders.isDirectory(entry)) {
                 continue;
             }
 
-            String companyPath = rootPath + "/" + entryName;
+            String companyPath = SftpFolders.path(rootPath, entryName);
             List<String> versions = listVersions(companyPath);
             List<CompanyProposalOverviewDto> companyOverviews = findLatestProposalsForCompany(rootPath, entryName, versions, proposalTypeFilter);
             results.addAll(companyOverviews);
@@ -751,17 +752,17 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
     private List<CompanyProposalOverviewDto> findLatestProposalsForCompany(
             String rootPath, String companyName, List<String> versions, String proposalTypeFilter) {
-        String companyPath = rootPath + "/" + companyName;
+        String companyPath = SftpFolders.path(rootPath, companyName);
         Map<String, CompanyProposalOverviewDto> latestByType = new LinkedHashMap<>();
 
         for (int i = versions.size() - 1; i >= 0; i--) {
             String version = versions.get(i);
-            String versionPath = companyPath + "/" + version;
-            SftpClient.DirEntry[] versionEntries = listVersionEntries(versionPath);
+            String versionPath = SftpFolders.path(companyPath, version);
+            SftpClient.DirEntry[] versionEntries = folders.list(versionPath);
 
             List<SftpClient.DirEntry> subdirs = new ArrayList<>();
             for (SftpClient.DirEntry entry : versionEntries) {
-                if (!isSpecialDirectory(entry.getFilename()) && isDirectory(entry)) {
+                if (!SftpFolders.isSpecial(entry.getFilename()) && SftpFolders.isDirectory(entry)) {
                     subdirs.add(entry);
                 }
             }
@@ -776,8 +777,8 @@ public class SftpProposalStorageService implements ProposalStorageService {
                     if (latestByType.containsKey(typeKey)) {
                         continue;
                     }
-                    String typePath = versionPath + "/" + typeName;
-                    SftpClient.DirEntry[] typeEntries = listVersionEntries(typePath);
+                    String typePath = SftpFolders.path(versionPath, typeName);
+                    SftpClient.DirEntry[] typeEntries = folders.list(typePath);
                     ProposalMetadata metadata = readMetadata(typePath, typeEntries);
                     if (metadata == null || metadata.status() == null) {
                         continue;
@@ -822,13 +823,13 @@ public class SftpProposalStorageService implements ProposalStorageService {
     private CompanyProposalOverviewDto buildCompanyOverviewFallback(
             String companyName, String version, String versionPath, SftpClient.DirEntry[] versionEntries, String proposalTypeFilter) {
         for (SftpClient.DirEntry entry : versionEntries) {
-            if (!isSpecialDirectory(entry.getFilename()) && isDirectory(entry)) {
+            if (!SftpFolders.isSpecial(entry.getFilename()) && SftpFolders.isDirectory(entry)) {
                 String typeName = entry.getFilename().toLowerCase();
                 if (proposalTypeFilter != null && !typeName.equalsIgnoreCase(proposalTypeFilter)) {
                     continue;
                 }
-                String typePath = versionPath + "/" + entry.getFilename();
-                SftpClient.DirEntry[] typeEntries = listVersionEntries(typePath);
+                String typePath = SftpFolders.path(versionPath, entry.getFilename());
+                SftpClient.DirEntry[] typeEntries = folders.list(typePath);
                 ProposalMetadata metadata = readMetadata(typePath, typeEntries);
                 return toOverview(companyName, version, typePath, typeName, typeEntries, metadata);
             }
@@ -843,25 +844,9 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
     // Version folders of a company, sorted from oldest to newest (v2 before v10)
     private List<String> listVersions(String companyPath) {
-        SftpClient.DirEntry[] companyEntries = template.list(companyPath);
-        List<String> versions = new ArrayList<>();
-        if (companyEntries == null) {
-            return versions;
-        }
-
-        for (SftpClient.DirEntry entry : companyEntries) {
-            String name = entry.getFilename();
-            if (!isSpecialDirectory(name) && isDirectory(entry)) {
-                versions.add(name);
-            }
-        }
+        List<String> versions = folders.subfolders(companyPath);
         versions.sort(VersionComparator.INSTANCE);
         return versions;
-    }
-
-    private SftpClient.DirEntry[] listVersionEntries(String versionPath) {
-        SftpClient.DirEntry[] versionEntries = template.list(versionPath);
-        return versionEntries != null ? versionEntries : new SftpClient.DirEntry[0];
     }
 
     // Returns why the proposal data cannot be shown in the overview, or null when it is valid
@@ -950,7 +935,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
         String filename = (excelEntry != null)
                 ? excelEntry.getFilename()
                 : (metadata != null ? metadata.filename() : null);
-        String fullPath = (filename != null) ? versionPath + "/" + filename : null;
+        String fullPath = (filename != null) ? SftpFolders.path(versionPath, filename) : null;
 
         String createdDate = (metadata != null && metadata.createdDate() != null)
                 ? metadata.createdDate()
@@ -994,7 +979,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             return null;
         }
 
-        String metadataPath = versionPath + "/" + metadataFile;
+        String metadataPath = SftpFolders.path(versionPath, metadataFile);
         try {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             boolean success = template.get(metadataPath, in -> in.transferTo(baos));
@@ -1010,21 +995,21 @@ public class SftpProposalStorageService implements ProposalStorageService {
     private String resolveMetadataFilename(String versionPath, SftpClient.DirEntry[] versionEntries) {
         if (versionEntries != null && versionEntries.length > 0) {
             for (SftpClient.DirEntry entry : versionEntries) {
-                if (METADATA_FILENAME.equalsIgnoreCase(entry.getFilename()) && !isDirectory(entry)) {
+                if (METADATA_FILENAME.equalsIgnoreCase(entry.getFilename()) && !SftpFolders.isDirectory(entry)) {
                     return entry.getFilename();
                 }
             }
             for (SftpClient.DirEntry entry : versionEntries) {
-                if (FALLBACK_METADATA_FILENAME.equalsIgnoreCase(entry.getFilename()) && !isDirectory(entry)) {
+                if (FALLBACK_METADATA_FILENAME.equalsIgnoreCase(entry.getFilename()) && !SftpFolders.isDirectory(entry)) {
                     return entry.getFilename();
                 }
             }
             return null;
         }
-        if (template.exists(versionPath + "/" + METADATA_FILENAME)) {
+        if (template.exists(SftpFolders.path(versionPath, METADATA_FILENAME))) {
             return METADATA_FILENAME;
         }
-        if (template.exists(versionPath + "/" + FALLBACK_METADATA_FILENAME)) {
+        if (template.exists(SftpFolders.path(versionPath, FALLBACK_METADATA_FILENAME))) {
             return FALLBACK_METADATA_FILENAME;
         }
         return null;
@@ -1037,14 +1022,14 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
         if (preferredFilename != null && !preferredFilename.isBlank()) {
             for (SftpClient.DirEntry entry : entries) {
-                if (!isDirectory(entry) && preferredFilename.equalsIgnoreCase(entry.getFilename())) {
+                if (!SftpFolders.isDirectory(entry) && preferredFilename.equalsIgnoreCase(entry.getFilename())) {
                     return entry;
                 }
             }
         }
 
         for (SftpClient.DirEntry entry : entries) {
-            if (!isDirectory(entry)) {
+            if (!SftpFolders.isDirectory(entry)) {
                 String name = entry.getFilename().toLowerCase();
                 if (name.endsWith(".xlsx") || name.endsWith(".xls")) {
                     return entry;
@@ -1052,23 +1037,6 @@ public class SftpProposalStorageService implements ProposalStorageService {
             }
         }
 
-        return null;
-    }
-
-    private String resolveDirectoryName(String parentPath, String targetName) {
-        String exactPath = parentPath + "/" + targetName;
-        if (template.exists(exactPath)) {
-            return targetName;
-        }
-
-        SftpClient.DirEntry[] entries = template.list(parentPath);
-        if (entries != null) {
-            for (SftpClient.DirEntry entry : entries) {
-                if (isDirectory(entry) && entry.getFilename().equalsIgnoreCase(targetName)) {
-                    return entry.getFilename();
-                }
-            }
-        }
         return null;
     }
 
@@ -1105,18 +1073,6 @@ public class SftpProposalStorageService implements ProposalStorageService {
         return EXCEL_XLS_MIME;
     }
 
-    private boolean isSpecialDirectory(String name) {
-        return ".".equals(name) || "..".equals(name);
-    }
-
-    private boolean isDirectory(SftpClient.DirEntry entry) {
-        if (entry.getAttributes() == null) {
-            return false;
-        }
-        return entry.getAttributes().isDirectory()
-                || entry.getAttributes().getType() == SftpConstants.SSH_FILEXFER_TYPE_DIRECTORY;
-    }
-
     private void validateCompany(String company) {
         if (company == null || company.isBlank()) {
             throw new IllegalArgumentException("Company parameter must not be empty");
@@ -1143,20 +1099,12 @@ public class SftpProposalStorageService implements ProposalStorageService {
         }
     }
 
-    private String sanitizePathSegment(String segment) {
-        String trimmed = segment.trim();
-        if (trimmed.contains("/") || trimmed.contains("\\") || trimmed.contains("..")) {
-            throw new IllegalArgumentException("Path segment contains illegal characters: " + segment);
-        }
-        return trimmed;
-    }
-
     private String normalizePath(String path) {
         if (path == null || path.isBlank()) {
             return "/Proposals";
         }
         String trimmed = path.trim();
-        if (trimmed.endsWith("/")) {
+        if (trimmed.endsWith(SftpFolders.SEPARATOR)) {
             return trimmed.substring(0, trimmed.length() - 1);
         }
         return trimmed;
