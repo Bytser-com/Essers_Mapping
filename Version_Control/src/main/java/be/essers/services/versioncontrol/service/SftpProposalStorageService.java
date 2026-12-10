@@ -8,9 +8,7 @@ import be.essers.services.versioncontrol.domain.dto.ProposalMetadata;
 import be.essers.services.versioncontrol.domain.dto.ProposalRowDto;
 import be.essers.services.versioncontrol.exception.EntityNotFoundException;
 import be.essers.services.versioncontrol.exception.StorageException;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ObjectNode;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.sshd.sftp.client.SftpClient;
@@ -23,21 +21,15 @@ import org.springframework.stereotype.Service;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.file.attribute.FileTime;
-import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.*;
 
 @Service
 public class SftpProposalStorageService implements ProposalStorageService {
 
     private static final Logger log = LoggerFactory.getLogger(SftpProposalStorageService.class);
-    private static final String METADATA_FILENAME = "metadata.json";
-    private static final String FALLBACK_METADATA_FILENAME = "proposal.json";
     private static final String EXCEL_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     private static final String EXCEL_XLS_MIME = "application/vnd.ms-excel";
     private static final int MAX_COMPANY_LENGTH = 20;
@@ -48,14 +40,10 @@ public class SftpProposalStorageService implements ProposalStorageService {
     private static final Set<String> AI_STATUSES = Set.of("RUNNING", "FAILED");
     // Status of the AI review and of the conversion (story IT2627T06-63)
     private static final Set<String> STEP_STATUSES = Set.of("NOT_RUN", "RUNNING", "SUCCEEDED", "FAILED");
-    // Written by the AI review and the conversion of an earlier Excel; cleared on a new upload
-    private static final List<String> REVIEW_RESULT_FIELDS = List.of(
-            "review_status", "conversion_status", "ai_status", "ai_review",
-            "ai_review_error", "conversion_error", "cleanup_error");
 
     private final SftpRemoteFileTemplate template;
     private final SftpProperties properties;
-    private final ObjectMapper objectMapper;
+    private final ProposalMetadataFile metadataFile;
     private final ExcelProposalParser excelProposalParser;
     private final SftpFolders folders;
 
@@ -67,7 +55,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
         this.template = template;
         this.folders = new SftpFolders(template);
         this.properties = properties;
-        this.objectMapper = objectMapper;
+        this.metadataFile = new ProposalMetadataFile(template, objectMapper);
         this.excelProposalParser = excelProposalParser != null ? excelProposalParser : new ExcelProposalParser();
     }
 
@@ -127,7 +115,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             ProposalMetadata metadata = excel.metadata();
             String createdDate = (metadata != null && metadata.createdDate() != null)
                     ? metadata.createdDate()
-                    : extractFileTimestamp(excel.entry());
+                    : IsoTimes.created(excel.entry());
 
             return new ProposalFileDetailsDto(
                     excel.location().company(),
@@ -166,12 +154,12 @@ public class SftpProposalStorageService implements ProposalStorageService {
             String companyName = (metadata != null && metadata.company() != null && !metadata.company().isBlank())
                     ? metadata.company()
                     : excel.location().company();
-            String[] upload = parseDateAndTime((metadata != null && metadata.createdDate() != null)
+            String[] upload = IsoTimes.dateAndTime((metadata != null && metadata.createdDate() != null)
                     ? metadata.createdDate()
-                    : extractFileTimestamp(excel.entry()));
-            String[] update = parseDateAndTime((metadata != null && metadata.updatedAt() != null)
+                    : IsoTimes.created(excel.entry()));
+            String[] update = IsoTimes.dateAndTime((metadata != null && metadata.updatedAt() != null)
                     ? metadata.updatedAt()
-                    : extractFileModifyTimestamp(excel.entry()));
+                    : IsoTimes.modified(excel.entry()));
 
             return new ProposalFileDataDto(
                     excel.location().version(),
@@ -217,7 +205,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             String resolvedProposalType = location.type();
 
             SftpClient.DirEntry[] folderEntries = listProposalFolder(targetFolderPath);
-            ProposalMetadata metadata = readMetadata(targetFolderPath, folderEntries);
+            ProposalMetadata metadata = metadataFile.read(targetFolderPath, folderEntries);
             SftpClient.DirEntry existingExcelEntry = findExcelEntry(folderEntries, metadata != null ? metadata.filename() : null);
 
             String targetFilename;
@@ -231,79 +219,25 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
             String targetFullPath = SftpFolders.path(targetFolderPath, targetFilename);
 
-            // 1. Write the new Excel file to SFTP (overwriting existing file)
+            // Overwrite the Excel first, then mark the proposal as "In review" for it
             template.execute(session -> {
                 session.write(new ByteArrayInputStream(fileBytes), targetFullPath);
                 return null;
             });
 
-            // 2. Update metadata: updated_time, updated_date, and status = "In review"
             OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-            String nowIso = now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
-            String nowDate = now.toLocalDate().toString();
-            String nowTime = now.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
-
-            String metadataFileName = resolveMetadataFilename(targetFolderPath, folderEntries);
-            if (metadataFileName == null) {
-                metadataFileName = METADATA_FILENAME;
-            }
-            String metadataFullPath = SftpFolders.path(targetFolderPath, metadataFileName);
-
-            // Read existing metadata raw JSON if possible, else create new
-            ByteArrayOutputStream metaBaos = new ByteArrayOutputStream();
-            boolean metaRead = template.get(metadataFullPath, in -> in.transferTo(metaBaos));
-
-            ObjectNode rootNode;
-            if (metaRead && metaBaos.size() > 0) {
-                try {
-                    JsonNode parsed = objectMapper.readTree(metaBaos.toByteArray());
-                    rootNode = parsed.isObject() ? (ObjectNode) parsed : objectMapper.createObjectNode();
-                } catch (Exception e) {
-                    log.warn("Failed to parse existing metadata JSON at {}, recreating: {}", metadataFullPath, e.getMessage());
-                    rootNode = objectMapper.createObjectNode();
-                }
-            } else {
-                rootNode = objectMapper.createObjectNode();
-            }
-
-            rootNode.put("status", "In review");
-            // The new Excel has not been checked yet, so earlier results no longer apply
-            REVIEW_RESULT_FIELDS.forEach(rootNode::remove);
-            rootNode.put("updated_at", nowIso);
-            rootNode.put("updated_date", nowDate);
-            rootNode.put("updated_time", nowTime);
-            rootNode.put("filename", targetFilename);
             String effectiveType = (resolvedProposalType != null)
                     ? resolvedProposalType.toLowerCase()
                     : (proposalType != null ? proposalType.toLowerCase() : (metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : null));
-            if (effectiveType != null) {
-                rootNode.put("proposal_type", effectiveType.toLowerCase());
-                rootNode.put("proposalType", effectiveType.toLowerCase());
-            }
-            if (!rootNode.has("customer") && !rootNode.has("company")) {
-                rootNode.put("company", resolvedCompany);
-                rootNode.put("customer", resolvedCompany);
-            }
-            if (!rootNode.has("version")) {
-                rootNode.put("version", resolvedVersion);
-            }
-            if (!rootNode.has("createdDate") && !rootNode.has("uploaded_at")) {
-                rootNode.put("createdDate", nowIso);
-                rootNode.put("uploaded_at", nowIso);
-            }
+            metadataFile.writeAfterUpload(targetFolderPath, folderEntries,
+                    new ProposalMetadataFile.Upload(resolvedCompany, resolvedVersion, targetFilename, effectiveType), now);
+            String nowIso = now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
 
-            byte[] updatedMetaBytes = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(rootNode);
-            template.execute(session -> {
-                session.write(new ByteArrayInputStream(updatedMetaBytes), metadataFullPath);
-                return null;
-            });
-
-            // 3. Return updated ProposalFileDetailsDto
             String base64Content = Base64.getEncoder().encodeToString(fileBytes);
             String contentType = getExcelContentType(targetFilename);
             String createdDate = (metadata != null && metadata.createdDate() != null)
                     ? metadata.createdDate()
-                    : (existingExcelEntry != null ? extractFileTimestamp(existingExcelEntry) : nowIso);
+                    : (existingExcelEntry != null ? IsoTimes.created(existingExcelEntry) : nowIso);
             String createdBy = (metadata != null) ? metadata.createdBy() : null;
             String description = (metadata != null) ? metadata.description() : null;
 
@@ -480,7 +414,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
         if (proposalType != null && !proposalType.isBlank()) {
             type = folders.findSubfolder(versionPath, SftpFolders.sanitizeSegment(proposalType).toLowerCase());
             // Older proposals keep their files directly in the version folder
-            if (type == null && !hasMetadata(versionPath)) {
+            if (type == null && !metadataFile.exists(versionPath)) {
                 throw new EntityNotFoundException("Proposal type directory '" + proposalType + "' does not exist for company '"
                         + resolvedCompany + "' and version '" + resolvedVersion + "'");
             }
@@ -490,11 +424,6 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
         String folderPath = type != null ? SftpFolders.path(versionPath, type) : versionPath;
         return new ProposalLocation(resolvedCompany, resolvedVersion, companyPath, versionPath, folderPath, type);
-    }
-
-    private boolean hasMetadata(String folderPath) {
-        return template.exists(SftpFolders.path(folderPath, METADATA_FILENAME))
-                || template.exists(SftpFolders.path(folderPath, FALLBACK_METADATA_FILENAME));
     }
 
     private SftpClient.DirEntry[] listProposalFolder(String folderPath) {
@@ -507,7 +436,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
     private ProposalExcel readProposalExcel(ProposalLocation location) {
         SftpClient.DirEntry[] entries = listProposalFolder(location.folderPath());
-        ProposalMetadata metadata = readMetadata(location.folderPath(), entries);
+        ProposalMetadata metadata = metadataFile.read(location.folderPath(), entries);
         SftpClient.DirEntry entry = findExcelEntry(entries, metadata != null ? metadata.filename() : null);
         if (entry == null) {
             throw new EntityNotFoundException("No Excel proposal file found for company '" + location.company()
@@ -599,7 +528,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
         // Newest upload first; the company name keeps the order stable
         results.sort(Comparator
-                .comparing((CompanyProposalOverviewDto p) -> parseUploadTime(p.createdDate()),
+                .comparing((CompanyProposalOverviewDto p) -> IsoTimes.parse(p.createdDate()),
                         Comparator.nullsLast(Comparator.reverseOrder()))
                 .thenComparing(CompanyProposalOverviewDto::company, String.CASE_INSENSITIVE_ORDER));
         return results;
@@ -634,7 +563,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
                     }
                     String typePath = SftpFolders.path(versionPath, typeName);
                     SftpClient.DirEntry[] typeEntries = folders.list(typePath);
-                    ProposalMetadata metadata = readMetadata(typePath, typeEntries);
+                    ProposalMetadata metadata = metadataFile.read(typePath, typeEntries);
                     if (metadata == null || metadata.status() == null) {
                         continue;
                     }
@@ -647,7 +576,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
                     latestByType.put(typeKey, dto);
                 }
             } else {
-                ProposalMetadata metadata = readMetadata(versionPath, versionEntries);
+                ProposalMetadata metadata = metadataFile.read(versionPath, versionEntries);
                 if (metadata == null || metadata.status() == null) {
                     continue;
                 }
@@ -685,11 +614,11 @@ public class SftpProposalStorageService implements ProposalStorageService {
                 }
                 String typePath = SftpFolders.path(versionPath, entry.getFilename());
                 SftpClient.DirEntry[] typeEntries = folders.list(typePath);
-                ProposalMetadata metadata = readMetadata(typePath, typeEntries);
+                ProposalMetadata metadata = metadataFile.read(typePath, typeEntries);
                 return toOverview(companyName, version, typePath, typeName, typeEntries, metadata);
             }
         }
-        ProposalMetadata metadata = readMetadata(versionPath, versionEntries);
+        ProposalMetadata metadata = metadataFile.read(versionPath, versionEntries);
         String typeName = metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : null;
         if (proposalTypeFilter != null && (typeName == null || !typeName.equalsIgnoreCase(proposalTypeFilter))) {
             return null;
@@ -715,71 +644,10 @@ public class SftpProposalStorageService implements ProposalStorageService {
         if (metadata.aiStatus() != null && !metadata.aiStatus().isBlank() && !AI_STATUSES.contains(metadata.aiStatus())) {
             return "unknown AI status '" + metadata.aiStatus() + "'";
         }
-        if (parseUploadTime(metadata.createdDate()) == null) {
+        if (IsoTimes.parse(metadata.createdDate()) == null) {
             return "upload time is missing or not an ISO 8601 timestamp";
         }
         return null;
-    }
-
-    // ISO 8601 upload time, e.g. 2026-10-22T14:05:00+02:00; a time without timezone is taken as UTC
-    static Instant parseUploadTime(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        String text = value.trim();
-        try {
-            return OffsetDateTime.parse(text).toInstant();
-        } catch (DateTimeParseException e) {
-            try {
-                return LocalDateTime.parse(text).toInstant(ZoneOffset.UTC);
-            } catch (DateTimeParseException ignored) {
-                return null;
-            }
-        }
-    }
-
-    static String[] parseDateAndTime(String timestamp) {
-        if (timestamp == null || timestamp.isBlank()) {
-            return new String[]{null, null};
-        }
-        String text = timestamp.trim();
-        try {
-            OffsetDateTime odt = OffsetDateTime.parse(text);
-            String date = odt.toLocalDate().toString();
-            String time = odt.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
-            return new String[]{date, time};
-        } catch (DateTimeParseException ignored) {
-        }
-        try {
-            LocalDateTime ldt = LocalDateTime.parse(text);
-            String date = ldt.toLocalDate().toString();
-            String time = ldt.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
-            return new String[]{date, time};
-        } catch (DateTimeParseException ignored) {
-        }
-        try {
-            Instant instant = Instant.parse(text);
-            OffsetDateTime odt = instant.atOffset(ZoneOffset.UTC);
-            String date = odt.toLocalDate().toString();
-            String time = odt.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
-            return new String[]{date, time};
-        } catch (DateTimeParseException ignored) {
-        }
-        if (text.contains("T")) {
-            String[] parts = text.split("T", 2);
-            String date = parts[0].trim();
-            String timePart = parts[1].trim();
-            String time = timePart.replaceAll("([+-]\\d{2}:?\\d{2}|Z)$", "").trim();
-            if (time.length() > 8) {
-                time = time.substring(0, 8);
-            }
-            return new String[]{date, time.isBlank() ? null : time};
-        }
-        if (text.contains(" ")) {
-            String[] parts = text.split(" ", 2);
-            return new String[]{parts[0].trim(), parts[1].trim()};
-        }
-        return new String[]{text, null};
     }
 
     private CompanyProposalOverviewDto toOverview(String companyName, String version, String versionPath,
@@ -794,7 +662,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
         String createdDate = (metadata != null && metadata.createdDate() != null)
                 ? metadata.createdDate()
-                : (excelEntry != null ? extractFileTimestamp(excelEntry) : null);
+                : (excelEntry != null ? IsoTimes.created(excelEntry) : null);
         String createdBy = (metadata != null) ? metadata.createdBy() : null;
         String description = (metadata != null) ? metadata.description() : null;
         String status = (metadata != null) ? metadata.status() : null;
@@ -828,48 +696,6 @@ public class SftpProposalStorageService implements ProposalStorageService {
         return STEP_STATUSES.contains(upper) ? upper : null;
     }
 
-    private ProposalMetadata readMetadata(String versionPath, SftpClient.DirEntry[] versionEntries) {
-        String metadataFile = resolveMetadataFilename(versionPath, versionEntries);
-        if (metadataFile == null) {
-            return null;
-        }
-
-        String metadataPath = SftpFolders.path(versionPath, metadataFile);
-        try {
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            boolean success = template.get(metadataPath, in -> in.transferTo(baos));
-            if (success && baos.size() > 0) {
-                return objectMapper.readValue(baos.toByteArray(), ProposalMetadata.class);
-            }
-        } catch (Exception e) {
-            log.warn("Failed to parse metadata file at {}: {}", metadataPath, e.getMessage());
-        }
-        return null;
-    }
-
-    private String resolveMetadataFilename(String versionPath, SftpClient.DirEntry[] versionEntries) {
-        if (versionEntries != null && versionEntries.length > 0) {
-            for (SftpClient.DirEntry entry : versionEntries) {
-                if (METADATA_FILENAME.equalsIgnoreCase(entry.getFilename()) && !SftpFolders.isDirectory(entry)) {
-                    return entry.getFilename();
-                }
-            }
-            for (SftpClient.DirEntry entry : versionEntries) {
-                if (FALLBACK_METADATA_FILENAME.equalsIgnoreCase(entry.getFilename()) && !SftpFolders.isDirectory(entry)) {
-                    return entry.getFilename();
-                }
-            }
-            return null;
-        }
-        if (template.exists(SftpFolders.path(versionPath, METADATA_FILENAME))) {
-            return METADATA_FILENAME;
-        }
-        if (template.exists(SftpFolders.path(versionPath, FALLBACK_METADATA_FILENAME))) {
-            return FALLBACK_METADATA_FILENAME;
-        }
-        return null;
-    }
-
     private SftpClient.DirEntry findExcelEntry(SftpClient.DirEntry[] entries, String preferredFilename) {
         if (entries == null || entries.length == 0) {
             return null;
@@ -892,32 +718,6 @@ public class SftpProposalStorageService implements ProposalStorageService {
             }
         }
 
-        return null;
-    }
-
-    private String extractFileTimestamp(SftpClient.DirEntry entry) {
-        if (entry == null || entry.getAttributes() == null) {
-            return null;
-        }
-        FileTime createTime = entry.getAttributes().getCreateTime();
-        if (createTime != null) {
-            return createTime.toInstant().toString();
-        }
-        FileTime modifyTime = entry.getAttributes().getModifyTime();
-        if (modifyTime != null) {
-            return modifyTime.toInstant().toString();
-        }
-        return null;
-    }
-
-    private String extractFileModifyTimestamp(SftpClient.DirEntry entry) {
-        if (entry == null || entry.getAttributes() == null) {
-            return null;
-        }
-        FileTime modifyTime = entry.getAttributes().getModifyTime();
-        if (modifyTime != null) {
-            return modifyTime.toInstant().toString();
-        }
         return null;
     }
 

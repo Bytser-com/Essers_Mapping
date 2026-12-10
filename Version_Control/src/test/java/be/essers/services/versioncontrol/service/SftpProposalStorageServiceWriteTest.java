@@ -444,42 +444,42 @@ class SftpProposalStorageServiceWriteTest {
     // --- timestamps -------------------------------------------------------------------------
 
     @Nested
-    @DisplayName("parseDateAndTime")
+    @DisplayName("IsoTimes.dateAndTime")
     class DateAndTime {
 
         @Test
         @DisplayName("splits ISO 8601 times with and without timezone")
         void isoTimes() {
             assertArrayEquals(new String[]{"2026-10-22", "14:05:00"},
-                    SftpProposalStorageService.parseDateAndTime("2026-10-22T14:05:00+02:00"));
+                    IsoTimes.dateAndTime("2026-10-22T14:05:00+02:00"));
             assertArrayEquals(new String[]{"2026-10-22", "14:05:00"},
-                    SftpProposalStorageService.parseDateAndTime(" 2026-10-22T14:05:00 "));
+                    IsoTimes.dateAndTime(" 2026-10-22T14:05:00 "));
             assertArrayEquals(new String[]{"2026-10-22", "14:05:00"},
-                    SftpProposalStorageService.parseDateAndTime("2026-10-22T14:05"));
+                    IsoTimes.dateAndTime("2026-10-22T14:05"));
             assertArrayEquals(new String[]{"2026-10-22", "14:05:07"},
-                    SftpProposalStorageService.parseDateAndTime("2026-10-22T14:05:07.123Z"));
+                    IsoTimes.dateAndTime("2026-10-22T14:05:07.123Z"));
         }
 
         @Test
         @DisplayName("falls back to splitting other text on T or a space")
         void otherText() {
             assertArrayEquals(new String[]{"2026-10-22", "14h05"},
-                    SftpProposalStorageService.parseDateAndTime("2026-10-22T14h05+02:00"));
+                    IsoTimes.dateAndTime("2026-10-22T14h05+02:00"));
             assertArrayEquals(new String[]{"2026-10-22", "14h05min"},
-                    SftpProposalStorageService.parseDateAndTime("2026-10-22T14h05min00sZ"));
+                    IsoTimes.dateAndTime("2026-10-22T14h05min00sZ"));
             assertArrayEquals(new String[]{"2026-10-22", null},
-                    SftpProposalStorageService.parseDateAndTime("2026-10-22T"));
+                    IsoTimes.dateAndTime("2026-10-22T"));
             assertArrayEquals(new String[]{"22/10/2026", "14:05"},
-                    SftpProposalStorageService.parseDateAndTime("22/10/2026 14:05"));
+                    IsoTimes.dateAndTime("22/10/2026 14:05"));
             assertArrayEquals(new String[]{"22/10/2026", null},
-                    SftpProposalStorageService.parseDateAndTime("22/10/2026"));
+                    IsoTimes.dateAndTime("22/10/2026"));
         }
 
         @Test
         @DisplayName("returns two nulls for an empty value")
         void emptyValue() {
-            assertArrayEquals(new String[]{null, null}, SftpProposalStorageService.parseDateAndTime(null));
-            assertArrayEquals(new String[]{null, null}, SftpProposalStorageService.parseDateAndTime("  "));
+            assertArrayEquals(new String[]{null, null}, IsoTimes.dateAndTime(null));
+            assertArrayEquals(new String[]{null, null}, IsoTimes.dateAndTime("  "));
         }
     }
 }

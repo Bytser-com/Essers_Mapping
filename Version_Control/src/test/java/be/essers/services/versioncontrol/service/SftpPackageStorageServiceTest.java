@@ -444,15 +444,15 @@ class SftpPackageStorageServiceTest {
     }
 
     @Test
-    @DisplayName("parseCreationTime reads ISO 8601 with and without timezone and rejects other text")
-    void parseCreationTime_parsesIsoTimes() {
+    @DisplayName("IsoTimes.parse reads ISO 8601 with and without timezone and rejects other text")
+    void isoTimesParse_parsesIsoTimes() {
         assertEquals(Instant.parse("2026-10-22T12:05:00Z"),
-                PackageFolder.parseCreationTime("2026-10-22T14:05:00+02:00"));
+                IsoTimes.parse("2026-10-22T14:05:00+02:00"));
         assertEquals(Instant.parse("2026-10-22T14:05:00Z"),
-                PackageFolder.parseCreationTime("2026-10-22T14:05:00"));
-        assertNull(PackageFolder.parseCreationTime("22/10/2026"));
-        assertNull(PackageFolder.parseCreationTime(" "));
-        assertNull(PackageFolder.parseCreationTime(null));
+                IsoTimes.parse("2026-10-22T14:05:00"));
+        assertNull(IsoTimes.parse("22/10/2026"));
+        assertNull(IsoTimes.parse(" "));
+        assertNull(IsoTimes.parse(null));
     }
 
     @Test
