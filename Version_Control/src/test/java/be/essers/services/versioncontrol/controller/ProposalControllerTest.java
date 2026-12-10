@@ -26,6 +26,7 @@ import java.util.List;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -517,6 +518,22 @@ class ProposalControllerTest {
                         .content(new byte[]{1, 2, 3}))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.title").value("Missing Required Parameter"));
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file with a PDF returns 415 with the Excel-only message")
+    void overwriteProposalFile_pdf_returns415() throws Exception {
+        mockMvc.perform(put("/proposals/file")
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound")
+                        .contentType(MediaType.APPLICATION_PDF)
+                        .content("%PDF-1.4".getBytes()))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.title").value("Unsupported File Type"))
+                .andExpect(jsonPath("$.detail").value("Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard"));
+
+        verify(proposalStorageService, never()).overwriteProposalFile(any(), any(), any(), any(), any());
     }
 
     @Test

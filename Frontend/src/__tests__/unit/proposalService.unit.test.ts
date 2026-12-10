@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { approveProposal, CONVERTER_API, deleteProposal, getProposal, getProposalFile, VERSION_CONTROL_API } from '../../services/proposalService'
+import { approveProposal, CONVERTER_API, deleteProposal, EXCEL_ONLY_MESSAGE, getProposal, getProposalFile, isExcelFile, uploadProposalFile, VERSION_CONTROL_API } from '../../services/proposalService'
 // Fake fetch response: only the fields proposalService reads
 function respond(status: number, body?: unknown) {
   return vi.fn().mockResolvedValue({ ok: status >= 200 && status < 300, status, json: async () => body })
@@ -18,6 +18,24 @@ describe('proposalService', () => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     vi.useRealTimers()
+  })
+
+  describe('uploadProposalFile (TC-43-02)', () => {
+    it('turns a 415 from Version Control into the Excel-only message', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(415))
+      const pdf = new File(['%PDF'], 'document.pdf', { type: 'application/pdf' })
+
+      // Act + Assert
+      await expect(uploadProposalFile('brunos', 'v1', 'inbound', pdf)).rejects.toThrow(EXCEL_ONLY_MESSAGE)
+    })
+
+    it('recognises .xlsx files regardless of case', () => {
+      expect(isExcelFile(new File([''], 'a.xlsx'))).toBe(true)
+      expect(isExcelFile(new File([''], 'A.XLSX'))).toBe(true)
+      expect(isExcelFile(new File([''], 'a.pdf'))).toBe(false)
+      expect(isExcelFile(new File([''], 'a.xlsx.pdf'))).toBe(false)
+    })
   })
 
   describe('getProposal', () => {
