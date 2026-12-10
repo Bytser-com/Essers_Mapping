@@ -30,6 +30,7 @@ class StubAI:
 
 
 def test_selected_provider_and_usage_are_normalized(monkeypatch):
+    """TC-277-01: the provider and model from the configuration are used."""
     stub = StubAI(AIResponse('{"mappings": []}', 120, 21, 141))
     monkeypatch.setenv('AI_PROVIDER', 'claude')
     monkeypatch.setenv('ANTHROPIC_MODEL', 'fake-test-model')
@@ -45,6 +46,7 @@ def test_selected_provider_and_usage_are_normalized(monkeypatch):
 
 
 def test_usage_is_counted_even_if_output_is_invalid(monkeypatch):
+    """TC-277-04: invalid JSON gives a clear error and usage is still logged."""
     monkeypatch.setenv('AI_PROVIDER', 'gemini')
     stub = StubAI(AIResponse('NOT JSON', 31, 8, 39))
     monkeypatch.setattr(service, 'create_provider', lambda name, settings: stub)
@@ -56,16 +58,19 @@ def test_usage_is_counted_even_if_output_is_invalid(monkeypatch):
 
 
 def test_truncated_result_rejected():
+    """TC-277-04: a response cut off by the token limit is rejected."""
     with pytest.raises(AIProviderError, match='token limit'):
         parse_mappings(AIResponse(text='{"mappings": []}', truncated=True))
 
 
 def test_unimplemented_provider_rejected():
+    """TC-277-01: an unknown provider gives a configuration error."""
     with pytest.raises(ConfigError, match='Unknown AI_PROVIDER'):
         create_provider('copilot', SimpleNamespace())
 
 
 def test_claude_schema_preserves_original_and_disallows_extra_keys():
+    """TC-277-02: the Claude schema allows no extra keys and keeps the original."""
     original = {'type': 'object', 'properties': {
         'items': {'type': 'array', 'items': {'type': 'object', 'properties': {'code': {'type': 'string'}},
                                           'required': ['code']}}}, 'required': ['items']}
@@ -76,6 +81,7 @@ def test_claude_schema_preserves_original_and_disallows_extra_keys():
 
 
 def test_claude_adapter_maps_schema_and_token_usage(monkeypatch):
+    """TC-277-02: the Claude adapter returns the shared schema and counts tokens."""
     class APIStatusError(Exception):
         status_code = 429
     class APIConnectionError(Exception):
@@ -123,13 +129,14 @@ def test_claude_adapter_maps_schema_and_token_usage(monkeypatch):
 
 
 def test_provider_is_included_in_checkpoint_signature():
+    """TC-277-01: results of one provider are not reused for another."""
     a = job_signature({'provider': 'gemini', 'model': 'same'}, 'data', 'prompt', 'code')
     b = job_signature({'provider': 'claude', 'model': 'same'}, 'data', 'prompt', 'code')
     assert a != b
 
 
 def test_gemini_adapter_keeps_structured_output_and_reports_usage(monkeypatch):
-    """Mock the Gemini SDK so this test works without installing an API client."""
+    """TC-277-03: Gemini keeps structured output and reports usage (mocked SDK, no API client needed)."""
     from types import ModuleType
 
     import google
