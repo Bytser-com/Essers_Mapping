@@ -6,7 +6,6 @@ New provider-specific transports live in scripts/ai/providers/.
 from __future__ import annotations
 
 from .ai.service import run_ai
-from .prompt_builder import build_mapping_contents
 
 
 def run_gemini(source_fields, target_fields, reference_examples=None, **kwargs):

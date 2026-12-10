@@ -5,6 +5,7 @@ import json
 
 from .config import PROMPT_PATH
 
+
 def build_mapping_contents(
     source_fields: list[dict],
     target_fields: list[dict],

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .ai.service import run_ai
 from .config import (
     HISTORICAL_DIR,
     OUTPUT_DIR,
@@ -31,7 +32,6 @@ from .experiment_tracker import ExperimentTracker
 from .historical_evidence import extract_reference_evidence
 from .mapping_validator import find_proposals_needing_retry, validate_mappings
 from .models import MappingResult, MappingSettings, PreviewResult
-from .ai.service import run_ai
 from .prompt_builder import build_mapping_contents
 from .safe_files import atomic_writer, confined_path
 from .xml_parser import (

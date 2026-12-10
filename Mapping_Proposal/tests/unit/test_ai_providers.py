@@ -130,8 +130,10 @@ def test_provider_is_included_in_checkpoint_signature():
 
 def test_gemini_adapter_keeps_structured_output_and_reports_usage(monkeypatch):
     """Mock the Gemini SDK so this test works without installing an API client."""
-    import google
     from types import ModuleType
+
+    import google
+
     from scripts.ai.providers.gemini import GeminiProvider
 
     class FakeClient:

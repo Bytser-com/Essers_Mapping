@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable
 
 from scripts.config import ROOT, ai_max_attempts, load_settings
-from scripts.errors import AIProviderError, ConfigError
+from scripts.errors import ConfigError
 from scripts.prompt_builder import build_mapping_contents
 
 from .factory import create_provider
