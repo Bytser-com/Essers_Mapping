@@ -162,8 +162,19 @@ jobs:
               grep -q "kind: Deployment" "$RUNNER_TEMP/rendered-${env_dir}.yaml"
               grep -q "kind: Service" "$RUNNER_TEMP/rendered-${env_dir}.yaml"
               grep -q "kind: NetworkPolicy" "$RUNNER_TEMP/rendered-${env_dir}.yaml"
+              if grep -q "CHANGE_ME_" "$RUNNER_TEMP/rendered-${env_dir}.yaml"; then
+                echo "::error::Overlay ${env_dir} still contains placeholder secrets; secrets must stay outside Kustomize for Argo CD."
+                exit 1
+              fi
             fi
           done
+
+          if [ -f "cluster-addons/argocd/project.yaml" ]; then
+            echo "Validating Argo CD manifests exist..."
+            test -f "cluster-addons/argocd/values.yaml"
+            test -f "cluster-addons/argocd/applications/testing.yaml"
+            test -f "cluster-addons/argocd/applications/production.yaml"
+          fi
 
           if [ -d "cluster-addons/cloudflared" ]; then
             echo "Validating Kustomize build for cluster addon: cloudflared..."
@@ -465,21 +476,19 @@ jobs:
               --timeout 5m
           fi
 
-      - name: Render manifests while preserving service CD releases
-        if: steps.manifests.outputs.exists == 'true' && (env.MODE == 'apply' || env.MODE == 'restart')
-        shell: bash
-        run: |
-          set -euo pipefail
-          kubectl kustomize "overlays/${OVERLAY}" > "$RUNNER_TEMP/rendered-overlay.yaml"
-          kubectl create --dry-run=client --validate=false \
-            -f "$RUNNER_TEMP/rendered-overlay.yaml" -o json > "$RUNNER_TEMP/rendered-overlay.json"
-          kubectl get deployments -n "$NAMESPACE" -o json --ignore-not-found > "$RUNNER_TEMP/live-deployments.json"
-          if [ ! -s "$RUNNER_TEMP/live-deployments.json" ]; then
-            printf '{"items":[]}' > "$RUNNER_TEMP/live-deployments.json"
+          # 8. Argo CD (GitOps controller for application workloads)
+          if [ -f "cluster-addons/argocd/values.yaml" ]; then
+            echo "Reconciling Argo CD via Helm..."
+            helm repo add argo https://argoproj.github.io/argo-helm --force-update
+            helm repo update
+            helm upgrade --install argocd argo/argo-cd \
+              --namespace argocd \
+              --create-namespace \
+              -f "cluster-addons/argocd/values.yaml" \
+              --wait \
+              --timeout 5m
+            kubectl apply -f "cluster-addons/argocd/project.yaml"
           fi
-          python3 "$GITHUB_WORKSPACE/Scripts/preserve-cd-images.py" \
-            --live "$RUNNER_TEMP/live-deployments.json" \
-            < "$RUNNER_TEMP/rendered-overlay.json" > "$RUNNER_TEMP/rendered-deploy.json"
 
       - name: Deploy Kubernetes overlay (${{ env.OVERLAY }})
         id: deploy
@@ -490,6 +499,13 @@ jobs:
 
           APPLY_LOG="$RUNNER_TEMP/k8s-apply.log"
           rm -f "$APPLY_LOG"
+
+          # Ensure target namespace and cluster secrets exist outside Argo CD
+          kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+          if [ -f "base/common/secrets.yaml" ]; then
+            echo "Applying cluster secrets to ${NAMESPACE}..."
+            kubectl apply -n "$NAMESPACE" -f "base/common/secrets.yaml" 2>&1 | tee "$APPLY_LOG"
+          fi
 
           # Migrate legacy standalone runtime-backend-hpa so KEDA ScaledObject can take ownership
           if kubectl get hpa runtime-backend-hpa -n "$NAMESPACE" >/dev/null 2>&1; then
@@ -503,26 +519,40 @@ jobs:
             fi
           fi
 
-          echo "Applying Kustomize overlay: overlays/${OVERLAY} (Namespace: ${NAMESPACE})..."
-          kubectl apply -f "$RUNNER_TEMP/rendered-deploy.json" 2>&1 | tee "$APPLY_LOG"
+          # Hand off application deployment to Argo CD
+          ARGOCD_APP="essers-mapping-${OVERLAY}"
+          echo "Syncing ${ARGOCD_APP} via Argo CD..."
+          kubectl apply -f "cluster-addons/argocd/project.yaml" 2>&1 | tee -a "$APPLY_LOG"
+          kubectl apply -f "cluster-addons/argocd/applications/${OVERLAY}.yaml" 2>&1 | tee -a "$APPLY_LOG"
+          kubectl -n argocd annotate application "$ARGOCD_APP" argocd.argoproj.io/refresh=hard --overwrite
 
-          # Restart deployments when requested or on Testing (:latest mutable image tags with Always pull policy)
-          if [ "$MODE" = "restart" ] || [ "$OVERLAY" = "testing" ]; then
-            echo "Triggering rolling restart of deployments in ${NAMESPACE}..."
-            kubectl rollout restart deployment -n "$NAMESPACE" 2>&1 | tee -a "$APPLY_LOG"
+          # Wait for Argo CD to reach Synced and Healthy
+          READY=false
+          for attempt in $(seq 1 60); do
+            SYNC_STATUS=$(kubectl -n argocd get application "$ARGOCD_APP" -o jsonpath='{.status.sync.status}' 2>/dev/null || true)
+            HEALTH_STATUS=$(kubectl -n argocd get application "$ARGOCD_APP" -o jsonpath='{.status.health.status}' 2>/dev/null || true)
+            echo "Argo CD ${ARGOCD_APP} (${attempt}/60): sync=${SYNC_STATUS:-Pending}, health=${HEALTH_STATUS:-Pending}"
+            if [ "$SYNC_STATUS" = "Synced" ] && [ "$HEALTH_STATUS" = "Healthy" ]; then
+              READY=true
+              break
+            fi
+            sleep 5
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "::error::Argo CD application ${ARGOCD_APP} did not become Synced and Healthy in time."
+            kubectl -n argocd describe application "$ARGOCD_APP" || true
+            exit 1
           fi
 
-          # Verify rollout status for all deployments in the target namespace
-          echo "Waiting for deployments in ${NAMESPACE} to become ready..."
-          for deploy in $(kubectl get deployments -n "$NAMESPACE" -o jsonpath='{.items[*].metadata.name}'); do
-            echo "Waiting for rollout of deployment/${deploy}..."
-            if ! kubectl rollout status "deployment/${deploy}" -n "$NAMESPACE" --timeout=300s 2>&1 | tee -a "$APPLY_LOG"; then
-              echo "::error::Rollout failed or timed out for deployment/${deploy} in ${NAMESPACE}. Triggering automatic rollback..."
-              kubectl rollout undo "deployment/${deploy}" -n "$NAMESPACE" 2>&1 | tee -a "$APPLY_LOG"
-              kubectl rollout status "deployment/${deploy}" -n "$NAMESPACE" --timeout=180s 2>&1 | tee -a "$APPLY_LOG" || true
-              exit 1
-            fi
-          done
+          # Optional manual restart when explicitly requested
+          if [ "$MODE" = "restart" ]; then
+            echo "Triggering rolling restart of deployments in ${NAMESPACE}..."
+            kubectl rollout restart deployment -n "$NAMESPACE" 2>&1 | tee -a "$APPLY_LOG"
+            for deploy in $(kubectl get deployments -n "$NAMESPACE" -o jsonpath='{.items[*].metadata.name}'); do
+              kubectl rollout status "deployment/${deploy}" -n "$NAMESPACE" --timeout=300s 2>&1 | tee -a "$APPLY_LOG"
+            done
+          fi
 
           # Display assigned LoadBalancer IPs and workload status
           kubectl get svc,pods,pvc,hpa,netpol -n "$NAMESPACE" -o wide
