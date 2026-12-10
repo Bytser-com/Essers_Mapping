@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .ai.base import AIProvider
+from .ai.factory import create_provider
 from .ai.service import run_ai
 from .config import (
     HISTORICAL_DIR,
@@ -325,8 +327,9 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     logger.info('Experiment tracking: output/experiments.csv and output/experiments/ (global log)')
     # 'stage' records where a failure happened, for the experiment log.
     stage = 'setup'
+    active_adapter: AIProvider | None = None
     try:
-        # The provider factory validates its own credentials at call time.
+        # Lazily initialize once: fully restored jobs need no API credentials.
 
         proposals = []
         source_paths = {f['path'] for f in inputs.source_fields}
@@ -346,12 +349,18 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
 
             logger.info(f'Mapping batch {index}/{len(inputs.batches)}: {len(batch)} target fields')
             try:
-                batch_proposals = _map_batch(inputs, batch, source_paths, provider, model, tracker)
+                if active_adapter is None:
+                    active_adapter = create_provider(provider, ai_settings)
+                batch_proposals = _map_batch(
+                    inputs, batch, source_paths, provider, model, tracker, active_adapter,
+                )
             except QuotaExceededError as error:
                 # Add the resume hint; all batches finished so far are on disk.
                 raise QuotaExceededError(
                     f'{error} Completed batches are saved. Run the SAME command to resume.',
                     code=error.code,
+                    retryable=error.retryable,
+                    retry_after=error.retry_after,
                 ) from None
             # Save this batch immediately, so a later failure cannot lose it.
             save_json(checkpoint, {'signature': signature, 'targets': target_paths,
@@ -426,6 +435,9 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
         )
         logger.info(f'Experiment failure/interruption recorded: output/experiments/{tracker.run_id}.json')
         raise
+    finally:
+        if active_adapter is not None:
+            active_adapter.close()
 
 
 # ---------------------------------------------------------------------------
@@ -447,13 +459,15 @@ def _restore_checkpoint(checkpoint: Path, signature: str, target_paths: list[str
 
 
 def _map_batch(inputs: _Inputs, batch: list[dict], source_paths: set[str],
-               provider: str, model: str, tracker: ExperimentTracker) -> list[dict]:
+               provider: str, model: str, tracker: ExperimentTracker,
+               adapter: AIProvider) -> list[dict]:
     """Ask the selected AI provider for one batch; retry invalid targets once."""
     target_paths = [f['path'] for f in batch]
     batch_proposals = run_ai(
         inputs.source_fields, batch, all_target_fields=inputs.all_target_fields,
         source_documents=inputs.source_docs, historical_pairs=inputs.historical_docs,
         provider=provider, model=model, on_event=tracker.event,
+        adapter=adapter,
     )
     repair = find_proposals_needing_retry(batch_proposals, batch, source_paths)
     if repair:
@@ -462,6 +476,7 @@ def _map_batch(inputs: _Inputs, batch: list[dict], source_paths: set[str],
             inputs.source_fields, repair, all_target_fields=inputs.all_target_fields,
             source_documents=inputs.source_docs, historical_pairs=inputs.historical_docs,
             provider=provider, model=model, on_event=tracker.event,
+            adapter=adapter,
         )
         # Merge: corrected proposals replace the original ones for those targets.
         repair_paths = {r['path'] for r in repair}

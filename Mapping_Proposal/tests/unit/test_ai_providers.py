@@ -9,6 +9,7 @@ import pytest
 
 from scripts.ai import service
 from scripts.ai.factory import create_provider
+from scripts.ai import retry_policy
 from scripts.ai.providers.claude import ClaudeProvider, _strict_objects
 from scripts.ai.response import AIResponse, parse_mappings
 from scripts.errors import AIProviderError, ConfigError
@@ -176,3 +177,67 @@ def test_gemini_adapter_keeps_structured_output_and_reports_usage(monkeypatch):
     assert fake.kwargs['config'].response_mime_type == 'application/json'
     adapter.close()
     assert fake.closed
+
+def test_external_adapter_is_reused_without_service_closing_it(monkeypatch):
+    """The mapping job, not each batch, owns its shared provider client."""
+    stub = StubAI(AIResponse('{"mappings": []}', 10, 2, 12))
+    monkeypatch.setenv('AI_PROVIDER', 'gemini')
+    monkeypatch.setattr(service, 'create_provider', lambda *args: pytest.fail('Unexpected client creation'))
+    for _ in range(2):
+        assert service.run_ai([], [], model='mock', adapter=stub) == []
+    assert len(stub.calls) == 2
+    assert not stub.closed
+    stub.close()
+    assert stub.closed
+
+
+def test_large_retry_after_defers_without_sleep(monkeypatch):
+    """Do not block an upload worker on an excessive provider retry delay."""
+    class RateLimited:
+        def __init__(self):
+            self.calls = 0
+
+        def generate(self, prompt, schema, model):
+            self.calls += 1
+            raise AIProviderError('Rate limited', code=429, retryable=True, retry_after=3600.0)
+
+    provider = RateLimited()
+    monkeypatch.setattr(retry_policy.time, 'sleep',
+                        lambda seconds: pytest.fail('Unexpected blocking sleep'))
+    with pytest.raises(AIProviderError, match='Rate limited') as exc_info:
+        retry_policy.generate_with_retries(provider, 'prompt', {}, 'model', 5)
+    assert exc_info.value.retry_after == 3600.0
+    assert provider.calls == 1
+
+
+@pytest.mark.parametrize('bad_delay', [float('nan'), float('inf'), -1.0])
+def test_invalid_retry_after_is_rejected(monkeypatch, bad_delay):
+    class BadRetryAfter:
+        def generate(self, prompt, schema, model):
+            raise AIProviderError('Rate limited', code=429, retryable=True,
+                                  retry_after=bad_delay)
+
+    monkeypatch.setattr(retry_policy.time, 'sleep',
+                        lambda seconds: pytest.fail('Unexpected blocking sleep'))
+    with pytest.raises(AIProviderError, match='invalid Retry-After') as exc_info:
+        retry_policy.generate_with_retries(BadRetryAfter(), 'prompt', {}, 'model', 5)
+    assert exc_info.value.retryable is False
+
+
+def test_short_retry_after_is_honored(monkeypatch):
+    class OnceLimited:
+        def __init__(self):
+            self.calls = 0
+
+        def generate(self, prompt, schema, model):
+            self.calls += 1
+            if self.calls == 1:
+                raise AIProviderError('Rate limited', code=429, retryable=True, retry_after=70.0)
+            return AIResponse('{"mappings": []}')
+
+    delays = []
+    monkeypatch.setattr(retry_policy.time, 'sleep', delays.append)
+    provider = OnceLimited()
+    assert retry_policy.generate_with_retries(provider, 'prompt', {}, 'model', 3).text
+    assert delays == [70.0]
+    assert provider.calls == 2

@@ -9,6 +9,7 @@ from scripts.config import ROOT, ai_max_attempts, load_settings
 from scripts.errors import ConfigError
 from scripts.prompt_builder import build_mapping_contents
 
+from .base import AIProvider
 from .factory import create_provider
 from .response import AIResponse, parse_mappings
 from .retry_policy import generate_with_retries
@@ -60,6 +61,7 @@ def run_ai(
     provider: str | None = None,
     model: str | None = None,
     on_event: Callable[[dict], None] | None = None,
+    adapter: AIProvider | None = None,
 ) -> list[dict]:
     """Build the same prompt and return mappings for any AI provider."""
     settings = load_settings()
@@ -91,11 +93,12 @@ def run_ai(
         len(historical_pairs or []),
     )
 
-    adapter = create_provider(chosen, settings)
+    owns_adapter = adapter is None
+    active_adapter = adapter if adapter is not None else create_provider(chosen, settings)
 
     try:
         response = generate_with_retries(
-            adapter,
+            active_adapter,
             prompt,
             RULE_SCHEMA,
             chosen_model,
@@ -108,4 +111,5 @@ def run_ai(
         return parse_mappings(response)
 
     finally:
-        adapter.close()
+        if owns_adapter:
+            active_adapter.close()

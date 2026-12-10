@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import random
 import time
 from collections.abc import Callable, Mapping
@@ -12,6 +13,7 @@ from .base import AIProvider
 from .response import AIResponse
 
 logger = logging.getLogger(__name__)
+MAX_INLINE_RETRY_SECONDS = 120.0
 
 
 def _emit(callback: Callable[[dict], None] | None, event: dict) -> None:
@@ -50,6 +52,18 @@ def generate_with_retries(
                 raise
 
             if error.retry_after is not None:
+                if not math.isfinite(error.retry_after) or error.retry_after < 0:
+                    raise AIProviderError(
+                        'AI provider returned an invalid Retry-After value.',
+                        code=error.code,
+                        retryable=False,
+                    ) from error
+                if error.retry_after > MAX_INLINE_RETRY_SECONDS:
+                    logger.warning(
+                        'Provider requests %.1fs before retry; defer instead of blocking worker.',
+                        error.retry_after,
+                    )
+                    raise
                 delay = error.retry_after
             elif error.code == 429:
                 delay = 65.0

@@ -23,6 +23,7 @@ import json
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from openpyxl import load_workbook
@@ -75,6 +76,8 @@ def ai(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, 'RUNS_DIR', tmp_path / 'output' / 'runs')
     gemini = FakeGemini()
     monkeypatch.setattr(pipeline, 'run_ai', gemini)
+    monkeypatch.setattr(pipeline, 'create_provider',
+                        lambda name, settings: SimpleNamespace(close=lambda: None))
     return gemini
 
 

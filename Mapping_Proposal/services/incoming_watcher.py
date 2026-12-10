@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import shutil
 import sys
@@ -191,6 +192,10 @@ class IncomingWatcher:
                 if attempts < maximum:
                     delay = min(ai_retry_delay_seconds() * (2 ** (attempts - 1)),
                                 ai_retry_max_delay_seconds())
+                    # Respect provider Retry-After when rescheduling, without sleeping here.
+                    retry_after = getattr(error, 'retry_after', None)
+                    if retry_after is not None and math.isfinite(retry_after):
+                        delay = max(delay, retry_after)
                     state = {'attempts': attempts, 'next_retry_at': time.time() + delay,
                              'last_error': f'{type(error).__name__}: {error}'[:300]}
                     self._write_retry_state(upload.folder, state)
