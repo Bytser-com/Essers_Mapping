@@ -85,32 +85,35 @@ function useApproveDialog(
   company: string | undefined,
   version: number | undefined,
   onApprove?: () => void,
-  onComplete?: (success: boolean) => void,
+  onComplete?: (success: boolean, override: boolean) => void,
 ) {
   const approveProposal = useProposalStore((state) => state.approveProposal);
   const [isOpen, setIsOpen] = useState(false);
   const [isApproving, setIsApproving] = useState(false);
+  // True when the analyst approves despite the AI rejection (story IT2627T06-318)
+  const [isOverride, setIsOverride] = useState(false);
 
-  function open() {
+  function open(override = false) {
     if (onApprove) {
       onApprove();
       return;
     }
+    setIsOverride(override);
     setIsOpen(true);
   }
 
   async function confirm(description: string) {
     if (!company || version === undefined) return;
     setIsApproving(true);
-    const success = await approveProposal(company, `v${version}`, description);
+    const success = await approveProposal(company, `v${version}`, description, isOverride);
     setIsApproving(false);
     setIsOpen(false);
     if (onComplete) {
-      onComplete(success);
+      onComplete(success, isOverride);
     }
   }
 
-  return { isOpen, isApproving, open, close: () => setIsOpen(false), confirm };
+  return { isOpen, isApproving, isOverride, open, close: () => setIsOpen(false), confirm };
 }
 
 function Confidence({ value }: Readonly<ConfidenceProps>) {
@@ -159,14 +162,16 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
     company,
     proposal?.versie,
     onApprove,
-    (success) => {
+    (success, override) => {
       if (success) {
         void navigate("/", {
           state: {
             approvalMessage: {
               type: "success",
-              title: "Voorstel goedgekeurd.",
-              message: "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
+              title: override ? "Voorstel goedgekeurd na overschrijving." : "Voorstel goedgekeurd.",
+              message: override
+                ? "De AI-controle is overschreven en het voorstel is geconverteerd naar een Mapping Package."
+                : "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
             },
           },
         });
@@ -178,7 +183,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
           state: {
             approvalMessage: {
               type: "error",
-              title: "Goedkeuren mislukt.",
+              title: override ? "Overschrijven mislukt." : "Goedkeuren mislukt.",
               message: errorMsg,
             },
           },
@@ -263,10 +268,10 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
       setShowDeleteDialog(false);
       setDeleteConfirmText("");
       void navigate("/", {
-         state: {
-           deleteSuccessMessage: `Voorstel voor ${company} (${versionStr}) is succesvol verwijderd.`,
-         },
-       });
+        state: {
+          deleteSuccessMessage: `Voorstel voor ${company} (${versionStr}) is succesvol verwijderd.`,
+        },
+      });
     } else {
       setShowDeleteDialog(false);
     }
@@ -313,6 +318,8 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const matchedCount = totalMappings - reviewCount;
   const hasReviewFields = reviewCount > 0;
   const approveDisabledReason = getApproveDisabledReason(proposal.status, proposal.statusCode);
+  // Rejected by the AI on content (not a technical failure): the analyst may override (story 318)
+  const isContentRejected = proposal.statusCode === "RETURNED" && proposal.aiReview?.decision === "REJECTED";
 
   const filteredMappings = proposal.mappings.filter((mapping) => {
     if (filterMissingOnly && mapping.bronveld) {
@@ -367,15 +374,44 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
           <button type="button" className="btn" onClick={() => { onUpload?.(); setShowUploadDialog(true); }}>
             Aangepaste Excel uploaden
           </button>
-          <button
-            type="button"
-            className="btn btn--primary"
-            onClick={approveDialog.open}
-            disabled={approveDisabledReason !== undefined}
-            title={approveDisabledReason}
-          >
-            Goedkeuren
-          </button>
+          <div className="flex">
+            <button
+              type="button"
+              className={`btn btn--primary ${isContentRejected ? "rounded-r-none" : ""}`}
+              onClick={() => approveDialog.open()}
+              disabled={approveDisabledReason !== undefined}
+              title={approveDisabledReason}
+            >
+              Goedkeuren
+            </button>
+            {isContentRejected && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn--primary rounded-l-none border-l border-white/30 px-2"
+                  popoverTarget="approve-menu"
+                  aria-label="Meer opties voor goedkeuren"
+                >
+                  ▾
+                </button>
+                <div
+                  id="approve-menu"
+                  popover="auto"
+                  className="m-0 rounded-medium border border-line-grey bg-white p-1 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    className="w-full rounded-small px-3 py-2 text-left text-sm hover:bg-background"
+                    popoverTarget="approve-menu"
+                    popoverTargetAction="hide"
+                    onClick={() => approveDialog.open(true)}
+                  >
+                    Overschrijven
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
           <button
             type="button"
             className="btn btn--danger"
@@ -578,6 +614,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
         <ApproveProposalDialog
           customer={proposal.klant}
           version={proposal.versie}
+          override={approveDialog.isOverride}
           isSubmitting={approveDialog.isApproving}
           onCancel={approveDialog.close}
           onConfirm={(description) => void approveDialog.confirm(description)}

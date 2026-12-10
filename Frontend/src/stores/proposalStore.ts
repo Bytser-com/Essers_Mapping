@@ -30,7 +30,7 @@ type ProposalState = {
   refreshProposal: (company: string, proposalType?: string) => Promise<void>;
   downloadProposal: (company: string, version: string) => Promise<ProposalFileDetailsDto | null>;
   uploadProposal: (company: string, version: string, file: File) => Promise<boolean>;
-  approveProposal: (company: string, version: string, description: string) => Promise<boolean>;
+  approveProposal: (company: string, version: string, description: string, override?: boolean) => Promise<boolean>;
   deleteProposal: (company: string, version: string, deleteCheck: string) => Promise<boolean>;
 };
 
@@ -101,17 +101,19 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
     }
   },
 
-  approveProposal: async (company, version, description) => {
+    approveProposal: async (company, version, description, override = false) => {
     set({ actionError: null });
     try {
       const proposalType = get().proposal?.proposalType ?? "";
-      await approveProposal(company, version, proposalType, description);
+      await approveProposal(company, version, proposalType, description, override);
       set({
         proposal: null,
         approvalMessage: {
           type: "success",
-          title: "Voorstel goedgekeurd.",
-          message: "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
+          title: override ? "Voorstel goedgekeurd na overschrijving." : "Voorstel goedgekeurd.",
+          message: override
+            ? "De AI-controle is overschreven en het voorstel is geconverteerd naar een Mapping Package."
+            : "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
         },
       });
       return true;
@@ -121,7 +123,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
         actionError: msg,
         approvalMessage: {
           type: "error",
-          title: "Goedkeuren mislukt.",
+          title: override ? "Overschrijven mislukt." : "Goedkeuren mislukt.",
           message: msg,
         },
       });
