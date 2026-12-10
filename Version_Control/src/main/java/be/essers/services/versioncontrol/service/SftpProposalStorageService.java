@@ -24,9 +24,11 @@ import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 
 @Service
@@ -330,6 +332,28 @@ public class SftpProposalStorageService implements ProposalStorageService {
     /** The Excel of a proposal with the metadata next to it. */
     private record ProposalExcel(ProposalLocation location, ProposalMetadata metadata,
                                  SftpClient.DirEntry entry, String path, byte[] content) {
+
+        // A record compares arrays by reference; compare the Excel content instead
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof ProposalExcel(var otherLocation, var otherMetadata, var otherEntry,
+                                                  var otherPath, var otherContent)
+                    && Objects.equals(location, otherLocation)
+                    && Objects.equals(metadata, otherMetadata)
+                    && Objects.equals(entry, otherEntry)
+                    && Objects.equals(path, otherPath)
+                    && Arrays.equals(content, otherContent);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Objects.hash(location, metadata, entry, path) + Arrays.hashCode(content);
+        }
+
+        @Override
+        public String toString() {
+            return "ProposalExcel[path=" + path + ", bytes=" + content.length + "]";
+        }
     }
 
     private void validateRequest(String company, String version, String proposalType) {

@@ -56,11 +56,10 @@ class SftpProposalStorageServiceWriteTest {
     private SftpProposalStorageService service;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         SftpProperties properties = new SftpProperties("localhost", 22, "sftpuser", "sftppass", null, null, "/Proposals", true);
         service = new SftpProposalStorageService(template, properties, objectMapper);
-        session = mock(Session.class);
+        session = mock();
     }
 
     // --- helpers ---------------------------------------------------------------------------

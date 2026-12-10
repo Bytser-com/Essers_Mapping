@@ -183,13 +183,9 @@ final class ProposalOverviewReader {
     private static CompanyProposalOverviewDto toOverview(String company, String version, String folderPath, String proposalType,
                                                          SftpClient.DirEntry[] entries, ProposalMetadata metadata) {
         SftpClient.DirEntry excelEntry = ProposalExcelFiles.find(entries, metadata != null ? metadata.filename() : null);
-        String filename = excelEntry != null ? excelEntry.getFilename() : (metadata != null ? metadata.filename() : null);
-        String createdDate = metadata != null && metadata.createdDate() != null
-                ? metadata.createdDate()
-                : IsoTimes.created(excelEntry);
-        String type = proposalType != null && !proposalType.isBlank()
-                ? proposalType.toLowerCase()
-                : (metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : null);
+        String filename = filename(excelEntry, metadata);
+        String createdDate = createdDate(excelEntry, metadata);
+        String type = overviewType(proposalType, metadata);
 
         return new CompanyProposalOverviewDto(
                 company,
@@ -204,6 +200,30 @@ final class ProposalOverviewReader {
                 metadata != null ? metadata.company() : null,
                 type
         );
+    }
+
+    // The Excel found in the folder, else the name in the metadata
+    private static String filename(SftpClient.DirEntry excelEntry, ProposalMetadata metadata) {
+        if (excelEntry != null) {
+            return excelEntry.getFilename();
+        }
+        return metadata != null ? metadata.filename() : null;
+    }
+
+    // Upload time from the metadata, else when the Excel was created on SFTP
+    private static String createdDate(SftpClient.DirEntry excelEntry, ProposalMetadata metadata) {
+        if (metadata != null && metadata.createdDate() != null) {
+            return metadata.createdDate();
+        }
+        return IsoTimes.created(excelEntry);
+    }
+
+    // Type folder name, else the type in the metadata; lowercase
+    private static String overviewType(String proposalType, ProposalMetadata metadata) {
+        if (proposalType != null && !proposalType.isBlank()) {
+            return proposalType.toLowerCase();
+        }
+        return metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : null;
     }
 
     // Version folders of a company, sorted from oldest to newest (v2 before v10)
