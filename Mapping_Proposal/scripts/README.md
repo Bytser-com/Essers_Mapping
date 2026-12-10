@@ -1,42 +1,59 @@
 # How the Essers AI Mapping Scripts Work
 
-> **Architecture update (Sprint 3):** This guide describes the original Gemini pipeline. Provider API calls now live under `scripts/ai/`; prompt construction lives in `scripts/prompt_builder.py`. The `readprompt.py` file is a legacy compatibility wrapper. See `../AI_PROVIDER_MIGRATION.md` for current setup.
+This guide explains the **provider-independent XML mapping pipeline** in `Mapping_Proposal/scripts/`, with emphasis on what each Python module does. The same prompt and response schema are used for both implemented providers: **Google Gemini (default)** and **Anthropic Claude**.
 
-This README explains the Python scripts in our **H. Essers XML mapping prototype**, step by step. It is intended for teammates who want to understand what the code does without needing to know every implementation detail.
+**Goal:** Use earlier *original → converted* XML examples to propose how a new customer's XML fields map to the common target format, then export the proposals to Excel for **human review**. Structural validation or model confidence cannot prove the mapping is business-correct.
 
-**The goal:** Use previous *original → converted* XML examples to help Gemini suggest how a new customer's XML fields should map to the target XML format. The suggestions are exported to Excel for **human review**.
+> The repository uses a **shared root `.env`** (`Essers_Mapping/.env`), not `Mapping_Proposal/.env`. `scripts/config.py` reads it automatically for local runs. See [Mapping Proposal README](../README.MD) and [AI_PROVIDER_MIGRATION.md](../AI_PROVIDER_MIGRATION.md) for setup.
 
-> **Important:** Python organizes files and checks structure. **Gemini proposes the mapping logic.** Neither a structurally valid proposal nor a high Gemini confidence score proves that the mapping satisfies Essers' business rules.
-
-## 1. The overall workflow
+## 1. Overall workflow
 
 ```text
-data/source/                       data/historical/
-New customer XMLs                   Original + Converted XML pairs
-          \                           /
-           \                         /
-            scripts/xml_parser.py
-              |  - scans XML fields
-              |  - selects representative raw examples
-              v
-            scripts/readprompt.py <---- prompt.txt + RULE_SCHEMA
-              |  - sends raw XML examples and field indexes to Gemini
-              |  - receives JSON mapping proposals
-              v
-            scripts/mapping_validator.py
-              |  - checks paths, rules, required values, etc.
-              v
-            scripts/excel_generator.py <---- templates/mapping_template.xlsx
-              |  - fills the Excel template
-              v
-            output/runs/<run-name>/mapping_package.xlsx
+New customer XMLs                Historical original/converted XML pairs
+   data/source/                           data/historical/
+         \                                  /
+          \                                /
+                  xml_parser.py
+          - discovers source/target paths
+          - selects representative raw XML examples
+                          |
+                          v
+                 prompt_builder.py  <---- prompt.txt
+          - combines inventories and raw XML context
+                          |
+                          v
+                   ai/service.py    <---- mapping_schema.json
+          - resolves provider/model and reports usage
+                          |
+                          v
+                   ai/factory.py
+                          |
+                          v
+                 ai/retry_policy.py
+                 /              \
+                v                v
+       providers/gemini.py   providers/claude.py
+                \                /
+                 v              v
+               Common AIResponse (ai/response.py)
+                          |
+                          v
+                  mapping_validator.py
+                          |
+                          v
+                   excel_generator.py <---- templates/mapping_template.xlsx
+                          |
+                          v
+              output/runs/<run-name>/mapping_package.xlsx
 
-            scripts/experiment_tracker.py
-              -> output/experiments.csv
-              -> output/experiments/<run-id>.json
+                  experiment_tracker.py
+                    -> output/experiments.csv
+                    -> output/experiments/<run-id>.json
 ```
 
-`main.py` coordinates these scripts: it calls them in the correct order, handles batches and checkpoints, and saves the results.
+`main.py` calls `scripts/pipeline.py` to coordinate source selection, prompt generation, batched requests, checkpointing, validation, Excel export and experiment tracking. The frontend/API takes a separate path through the upload watcher but reuses the same mapping pipeline.
+
+`readprompt.py` remains only as a **backward-compatible `run_gemini()` wrapper**; it is not the main API implementation.
 
 ## 2. `xml_parser.py` — Read XML files and choose examples
 
@@ -69,7 +86,7 @@ def record(path, kind, value):
 
 ### B. Select representative new-customer XMLs
 
-We don't send every complete XML document to Gemini by default. Python compares their *structure* and prioritizes documents that add new paths or different repetition patterns.
+We don't send every complete XML document to the AI provider by default. Python compares their *structure* and prioritizes documents that add new paths or different repetition patterns.
 
 This is the key part of the selection code:
 
@@ -99,68 +116,71 @@ selected.append({
 })
 ```
 
-It does **not** attempt to discover the mappings between those files. That is Gemini's task.
+It does **not** attempt to discover the mappings between those files. That is the selected model's task.
 
 **Crucial distinction:** Selected documents are sent as **complete raw XML text**. The field inventories are additionally sent as compact JSON indexes. Python does not transform the selected XML into JSON or summarize its business meaning.
 
-## 3. `readprompt.py` — Ask Gemini for mapping proposals
+## 3. Shared prompt construction and provider adapters
 
-This script prepares the API request from:
+### `prompt_builder.py` — Construct one provider-independent prompt
 
-1. Instructions stored in `prompt.txt`.
-2. The source/target field inventories assembled by Python.
-3. Selected **raw** XMLs from the new customer.
-4. Selected historical **original + converted** raw XML pairs.
-5. A required JSON response structure (`RULE_SCHEMA`).
+`build_mapping_contents()` builds a prompt from:
 
-The instructions are loaded from the prompt file:
+1. The instructions in `prompt.txt`.
+2. Source and target field-path inventories from `xml_parser.py`.
+3. Selected complete **raw** new-customer XML examples.
+4. Selected matched historical **original + converted** XML pairs.
 
-```python
-instructions = (ROOT / 'prompt.txt').read_text(encoding='utf-8')
+The selected raw XMLs are included as text, while field inventories are represented compactly. Prompt construction does **not** make API requests or decide which provider will be used.
+
+### `ai/service.py` and `ai/factory.py` — Choose and call the model
+
+`run_ai()` loads settings from the repository-root `.env`, selects the provider and model, builds the shared prompt, requests a model response, records token usage, and parses the common JSON envelope.
+
+```text
+AI_PROVIDER=gemini       -> ai/providers/gemini.py
+AI_PROVIDER=claude       -> ai/providers/claude.py
 ```
 
-`prompt.txt` tells Gemini **what to do** (analyze historical conversions, propose mappings, explain uncertainty). `RULE_SCHEMA` tells Gemini **how to format its answer**. The schema is passed separately in the API configuration:
+`AI_MODEL` is an optional model override. Otherwise `GEMINI_MODEL` or `ANTHROPIC_MODEL` supplies the model ID. The CLI flags `--provider` and `--model` override these values for a particular run. Each new vendor requires an adapter implementing the common interface in `ai/base.py`.
 
-```python
-config=types.GenerateContentConfig(
-    response_mime_type='application/json',
-    response_json_schema=RULE_SCHEMA,
-    temperature=0.1,
-)
-```
+The provider factory instantiates only the chosen SDK implementation. Gemini uses `google-genai`; Claude uses `anthropic` and requires an independent API key. Mapping Converter's separate AI review still uses Gemini directly.
 
-For example, one proposal might contain these fields (this is only a shortened illustration; the actual schema requires more):
+### `ai/response.py` — Standardize model output
+
+Both adapters return `AIResponse` containing JSON text, token counts where reported, and a truncation flag. The shared parser expects a JSON object with a `mappings` array, for example:
 
 ```json
 {
-  "source_path": "/Shipment/OrderReference",
-  "target_path": "/Delivery/DELIV_NUMB",
-  "rule_type": "DIRECT",
-  "confidence": 85,
-  "reason": "Both appear to refer to a delivery identifier."
+  "mappings": [
+    {
+      "source_path": "/Shipment/OrderReference",
+      "target_path": "/Delivery/DELIV_NUMB",
+      "rule_type": "DIRECT",
+      "confidence": 85,
+      "reason": "Both fields appear to identify the delivery."
+    }
+  ]
 }
 ```
 
-The source and target field names **do not have to match**. Gemini is responsible for suggesting their meaning and relationship.
+This example is intentionally abbreviated; **the real `mapping_schema.json` defines the complete required fields**. JSON envelope validation happens before `mapping_validator.py` checks allowed paths and rule requirements. The model's suggested relationship may still be wrong despite passing both checks.
 
-### What does “processes Gemini's response” mean?
+The adapters each use their vendor's structured-output mechanism. A provider-specific SDK request is not embedded in `prompt_builder.py` or in `run_ai()`.
 
-Gemini returns JSON text. Python parses it into a **list of dictionaries** that other scripts can use:
+### `ai/retry_policy.py` — Handle transient failures
 
-```python
-result = json.loads(response.text)
-if not isinstance(result, dict) or not isinstance(result.get('mappings'), list):
-    raise ValueError('Gemini response did not contain a mappings list')
-return result['mappings']
-```
+The shared retry policy attempts to recover from transient provider errors such as rate limiting, timeouts and temporary server failures. It respects an API-supplied retry delay when available. Non-retryable configuration or authorization errors fail immediately. The selected provider is responsible for normalizing SDK-specific exceptions into common error types.
 
-This is just a **basic response-format check**: valid JSON with a `mappings` list. It does not verify mapping correctness. The script also reports token use and retries certain temporary Gemini API errors.
+### `readprompt.py` — Legacy compatibility only
+
+The original `run_gemini()` entry point remains available to older callers; it delegates to `run_ai(..., provider="gemini")`. New code should use `scripts.ai.service.run_ai()`.
 
 ## 4. `mapping_validator.py` — Check the proposals structurally
 
-After Gemini replies, the validator checks whether the proposed mappings are *structurally plausible*.
+After the selected provider replies, the validator checks whether the proposed mappings are *structurally plausible*.
 
-For instance, if Gemini proposes:
+For instance, if the selected model proposes:
 
 ```text
 Source: /Shipment/OrderReference
@@ -190,9 +210,9 @@ The validator also checks:
 - Whether the confidence value is a number between 0 and 100.
 - Whether multiple proposals target the same field (flagged for review).
 
-An **unknown target path is rejected**. Other structural problems generally cause the mapping to be **flagged for expert review**. `main.py` can also ask Gemini to repair omitted or invalid target proposals once.
+An **unknown target path is rejected**. Other structural problems generally cause the mapping to be **flagged for expert review**. `pipeline.py` can also ask the selected provider to repair omitted or invalid target proposals once.
 
-> The validator checks whether Gemini is referring to **real fields and usable rule structures**. It does **not** establish that the source field is the correct one according to Essers' business rules.
+> The validator checks whether the selected model is referring to **real fields and usable rule structures**. It does **not** establish that the source field is the correct one according to Essers' business rules.
 
 ## 5. `excel_generator.py` — Fill the mapping Excel template
 
@@ -219,9 +239,9 @@ headers = [main.cell(2, col).value for col in range(1, 31)]
 _write_records(main, headers, records, 3)
 ```
 
-So the template and generator are connected through **specific header names and worksheet layouts**. The columns are not filled by Gemini itself. If we substantially change the Excel template's headers or layout, we may also need to update the generator.
+So the template and generator are connected through **specific header names and worksheet layouts**. The columns are not filled by the AI provider itself. If we substantially change the Excel template's headers or layout, we may also need to update the generator.
 
-The workbook contains mapping proposals and supporting worksheets, including **Review Questions**, **Runtime Field Inventory**, **File Classification**, and **Reference Evidence**. Some Excel cells are intentionally blank when a mapping needs no transformation, condition or lookup—or when Gemini lacks sufficient evidence.
+The workbook contains mapping proposals and supporting worksheets, including **Review Questions**, **Runtime Field Inventory**, **File Classification**, and **Reference Evidence**. Some Excel cells are intentionally blank when a mapping needs no transformation, condition or lookup—or when the selected model lacks sufficient evidence.
 
 The resulting workbook is saved at:
 
@@ -233,23 +253,25 @@ output/runs/<run-name>/mapping_package.xlsx
 
 This script makes experiments traceable **without adding a full MLOps framework**. When `main.py` performs a run, the tracker records details such as:
 
-- Which Gemini model, dataset fingerprint and prompt version were used.
+- Which provider and model, dataset fingerprint and prompt version were used.
 - How many historical pairs and new-customer examples were supplied.
 - Number of requested target fields and API attempts/retries.
 - Input/output tokens, total duration and any errors.
 - Number of proposals, structural issues, rejected proposals and placeholders.
 - Which output folder contains the Excel file.
 
-For example, `readprompt.py` reports token usage to the tracker:
+For example, `ai/service.py` emits the following normalized usage event to the tracker after a response (numbers are illustrative):
 
 ```python
 on_event({
-    'type': 'usage',
-    'input_tokens': usage.prompt_token_count,
-    'output_tokens': usage.candidates_token_count,
-    'total_tokens': usage.total_token_count,
+    "type": "usage",
+    "input_tokens": 120,
+    "output_tokens": 21,
+    "total_tokens": 141,
 })
 ```
+
+The event is recorded **before** JSON parsing, because an invalid model response can still incur token usage. API attempts, retries and errors also emit provider-independent events.
 
 The tracker writes **one record per execution**, not one separate experiment per API retry. Retries and API attempts are counted *within* the record. Results are saved centrally:
 
@@ -262,12 +284,12 @@ The central log records technical measurements automatically. **Expert mapping c
 
 ## 7. `main.py` — The coordinator
 
-You normally run **`main.py`**, not the scripts individually. It coordinates selection, Gemini requests, checkpoints, validation, Excel generation and experiment tracking.
+You normally run **`main.py`**, not the scripts individually. It coordinates selection, provider requests, checkpoints, validation, Excel generation and experiment tracking.
 
-From the `ai_tool/` folder:
+From the `Mapping_Proposal/` folder:
 
 ```powershell
-# Preview selected examples without contacting Gemini
+# Preview selected examples without contacting the AI provider
 python main.py --preview
 
 # Default run: 1 historical pair per company, 2 source examples,
@@ -283,7 +305,7 @@ python main.py --history-pairs 2 --source-samples 3 --limit-targets 0
 
 `--history-pairs 2` means **two original/converted pairs per historical company**, not two historical pairs total. More examples consume more tokens; keep an eye on model limits and costs.
 
-`main.py` can also split target fields into batches and save completed batch responses as **checkpoints**. If an API request fails, rerunning the same command can reuse completed batches. The experiment log records this reuse.
+`main.py` can split target fields into batches and save completed batch responses as **checkpoints**. Checkpoints include the **provider and model** in their job identity: a Claude run never reuses a Gemini checkpoint. If a request fails, rerunning the same command with unchanged inputs and settings can reuse completed batches. The experiment log records this reuse.
 
 ## 8. What Python does *not* verify
 
@@ -291,4 +313,25 @@ A mapping can pass all technical checks and still be **wrong for the business**.
 
 That is why **the Excel output is a proposal, not an approved integration**. An Essers expert must review the mapping logic, especially conditions, lookups, transformations, repeating structures and unsupported assumptions.
 
-**In one sentence:** `xml_parser.py` chooses useful raw examples → `readprompt.py` asks Gemini for JSON mappings → `mapping_validator.py` checks their structure → `excel_generator.py` fills the template, while `experiment_tracker.py` records the execution and `main.py` coordinates everything.
+**In one sentence:** `xml_parser.py` selects useful XML examples → `prompt_builder.py` assembles context → `ai/service.py` calls the Gemini or Claude adapter → `mapping_validator.py` checks structure → `excel_generator.py` creates the workbook, while `experiment_tracker.py` records the execution.
+
+## 9. Testing provider independence
+
+From `Mapping_Proposal/`:
+
+```powershell
+python -m pytest tests/unit/test_ai_providers.py -v
+python -m pytest -q
+```
+
+The unit tests mock both vendor SDKs and check provider selection, structured-output handling, normalized token usage, and provider-aware checkpoints. They do **not** make a live Claude request. For a live integration test, use an authorized API key and an actually available model ID; start with one target field and keep in mind that even a one-target prompt may contain substantial XML context.
+
+```powershell
+# Dry run: no AI API requests
+python main.py --preview --limit-targets 2 --batch-size 1
+
+# Small live Gemini integration test
+python main.py --provider gemini --limit-targets 1 --batch-size 1 --source-samples 1 --history-pairs 0
+```
+
+`python main.py` reads only XMLs **directly under** `data/source/`. Frontend-uploaded folders named `*.processing` are managed by the incoming watcher and aren't included in a default CLI run. Don't rename or alter active `.processing` folders just to test the CLI; use a separate set of test XMLs in `data/source/`.

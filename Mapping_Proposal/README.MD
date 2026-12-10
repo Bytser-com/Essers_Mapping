@@ -1,19 +1,19 @@
-# H.Essers — AI XML Mapping Proposal (Simple Prototype)
+# H.Essers — AI XML Mapping Proposal
 
-**Goal:** Give Gemini examples of previous customer XML conversions and raw XML messages from a new customer. Gemini proposes how the new customer's data could be mapped into the common H.Essers target format. The program saves its proposals in the **existing Excel mapping template** for an integration specialist to review.
+**Goal:** Use examples of previous customer XML conversions and raw XML messages from a new customer to generate proposed source-to-target mappings. A configurable AI provider (Google Gemini or Anthropic Claude) returns structured proposals, which the service validates and exports to the **existing Excel mapping template** for an integration specialist to review.
 
-This is a **proposal generator**, not an executable XML converter. No AI proposal should be implemented without human approval.
+This is a **proposal generator**, not an executable XML converter. **Every proposed mapping requires human approval.** Structural validation does not establish business correctness.
 
-> **Sprint 3 provider integration:** The pipeline supports provider selection via `AI_PROVIDER` and `AI_MODEL`. Gemini remains the default; Claude is available with `ANTHROPIC_API_KEY`. See [AI_PROVIDER_MIGRATION.md](AI_PROVIDER_MIGRATION.md) for the architecture and setup.
+> **Sprint 3 provider integration:** `AI_PROVIDER` selects the backend; `AI_MODEL` optionally overrides its model. Gemini remains the default. Claude uses a separate `ANTHROPIC_API_KEY`. See [AI_PROVIDER_MIGRATION.md](AI_PROVIDER_MIGRATION.md) for architecture, configuration and limitations. **Mapping Converter's separate Excel review still uses Gemini.**
 
 ## What happens when you run it?
 
-1. **Python reads your data.** It finds all original XML files in `data/source/`, matches the previous customers' `Original` and `Converted` files in `data/historical/`, and lists all available source and target XML paths.
-2. **Python picks complete example documents.** It chooses a small number of raw XML messages from the new customer and matched historical original/converted pairs. **It does not convert these XML documents into JSON before giving them to Gemini.**
-3. **Gemini analyzes the examples.** It compares past originals with their converted versions, studies the new customer's raw XML, and proposes source paths, target paths, conditions, transformations, loops, lookups, and open questions.
-4. **Python checks and exports the proposal.** It checks that the named XML paths exist and writes Gemini's structured JSON output into `mapping_package.xlsx`, preserving the supplied Excel template.
+1. **Python discovers paths.** It reads new-customer XMLs from `data/source/` (or an explicitly selected upload directory in the API workflow), matches historical `Original`/`Converted` XML pairs in `data/historical/`, and builds source and target field inventories.
+2. **Python selects complete examples.** It chooses representative raw customer XML documents and matched historical original/converted pairs. It passes their **raw XML text** to the model, plus compact JSON field inventories; it does not convert the selected XML documents to JSON.
+3. **The selected AI provider proposes mappings.** Gemini or Claude analyzes the same shared prompt and produces the common mapping JSON structure with paths, rules, transformations, conditions, and open questions.
+4. **Python validates and exports.** The validator checks recognized paths and rule structure; the Excel generator writes proposals into `mapping_package.xlsx`, preserving the mapping template.
 
-**Important:** Python scans **all** XMLs to build its field-path inventories, but Gemini receives only the **selected complete raw XML examples** plus the field-path inventories. That distinction is intentional: you can gradually increase how many real examples Gemini sees without changing the code. The model does not permanently train or remember earlier runs.
+**Important:** Python scans **all** XML files to assemble field-path inventories, but the AI receives only selected complete XML examples plus those inventories. Selecting more examples increases context usage but does not guarantee higher mapping quality. The providers are called for inference; the service does not fine-tune or train them.
 
 ## Project folders
 
@@ -21,8 +21,9 @@ This is a **proposal generator**, not an executable XML converter. No AI proposa
 Mapping_Proposal/
 ├── api.py                  HTTP API (FastAPI): creates the app, registers routers/, starts the upload watcher
 ├── main.py                 Command line: reads the options and calls scripts/pipeline.py
-├── prompt.txt              Explains the mapping task and rules to Gemini
-├── .env                    Your local API key configuration (not in Git)
+├── prompt.txt              Shared mapping instructions (provider-independent)
+├── mapping_schema.json     Common structured response schema
+├── AI_PROVIDER_MIGRATION.md  Provider migration and configuration notes
 ├── requirements.txt        Python packages to install
 ├── routers/                HTTP endpoints, one file per resource (thin: they call services/)
 │   └── upload.py           POST /upload – the XML files from the Home page
@@ -35,12 +36,20 @@ Mapping_Proposal/
 ├── scripts/                The AI pipeline and the shared basics (config, errors, models)
 │   ├── __init__.py
 │   ├── pipeline.py         The complete workflow: preview_mapping() and run_mapping()
-│   ├── config.py           Project paths and settings from .env (read in one place)
+│   ├── config.py           Project paths and settings from ../.env (shared repo root)
 │   ├── models.py           Settings and result data structures
 │   ├── errors.py           Clear error types instead of crashes/tracebacks
 │   ├── xml_parser.py       Reads XML, discovers valid paths, matches historical pairs
 │   ├── prompt_builder.py  Builds one shared prompt for every AI provider
-│   ├── ai/                 Provider interface, factory, retries, Gemini and Claude adapters
+│   ├── ai/                 Provider-independent inference layer
+│   │   ├── base.py         Common provider protocol
+│   │   ├── service.py      Prompt dispatch and usage reporting
+│   │   ├── factory.py      Select provider adapter
+│   │   ├── response.py     Shared response format and JSON parsing
+│   │   ├── retry_policy.py Shared transient-error retry behavior
+│   │   └── providers/
+│   │       ├── gemini.py   Google Gemini SDK adapter
+│   │       └── claude.py   Anthropic Claude SDK adapter
 │   ├── readprompt.py       Legacy compatibility wrapper
 │   ├── mapping_validator.py  Flags unknown source/target paths or invalid rule types
 │   ├── excel_generator.py  Fills the original mapping Excel template
@@ -62,7 +71,7 @@ Mapping_Proposal/
     └── runs/               Excel packages, proposals and resumable checkpoints
 ```
 
-**Which files are where?** The ZIP already includes the scrambled Essers dataset: 100 Nouryon original XMLs and 400 matched historical pairs (100 Christeyns, 150 Chugoku, 150 Hempel). You do **not** need to manually split historical originals and converted files into different folders. A pair is matched by the common filename stem, e.g. `Outbound_Hempel_001_Original.xml` with `Outbound_Hempel_001_Converted.xml`.
+**Which files are where?** The example dataset used in local development contains 100 Nouryon original XMLs and 400 matched historical pairs (100 Christeyns, 150 Chugoku, 150 Hempel). You do **not** need to manually split historical originals and converted files into different folders. A pair is matched by the common filename stem, e.g. `Outbound_Hempel_001_Original.xml` with `Outbound_Hempel_001_Converted.xml`.
 
 ### What each Python file does (in normal language)
 
@@ -70,73 +79,103 @@ Mapping_Proposal/
 |---|---|---|
 | **main.py** | Reads the command-line options and prints the result | Contains no workflow logic (that is in `scripts/pipeline.py`) |
 | **scripts/pipeline.py** | Finds the data, chooses how many examples to send, runs batches, and saves results. Can also be called from an API | Does not decide which business fields should map |
-| **scripts/config.py**, **models.py**, **errors.py** | Central settings from `.env`, the settings/result structures, and readable error types | Contain no mapping logic |
+| **scripts/config.py**, **models.py**, **errors.py** | Central settings from the repository-root `.env`, settings/result structures, and normalized errors | Contain no mapping logic |
 | **scripts/xml_parser.py** | Reads XML files, remembers field paths, matches each historic original to its converted partner, selects complete examples | Does not infer mapping rules |
-| **scripts/readprompt.py** | Sends the selected raw XML examples and valid path lists to Gemini; requests structured JSON; handles temporary API failures | Does not secretly train a new model |
+| **scripts/prompt_builder.py** | Builds the shared prompt from field inventories and raw XML examples | Does not call a model |
+| **scripts/ai/service.py**, **factory.py** | Select the provider, generate a response, record usage, and parse the common JSON format | Contain no vendor-specific HTTP calls |
+| **scripts/ai/providers/gemini.py**, **claude.py** | Implement provider-specific SDK requests and normalize token usage/errors | Do not decide the business mapping |
+| **scripts/ai/retry_policy.py**, **response.py** | Handle transient API failures and validate the common response envelope | Do not judge mapping accuracy |
+| **scripts/readprompt.py** | Preserves the legacy `run_gemini()` entry point for callers | Is not the primary provider implementation |
 | **scripts/mapping_validator.py** | Checks that paths and rule types are valid; flags suspicious structural output | Cannot prove a mapping is correct for Essers |
 | **scripts/excel_generator.py** | Places *proposals for review* into the Excel template, with review questions and field inventories | Does not execute the mappings |
 | **scripts/experiment_tracker.py** | Writes the experiment log automatically after each run | Does not assess mapping correctness or send data anywhere |
-| **prompt.txt** | Instructions that tell Gemini how to reason from the examples | It is not program code |
+| **prompt.txt**, **mapping_schema.json** | Shared mapping instructions and structured response schema for both providers | Do not select or authenticate a provider |
 
 ## First-time setup (Windows / VS Code)
 
-1. Open the **`Mapping_Proposal` folder** in VS Code or a PowerShell terminal.
-2. Make sure Python is installed (preferably Python 3.11 or later).
-3. Optional but recommended: create a virtual environment:
+1. Open a terminal in **`Mapping_Proposal/`**, which is inside the `Essers_Mapping/` repository. Ensure Python (3.11 or later) is available.
+2. Create and activate a local virtual environment if needed:
 
    ```powershell
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
    ```
 
-4. Install the dependencies:
+3. Install dependencies, including the Gemini and Claude SDKs:
 
    ```powershell
    python -m pip install -r requirements.txt
    ```
 
-5. Copy the shared example to your personal, Git-ignored `.env` file:
+4. The project uses **one shared, Git-ignored `.env` in the repository root** (`Essers_Mapping/.env`). Create it from the root `.env.example` **only if you do not already have one**:
 
    ```powershell
-   Copy-Item .env.example .env
+   if (-not (Test-Path ..\.env)) { Copy-Item ..\.env.example ..\.env }
    ```
 
-   Edit `.env`, for example:
+   `scripts/config.py` loads `../.env` via `python-dotenv` for local runs. You do not need a second `Mapping_Proposal/.env` or to source the file in PowerShell. Deployment-injected environment variables take precedence.
 
-   ```text
-   GEMINI_API_KEY=replace_with_your_key
-   GEMINI_MODEL=gemini-3.5-flash-lite
-   GEMINI_TIMEOUT_MS=120000
+5. Configure the relevant settings in the **root** `.env` (the `export` syntax shown in `.env.example` is supported):
+
+   ```dotenv
+   # Provider selection: gemini (default) or claude
+   export AI_PROVIDER="gemini"
+   export AI_MODEL=""  # optional override; empty uses provider-specific model
+   export AI_TIMEOUT_MS="120000"
+   export AI_MAX_ATTEMPTS=""  # optional override
+
+   # Gemini
+   export GEMINI_API_KEY="your-key"
+   export GEMINI_MODEL="gemini-3.5-flash-lite"
+
+   # Claude (only needed to make real Claude API calls)
+   export ANTHROPIC_API_KEY=""
+   export ANTHROPIC_MODEL=""
+   export ANTHROPIC_MAX_OUTPUT_TOKENS="8192"
    ```
 
-6. Open `.env` and replace `replace_with_your_key` with a **valid Gemini API key**. You can also change `GEMINI_MODEL` to another model available to your account. **Never commit or share `.env`.**
+   For Claude, set `AI_PROVIDER="claude"`, provide an authorized `ANTHROPIC_API_KEY`, and set `ANTHROPIC_MODEL` or `AI_MODEL` to a **model ID available to your API account**. A Claude chat subscription alone is not an Anthropic API key. Keep all real credentials out of Git.
 
-### Gemini credentials in CI/CD
+### Provider selection and CLI overrides
 
-Each developer uses their own key in `Mapping_Proposal/.env`. Keep
-`.env.example` as a blank template, without anyone's real key. Local `.env`
-files are excluded from Git and from the Docker build context.
+You can select a provider or model without editing `.env`:
 
-For deployment, add a team-managed `GEMINI_API_KEY` under GitHub repository
-**Settings → Secrets and variables → Actions → New repository secret**.
-Both Testing and Production can use this shared deployment key. To use separate
-keys, configure an environment secret with the same name under
-**Settings → Environments → Testing / Production → Environment secrets**;
-the environment value takes precedence over the repository value.
+```powershell
+# Uses root .env (Gemini by default)
+python main.py --preview --limit-targets 2 --batch-size 1
 
-Service CD and full Kubernetes CD populate the Kubernetes Secret `gemini-api`.
-Only Mapping Proposal references it as the environment variable
-`GEMINI_API_KEY`. An injected environment variable takes precedence over a
-local `.env` value. A live deployment fails clearly if the GitHub secret is
-missing; validation and CI tests do not require it. Tests mock Gemini.
+# Small live Gemini integration test (still sends a substantial prompt)
+python main.py --provider gemini --limit-targets 1 --batch-size 1 --source-samples 1 --history-pairs 0
 
-Service CD restarts Mapping Proposal to pick up a changed key. For a key-only
-change through full Kubernetes CD, select `restart` to refresh existing Pods.
-This credential setup does not replace the Dockerfile required by service CD.
+# Claude: requires a configured Anthropic API key and a valid model ID
+python main.py --provider claude --limit-targets 1 --batch-size 1 --source-samples 1 --history-pairs 0
+
+# Explicit model override for the selected provider
+python main.py --provider gemini --model YOUR_MODEL_ID --limit-targets 1
+```
+
+The provider factory currently supports **Gemini and Claude**. It is extensible, but a new provider requires a new adapter, not merely a different `AI_PROVIDER` string. The provider and model are part of the checkpoint signature, preventing cross-provider checkpoint reuse.
+
+### Credentials in CI/CD and Kubernetes
+
+The existing deployment configuration provides Gemini credentials through the GitHub Actions secret `GEMINI_API_KEY` and the Kubernetes Secret `gemini-api`. Testing and Production may use a shared repository secret or environment-specific secrets. Environment-injected values override local `.env` values.
+
+**Claude is implemented in the Python service but not automatically enabled in the existing Kubernetes deployment.** To deploy Claude, configure `AI_PROVIDER`, a model ID and a protected `ANTHROPIC_API_KEY` through the appropriate Deployment/Secret mechanism; review deployment wiring and permissions first. Mapping Converter still uses its own `GEMINI_REVIEW_MODEL`/`GEMINI_API_KEY` settings.
+
+### Automated tests
+
+From `Mapping_Proposal/`:
+
+```powershell
+python -m pytest tests/unit/test_ai_providers.py -v
+python -m pytest -q
+```
+
+The provider unit tests mock SDK responses and do not require API credentials. A live Gemini mapping request has been exercised after the refactor; **the Claude adapter still needs a real API integration test** before treating Claude as production verified.
 
 ## Your first mapping proposal
 
-**Step A — Preview without consuming any Gemini quota:**
+**Step A — Preview without making an AI API request:**
 
 ```powershell
 python main.py --preview
@@ -144,7 +183,7 @@ python main.py --preview
 
 This prints how many files are present, which raw examples would be sent, and an approximate prompt size. It doesn't create a workbook.
 
-**Step B — Create a small mapping package:**
+**Step B — Create a mapping package:**
 
 ```powershell
 python main.py
@@ -160,25 +199,25 @@ python main.py --target-segment E1BPOBDLVITEM --limit-targets 10
 
 Look for a final line starting with `Created Excel:`. The workbook lives in a subfolder under `output/runs/`.
 
-### Gradually give Gemini more real examples
+### Gradually provide more examples to the selected provider
 
 You can change **two numbers** without editing any Python files:
 
-| Experiment | Command | What Gemini receives |
+| Experiment | Command | What the selected model receives |
 |---|---|---|
 | **Small start** | `python main.py --history-pairs 1 --source-samples 2` | 1 pair from each of the 3 companies; 2 raw new-customer XMLs |
 | **A little more history** | `python main.py --history-pairs 2 --source-samples 2` | 2 pairs from each company (6 total); 2 raw new-customer XMLs |
 | **More customer examples** | `python main.py --history-pairs 2 --source-samples 4` | 6 historical pairs; 4 raw new-customer XMLs, if they fit the raw-XML budget |
 | **All target fields** | `python main.py --history-pairs 1 --source-samples 2 --limit-targets 0` | 3 historical pairs and 2 customer XMLs for every target batch; all target paths requested |
 
-Add `--preview` to **any** command to check the size and selected files before using your Gemini quota. More examples increase context and token usage; **they do not guarantee better mapping quality**. Compare the Excel proposals with expert judgment.
+Add `--preview` to **any** command to check the size and selected files before consuming AI API quota. More examples increase context and token usage; **they do not guarantee better mapping quality**. Compare the Excel proposals with expert judgment.
 
 **Other useful options:**
 
 - `--batch-size 5` maps five target fields per API call (more calls, smaller responses).
 - `--target-segment E1BPOBDLVITEM` focuses on target delivery-item fields.
 - `--max-source-chars 400000` increases the combined size allowance for the *complete* raw customer XML examples. The program never sends half of a document; it selects fewer if necessary.
-- `--model MODEL_NAME` temporarily chooses another available Gemini model.
+- `--provider gemini|claude` selects a configured provider; `--model MODEL_NAME` overrides the model for that run.
 - `python main.py --help` lists every option.
 
 **Example with a bigger XML allowance:**
@@ -187,7 +226,7 @@ Add `--preview` to **any** command to check the size and selected files before u
 python main.py --history-pairs 2 --source-samples 4 --max-source-chars 400000 --limit-targets 10 --preview
 ```
 
-**How many files does Gemini actually see?** The console says `Raw customer XMLs provided to Gemini` and `Matched historical pairs provided to Gemini`. It does **not** receive all 400 historical pairs unless you explicitly choose a very large number—which may exceed your API limits.
+**How many files does the AI actually see?** The preview reports `Raw customer XMLs provided to AI` and `Matched historical pairs provided to AI`. It does **not** receive all 400 historical pairs unless you explicitly choose a very large number—which may exceed your API limits.
 
 ## Output and resuming an interrupted run
 
@@ -196,14 +235,14 @@ Each unique set of files and settings gets its own folder, for example:
 ```text
 output/runs/history1_source2_targets10_ab12cd34/
 ├── mapping_package.xlsx       The actual mapping review workbook
-├── mapping_proposals.json     Gemini's structured proposals after validation
+├── mapping_proposals.json     Selected provider's proposals after validation
 ├── rejected_proposals.json    Invalid target entries, if any
 ├── validation_issues.json     Structural warnings, if any
 ├── run_info.json              Exactly what was sent and which settings were used
 └── checkpoints/              Saved completed batches
 ```
 
-If Gemini is overloaded (**503**) or you've reached a per-minute quota (**429**), a completed batch is kept. **Rerun the exact same command** and it will resume where it left off. Daily quotas may require waiting for a quota reset or changing your API plan. Increasing the number of examples can make a single request too large for your quota; use `--preview` before experimenting.
+If the selected provider is temporarily unavailable (for example **503**) or rate-limited (**429**), completed batches remain checkpointed. **Rerun the exact same command** and it will resume where it left off. Daily quotas may require waiting for a quota reset or changing your API plan. Increasing the number of examples can make a single request too large for your quota; use `--preview` before experimenting.
 
 If `mapping_package.xlsx` is open in Excel during a rerun, close it before saving. The generator can also use a `_new.xlsx` fallback filename.
 
@@ -216,19 +255,19 @@ Every normal `python main.py ...` execution records **one row** in `output/exper
 | Column / group | Plain-English meaning |
 |---|---|
 | `run_id`, `started_utc`, `finished_utc`, `status` | Which execution, when it happened, and whether it completed |
-| `model` | Which Gemini model you requested |
+| `provider`, `model` | Which AI provider and model were selected |
 | `dataset_version` | First 12 characters of a content fingerprint across **all source and historical XML files**; changes if any XML content/file path changes |
 | `prompt_sha256`, `code_version` | Fingerprints of the prompt and the project code/template, so changes can be traced |
 | `history_pairs_per_company`, `historical_pairs_sent`, `source_samples_sent` | Exactly how many complete historical pairs and customer files were supplied |
 | `targets_requested`, `batch_size`, `batches_total`, `batches_restored` | What was mapped and whether cached checkpoints were reused |
-| `api_attempts`, `api_retries`, `api_errors` | How many Gemini API attempts, retries and errors occurred |
-| `input_tokens`, `output_tokens`, `total_tokens` | Sum of **reported usage** over new Gemini responses in this execution, including any repair requests; blank if no usage was reported |
+| `api_attempts`, `api_retries`, `api_errors` | How many AI API attempts, retries and errors occurred |
+| `input_tokens`, `output_tokens`, `total_tokens` | API-reported token usage tracked for the resumable job, including repair requests; execution-specific token totals are recorded separately |
 | `duration_seconds` | Runtime in seconds, including local XML processing and Excel export |
 | `mapping_rows`, `placeholders`, `rejected_proposals`, `structural_issues` | Output completeness and basic structural checks, **not mapping accuracy** |
 | `workbook_path` | Location of that experiment's Excel result |
 | `expert_review_status` | Starts as `pending`; a human reviewer may update it after reviewing the Excel |
 
-No raw XML, API key or full Gemini prompt is copied into the tracking CSV or JSON file. An error entry records only the error type, stage and HTTP code (if available), not the API's full error text.
+No raw XML, API key or full AI prompt is copied into the tracking CSV or JSON file. An error entry records only the error type, stage and HTTP code (if available), not the API's full error text.
 
 ### A practical experiment sequence
 
@@ -248,7 +287,7 @@ Open `output/experiments.csv` in Excel. The two rows show the **settings**, **to
 
 **After an Essers expert reviews the workbook:** You can manually fill the review columns in `experiments.csv` (`expert_review_status`, `expert_correct`, `expert_partial`, `expert_incorrect`, `expert_unverifiable`, `expert_acceptance_rate`). Suggested acceptance rate: `100 × correct / (correct + partial + incorrect)`; exclude unverifiable cases from the denominator, and leave the rate blank if no proposals have been reviewed. Use the same review criteria each time. The program intentionally **does not invent an accuracy percentage** from confidence scores or structural validation. Human review edits to the CSV aren't reflected in the original per-run JSON snapshot.
 
-**Existing experiment records:** If you already ran the earlier tracking version, its JSON records will stay under `output/runs/<run-name>/experiments/`. This update puts **new** records in `output/experiments/`; it does not move or delete older files. Your existing `output/experiments.csv` remains unchanged and continues to accumulate records. To move old records into the central folder manually (optional), run from `ai_tool/` in PowerShell:
+**Existing experiment records:** If you already ran the earlier tracking version, its JSON records will stay under `output/runs/<run-name>/experiments/`. This update puts **new** records in `output/experiments/`; it does not move or delete older files. Your existing `output/experiments.csv` remains unchanged and continues to accumulate records. To move old records into the central folder manually (optional), run from `Mapping_Proposal/` in PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force output/experiments | Out-Null
@@ -259,9 +298,9 @@ This moves only experiment JSON records and leaves all run mapping packages/chec
 
 **Preview and resume details:**
 
-- `python main.py --preview` does not call Gemini and **does not add** an experiment row.
-- If a batch was completed previously, running the **same command** restores its checkpoint. A new invocation row will appear with `batches_restored > 0` and possibly `api_attempts = 0`, because no new Gemini inference was performed. **Do not interpret a cached run as a new experiment.**
-- If a run fails while calling Gemini, it is logged with `status=failed` and its completed batches are still safe. The next run can resume.
+- `python main.py --preview` does not call an AI provider and **does not add** an experiment row.
+- If a batch was completed previously, running the **same command** restores its checkpoint. A new invocation row will appear with `batches_restored > 0` and possibly `api_attempts = 0`, because no new provider inference was performed. **Do not interpret a cached run as a new experiment.**
+- If a run fails while calling the AI provider, it is logged with `status=failed` and its completed batches are still safe. The next run can resume.
 - Dataset and prompt hashes are content fingerprints, not a secure data-storage or dataset-approval system. Keep the XMLs in approved storage and out of Git.
 - The CSV is a simple local log. Teammates running on separate computers each have their own `output/experiments.csv` unless you deliberately combine their records.
 
@@ -269,7 +308,7 @@ This moves only experiment JSON records and leaves all run mapping packages/chec
 
 1. Back up or archive the current `data/source/` XMLs somewhere outside the project.
 2. Put the **new customer's ORIGINAL XML files** into `data/source/`.
-3. Keep `data/historical/` unchanged; those are the previous conversions Gemini can learn from as examples.
+3. Keep `data/historical/` unchanged; those are previous conversions the selected model can use as examples (not training).
 4. Run `python main.py --preview`, then `python main.py` (or adjust the evidence counts).
 5. Have an Essers integration specialist review the generated Excel before anyone implements a mapping.
 
@@ -277,15 +316,15 @@ To add another historical company later, create `data/historical/company_name/` 
 
 ## What to check in the Excel
 
-Open **Mapping Proposal** first. Check whether the source field actually represents the target's business meaning, and whether qualifiers, date/time conversions, quantity units, repeating item/partner loops and constants have been described correctly. The **Review Questions** sheet collects ambiguities. **Reference Evidence** lists which historic XML pairs were shown to Gemini; it does not claim those pairs are expert-verified mappings.
+Open **Mapping Proposal** first. Check whether the source field actually represents the target's business meaning, and whether qualifiers, date/time conversions, quantity units, repeating item/partner loops and constants have been described correctly. The **Review Questions** sheet collects ambiguities. **Reference Evidence** lists which historic XML pairs were shown to the selected model; it does not claim those pairs are expert-verified mappings.
 
 **No valid path error** means only that the proposed source/target paths exist. It does **not** prove a mapping is semantically correct. A higher confidence score is not a measured accuracy rate. The tool cannot invent undocumented customer-specific rules, so human review is always required.
 
 ## Privacy and teamwork
 
-Only use XML files that Essers explicitly authorizes for an external AI API. The files included here were supplied as scrambled examples; don't substitute real customer personal or confidential data without approval. `.env` is ignored by Git. The `.gitignore` excludes the entire `data/` and `output/` folders from Git; datasets, generated workbooks and experiment logs stay local.
+Only use XML files that Essers explicitly authorizes for external AI processing. The local sample dataset is scrambled; do not substitute real personal or confidential customer data without approval. `.env` is ignored by Git. The `.gitignore` excludes the entire `data/` and `output/` folders from Git; datasets, generated workbooks and experiment logs stay local.
 
-Your teammates need Python, the dependency installation, their own authorized API key, and access to the same scrambled example files to run this project. There is **no web frontend or deployment server** yet; this is a local command-line prototype.
+Your teammates need Python, the service dependencies, an authorized API key for the selected provider, and access to approved example data. The Mapping Proposal service also exposes a FastAPI backend used by the frontend and the incoming-upload watcher.
 
 ## API and proposal storage
 
@@ -328,8 +367,8 @@ The `proposal.json` of one version:
   SFTP_SHARED_PROPOSALS_DIR=/Proposals
   ```
 
-  The files on that server are visible in `data/sftp-server/`. `pytest -m integration` tests against it (skipped when it is not running).
-- Without `SFTP_SHARED_HOST` (no Docker) the local folder `data/sftp-shared/proposals/` is used instead. Fill it with example data: `python Scripts/seed.py`.
+  The Docker SFTP server stores data in its configured volumes; do not assume files are under the service-local `data/` directory. `pytest -m integration` tests against it (skipped when it is not running).
+- Without `SFTP_SHARED_HOST` (no Docker) the local folder `data/sftp-shared/proposals/` is used instead. Fill it with example data: `python ../Scripts/seed.py` (from `Mapping_Proposal/`).
 - When the SFTP server cannot be reached, uploads wait in the source folder until it is back.
 
 **Run locally** (from repository root):
@@ -337,7 +376,8 @@ The `proposal.json` of one version:
 ```powershell
 python -m pip install -r Mapping_Proposal/requirements.txt
 python Scripts/seed.py
-uvicorn api:app --reload --port 8000  # inside Mapping_Proposal
+cd Mapping_Proposal
+uvicorn api:app --reload --port 8000
 ```
 
 Open http://localhost:8000/docs to try the endpoints. When the Vite frontend calls the API directly, add `CORS_ORIGINS=http://localhost:5173` to `.env`.
@@ -371,8 +411,8 @@ data/source/<upload-id>/           one new folder per upload (INCOMING_DIR overr
 ```
 
 - All XML files of one upload together give one proposal for that customer. The row appears on Home at once ("AI maakt voorstel"); the AI handles uploads one after another (a queue, oldest first). Uploads that arrive while the AI is busy get their row right away and join the end of the queue.
-- When the proposal is ready, the uploaded files are deleted (the Excel is on SFTP). A failed upload is moved to `failed/` with an `error.txt` (no XML, no customer name, AI error), so it can be checked.
-- After a restart, an upload that was still being processed gets AI status "Mislukt", so no row stays on "Bezig".
+- When the proposal is ready, uploaded files are deleted (the Excel is on SFTP). An upload that exhausts retries or fails permanently is moved to `failed/` with an `error.txt` for diagnosis.
+- On restart, eligible `.processing` folders with proposal references can be resumed. Temporary AI failures may be retried with their existing checkpoints; permanent failures are marked failed.
 - Settings in `.env`: `INCOMING_DIR`, `WATCH_INCOMING=0` (turn off), `INCOMING_POLL_SECONDS` (default 1), `AI_LIMIT_TARGETS` (target fields per proposal, default 10, 0 = all).
 - Without the API: `python -m services.incoming_watcher` (keep watching) or `--once`.
 
