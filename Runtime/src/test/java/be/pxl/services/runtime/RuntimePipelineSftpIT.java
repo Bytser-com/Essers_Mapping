@@ -30,6 +30,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.integration.file.remote.SessionCallback;
 import org.springframework.integration.file.remote.session.CachingSessionFactory;
@@ -241,7 +243,13 @@ class RuntimePipelineSftpIT {
         assertTrue(errorNote.contains("reason=Geen actief mapping package voor deze klant en dit type"));
     }
 
+    /*
+     * Linux only: on Windows the embedded SFTP server serves a local NTFS folder, where a rename
+     * racing with a list or read of the same file can fail or be reported twice. Production
+     * runs SFTPGo on Linux with atomic POSIX renames; CI (ubuntu) and Docker run this test.
+     */
     @Test
+    @EnabledOnOs(value = OS.LINUX, disabledReason = "Needs atomic POSIX renames like SFTPGo on Linux; run in CI or Docker")
     @DisplayName("3 pods x 8 workers drain 120 XMLs across 3 customers on real SFTP with zero duplicates, cached packages and date partitioning")
     void multiPodHighVolumeRealSftpBurstProcessesEveryFileExactlyOnce() throws Exception {
         List<String> customers = List.of("nouryon", "brunos", "brevalis");
