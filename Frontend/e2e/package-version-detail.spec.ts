@@ -5,6 +5,8 @@
 // No backend is needed: page.route answers /api/version-control/packages/versions/changes the way the
 // Version_Control backend does. What only the backend decides (which mappings changed, the previous
 // version) is tested with JUnit in the Version_Control backend.
+//
+// User story 317: "Activeren" makes the open version the active version, after a confirmation dialog.
 
 import { expect, test, type Page } from '@playwright/test'
 
@@ -15,6 +17,7 @@ const CHANGES_API = '**/api/version-control/packages/versions/changes*'
 // "*" stops at a "/": the versions API does not catch /versions/changes
 const VERSIONS_API = '**/api/version-control/packages/versions*'
 const PACKAGES_API = '**/api/version-control/packages*'
+const ACTIVE_API = '**/api/version-control/packages/active'
 const DETAIL_PAGE = '/package-versions/brevalis/inbound/v3'
 
 // Background colours of the highlighted differences: removed red, added green
@@ -70,6 +73,61 @@ async function mockVersionDetail(page: Page, ...responses: Array<PackageVersionD
     return route.fulfill({ json: response })
   })
   return () => calls
+}
+
+// Fake backend that remembers the active version (v2 at the start): PUT /packages/active makes the
+// version in the body active, or answers with `activateStatus` when that is an error status.
+// The changes API and the version history return the active status at that moment.
+async function mockActivation(page: Page, activateStatus = 200) {
+  let active = 'v2'
+  const putBodies: Array<Record<string, unknown>> = []
+
+  await page.route(CHANGES_API, (route) => {
+    const version = new URL(route.request().url()).searchParams.get('version') ?? ''
+    return route.fulfill({ json: versionDetail(version, { isActive: version === active }) })
+  })
+  await page.route(VERSIONS_API, (route) =>
+    route.fulfill({
+      json: ['v3', 'v2', 'v1'].map((version) => ({
+        version,
+        isActive: version === active,
+        createdAt: '2026-11-12T14:32:00+01:00',
+        createdBy: 'analist_b',
+        description: null,
+      })),
+    }),
+  )
+  await page.route(ACTIVE_API, (route) => {
+    const body = route.request().postDataJSON() as { company: string; packageType: string; version: string }
+    putBodies.push({ method: route.request().method(), ...body })
+    if (activateStatus !== 200) {
+      return route.fulfill({ status: activateStatus, json: { title: 'SFTP Storage Error' } })
+    }
+    active = body.version
+    return route.fulfill({
+      json: {
+        company: body.company,
+        latestVersion: 'v3',
+        createdAt: '2026-11-12T14:32:00+01:00',
+        createdBy: 'analist_b',
+        customerName: 'Brevalis',
+        packageType: body.packageType,
+        activeVersion: body.version,
+        activeUpdatedAt: '2026-12-01T09:15:00+01:00',
+        activeUpdatedBy: 'analist',
+      },
+    })
+  })
+  return putBodies
+}
+
+// The "Activeren" button next to the title (not the one in the dialog)
+function activateButton(page: Page) {
+  return page.getByRole('main').locator('header').getByRole('button', { name: 'Activeren' })
+}
+
+function activateDialog(page: Page) {
+  return page.getByRole('dialog', { name: 'Versie 3 activeren' })
 }
 
 function breadcrumb(page: Page) {
@@ -255,5 +313,88 @@ test.describe('E2E - One version of a mapping package', () => {
       expect(await cells.nth(i).evaluate((td) => td.getBoundingClientRect().height > 40)).toBe(true)
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  })
+
+  test('"Activeren" makes the version active after confirming, without reloading the page', async ({ page }) => {
+    const putBodies = await mockActivation(page)
+
+    await page.goto(DETAIL_PAGE)
+    await expect(page.getByRole('table')).toBeVisible()
+    await expect(page.getByText('Actief', { exact: true })).toHaveCount(0)
+    await expect(activateButton(page)).toBeEnabled()
+    // Marker that disappears when the page is reloaded
+    await page.evaluate(() => Object.assign(window, { notReloaded: true }))
+
+    await activateButton(page).click()
+    const dialog = activateDialog(page)
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: 'Versie 3 activeren' })).toBeVisible()
+    await expect(dialog).toContainText('Ben je zeker dat je versie 3 de actieve versie wil maken?')
+
+    const reloaded = page.waitForRequest(CHANGES_API)
+    await dialog.getByRole('button', { name: 'Activeren' }).click()
+    await reloaded
+
+    await expect(page.getByRole('status')).toHaveText('Versie 3 is nu de actieve versie.')
+    await expect(page.getByText('Actief', { exact: true })).toBeVisible()
+    await expect(activateButton(page)).toBeDisabled()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.getByRole('table')).toBeVisible()
+    expect(putBodies).toHaveLength(1)
+    expect(putBodies[0]).toMatchObject({ method: 'PUT', company: 'brevalis', packageType: 'inbound', version: 'v3' })
+    expect(await page.evaluate(() => (window as unknown as { notReloaded?: boolean }).notReloaded)).toBe(true)
+    await expect(page).toHaveURL(/\/package-versions\/brevalis\/inbound\/v3$/)
+
+    // The version history shows "Actief" at the new version only: there is always one active version
+    await breadcrumb(page).getByRole('link', { name: 'brevalis' }).click()
+    await expect(page.getByRole('heading', { name: 'Versiegeschiedenis' })).toBeVisible()
+    await expect(page.getByText('Actief: v3')).toBeVisible()
+    const versionRow = (version: string) => page.getByRole('row').filter({ hasText: version })
+    await expect(versionRow('v3').getByText('Actief', { exact: true })).toBeVisible()
+    await expect(versionRow('v2').getByText('Actief', { exact: true })).toHaveCount(0)
+    await expect(versionRow('v1').getByText('Actief', { exact: true })).toHaveCount(0)
+  })
+
+  test('the "Activeren" button is disabled for the active version', async ({ page }) => {
+    await mockActivation(page)
+
+    await page.goto('/package-versions/brevalis/inbound/v2')
+
+    await expect(page.getByText('Actief', { exact: true })).toBeVisible()
+    await expect(activateButton(page)).toBeDisabled()
+  })
+
+  test('"Annuleren" closes the dialog and changes nothing', async ({ page }) => {
+    const putBodies = await mockActivation(page)
+
+    await page.goto(DETAIL_PAGE)
+    await expect(page.getByRole('table')).toBeVisible()
+
+    await activateButton(page).click()
+    await activateDialog(page).getByRole('button', { name: 'Annuleren' }).click()
+
+    await expect(activateDialog(page)).toHaveCount(0)
+    await expect(page.getByRole('status')).toHaveCount(0)
+    await expect(page.getByText('Actief', { exact: true })).toHaveCount(0)
+    await expect(activateButton(page)).toBeEnabled()
+    expect(putBodies).toHaveLength(0)
+  })
+
+  test('an error of the backend shows "De versie kon niet geactiveerd worden."', async ({ page }) => {
+    const putBodies = await mockActivation(page, 502)
+
+    await page.goto(DETAIL_PAGE)
+    await expect(page.getByRole('table')).toBeVisible()
+
+    await activateButton(page).click()
+    await activateDialog(page).getByRole('button', { name: 'Activeren' }).click()
+
+    await expect(page.getByRole('alert')).toHaveText('De versie kon niet geactiveerd worden.')
+    await expect(activateDialog(page)).toHaveCount(0)
+    await expect(page.getByRole('status')).toHaveCount(0)
+    await expect(page.getByText('Actief', { exact: true })).toHaveCount(0)
+    await expect(activateButton(page)).toBeEnabled()
+    expect(putBodies).toHaveLength(1)
   })
 })

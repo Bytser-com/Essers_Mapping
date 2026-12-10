@@ -84,7 +84,8 @@ final class SftpFolders {
         return null;
     }
 
-    private static boolean isSpecial(String name) {
+    /** "." and "..": the folder itself and its parent, never real content. */
+    static boolean isSpecial(String name) {
         return ".".equals(name) || "..".equals(name);
     }
 }

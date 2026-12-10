@@ -262,11 +262,11 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
     if (success) {
       setShowDeleteDialog(false);
       setDeleteConfirmText("");
-      navigate("/", {
-        state: {
-          deleteSuccessMessage: `Voorstel voor ${company} (${versionStr}) is succesvol verwijderd.`,
-        },
-      });
+      void navigate("/", {
+         state: {
+           deleteSuccessMessage: `Voorstel voor ${company} (${versionStr}) is succesvol verwijderd.`,
+         },
+       });
     } else {
       setShowDeleteDialog(false);
     }
@@ -645,7 +645,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
             </h2>
 
             <p className="m-0 text-sm text-grey">
-              Are you sure you want to delete this? Deze actie kan niet ongedaan worden gemaakt.
+              Ben je zeker dat je dit wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.
             </p>
 
             <div className="flex flex-col gap-1.5">
