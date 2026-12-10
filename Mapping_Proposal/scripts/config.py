@@ -43,9 +43,12 @@ _env_loaded = False
 
 
 def _load_env() -> None:
+    """Load the shared environment configuration from the repository root."""
     global _env_loaded
+
     if not _env_loaded:
-        load_dotenv(ROOT / '.env')
+        repository_root = ROOT.parent
+        load_dotenv(repository_root / ".env")
         _env_loaded = True
 
 
