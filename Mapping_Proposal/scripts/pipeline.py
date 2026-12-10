@@ -249,6 +249,11 @@ def log_preview(preview: PreviewResult) -> None:
 # ---------------------------------------------------------------------------
 # Full run: AI batches -> validation -> Excel
 # ---------------------------------------------------------------------------
+@dataclass
+class _RunProgress:
+    stage: str = 'setup'
+
+
 def run_mapping(settings: MappingSettings) -> MappingResult:
     """Run the complete workflow and return where the Excel package was written.
 
@@ -326,15 +331,35 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     logger.info(f'Output folder: {run_dir}')
     logger.info('Experiment tracking: output/experiments.csv and output/experiments/ (global log)')
     # 'stage' records where a failure happened, for the experiment log.
-    stage = 'setup'
+    progress = _RunProgress()
+    try:
+        proposals = _run_batches(
+            inputs, checkpoints, signature, tracker, provider, model, ai_settings, progress,
+        )
+        return _finish_mapping(inputs, proposals, tracker, run_dir, progress)
+    except BaseException as error:
+        # BaseException also catches Ctrl+C, so interrupted runs are logged too.
+        # The error is re-raised afterwards; main.py decides how to show it.
+        tracker.finish(
+            status='interrupted' if isinstance(error, KeyboardInterrupt) else 'failed',
+            error=error, stage=progress.stage,
+        )
+        logger.info(f'Experiment failure/interruption recorded: output/experiments/{tracker.run_id}.json')
+        raise
+
+
+def _run_batches(
+    inputs: _Inputs, checkpoints: Path, signature: str,
+    tracker: ExperimentTracker, provider: str, model: str,
+    ai_settings: object, progress: _RunProgress,
+) -> list[dict]:
+    """Reuse one AI client while restoring and generating mapping batches."""
     active_adapter: AIProvider | None = None
     try:
-        # Lazily initialize once: fully restored jobs need no API credentials.
-
         proposals = []
         source_paths = {f['path'] for f in inputs.source_fields}
         for index, batch in enumerate(inputs.batches, start=1):
-            stage = 'ai_provider'
+            progress.stage = 'ai_provider'
             target_paths = [f['path'] for f in batch]
             checkpoint = checkpoints / f'batch_{index:04d}.json'
             tracker.begin_batch(index)
@@ -367,77 +392,75 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
                                    'proposals': batch_proposals, 'metrics': tracker.batch_metrics(index)})
             proposals.extend(batch_proposals)
             logger.info(f'Saved {len(batch_proposals)} proposal(s).')
-
-        # Structural checks only: do the paths and rule types exist? Targets
-        # without any usable proposal get a clearly labelled placeholder row.
-        stage = 'validation'
-        accepted, rejected, issues = validate_mappings(proposals, inputs.source_fields, inputs.target_fields)
-        found = {p['target_path'] for p in accepted}
-        missing = [f['path'] for f in inputs.target_fields if f['path'] not in found]
-        accepted.extend(unresolved(path) for path in missing)
-        # Independent, deterministic XML evidence; no extra task for Gemini.
-        # Only exact-value candidates from the historical examples sent to AI.
-        reference_evidence = extract_reference_evidence(
-            inputs.historical_docs, [f['path'] for f in inputs.target_fields],
-        )
-        save_json(run_dir / 'historical_evidence_audit.json', {
-            'method': 'independent_exact_value_matching',
-            'checked_matches': len(reference_evidence),
-            'caution': 'Observed value agreement is not proof of a business mapping.',
-        })
-        logger.info('Historical reference evidence: %d XML-checked candidate(s).',
-                    len(reference_evidence))
-        warnings = []
-        if missing:
-            warnings.append(f'{len(missing)} target fields have explicit placeholders (not AI mappings).')
-            logger.warning(warnings[-1])
-        save_json(run_dir / 'mapping_proposals.json', accepted)
-        save_json(run_dir / 'rejected_proposals.json', rejected)
-        save_json(run_dir / 'validation_issues.json', issues)
-
-        stage = 'excel_export'
-        workbook = Path(export_excel(
-            accepted, inputs.source_fields, inputs.source_files, inputs.converted_files,
-            run_dir / 'mapping_package.xlsx', TEMPLATE_PATH,
-            historical_pairs=inputs.pairs, selected_historical_examples=inputs.historical_docs,
-            verified_historical_evidence=reference_evidence,
-        ))
-        # Write one row to output/experiments.csv for this execution.
-        workbook_path_str = (
-            workbook.relative_to(ROOT).as_posix()
-            if workbook.is_relative_to(ROOT)
-            else workbook.as_posix()
-        )
-        tracker.finish(status='completed', results={
-            'mapping_rows': len(accepted), 'placeholders': len(missing),
-            'rejected_proposals': len(rejected), 'structural_issues': len(issues),
-            'workbook_path': workbook_path_str,
-            'historical_evidence_checked': len(reference_evidence),
-            'historical_evidence_rejected': 0,
-        })
-        logger.info(f'Created Excel: {workbook}')
-        logger.info(f'{len(accepted)} rows; {len(missing)} placeholders; {len(rejected)} rejected; '
-                    f'{len(issues)} structural issues.')
-        logger.info(f'Experiment recorded: output/experiments.csv and output/experiments/{tracker.run_id}.json')
-        logger.info('Every proposal needs expert approval; structural checks cannot prove business correctness.')
-        return MappingResult(
-            run_id=tracker.run_id, run_dir=run_dir, workbook_path=workbook,
-            mapping_rows=len(accepted), placeholders=len(missing),
-            rejected_proposals=len(rejected), structural_issues=len(issues),
-            batches_restored=tracker.data['batches_restored'], warnings=warnings,
-        )
-    except BaseException as error:
-        # BaseException also catches Ctrl+C, so interrupted runs are logged too.
-        # The error is re-raised afterwards; main.py decides how to show it.
-        tracker.finish(
-            status='interrupted' if isinstance(error, KeyboardInterrupt) else 'failed',
-            error=error, stage=stage,
-        )
-        logger.info(f'Experiment failure/interruption recorded: output/experiments/{tracker.run_id}.json')
-        raise
+        return proposals
     finally:
         if active_adapter is not None:
             active_adapter.close()
+
+
+def _finish_mapping(
+    inputs: _Inputs, proposals: list[dict], tracker: ExperimentTracker,
+    run_dir: Path, progress: _RunProgress,
+) -> MappingResult:
+    """Validate mapping proposals, export Excel, and finish experiment tracking."""
+    # Structural checks only: do the paths and rule types exist? Targets
+    # without any usable proposal get a clearly labelled placeholder row.
+    progress.stage = 'validation'
+    accepted, rejected, issues = validate_mappings(proposals, inputs.source_fields, inputs.target_fields)
+    found = {p['target_path'] for p in accepted}
+    missing = [f['path'] for f in inputs.target_fields if f['path'] not in found]
+    accepted.extend(unresolved(path) for path in missing)
+    # Independent, deterministic XML evidence; no extra task for Gemini.
+    # Only exact-value candidates from the historical examples sent to AI.
+    reference_evidence = extract_reference_evidence(
+        inputs.historical_docs, [f['path'] for f in inputs.target_fields],
+    )
+    save_json(run_dir / 'historical_evidence_audit.json', {
+        'method': 'independent_exact_value_matching',
+        'checked_matches': len(reference_evidence),
+        'caution': 'Observed value agreement is not proof of a business mapping.',
+    })
+    logger.info('Historical reference evidence: %d XML-checked candidate(s).',
+                len(reference_evidence))
+    warnings = []
+    if missing:
+        warnings.append(f'{len(missing)} target fields have explicit placeholders (not AI mappings).')
+        logger.warning(warnings[-1])
+    save_json(run_dir / 'mapping_proposals.json', accepted)
+    save_json(run_dir / 'rejected_proposals.json', rejected)
+    save_json(run_dir / 'validation_issues.json', issues)
+
+    progress.stage = 'excel_export'
+    workbook = Path(export_excel(
+        accepted, inputs.source_fields, inputs.source_files, inputs.converted_files,
+        run_dir / 'mapping_package.xlsx', TEMPLATE_PATH,
+        historical_pairs=inputs.pairs, selected_historical_examples=inputs.historical_docs,
+        verified_historical_evidence=reference_evidence,
+    ))
+    # Write one row to output/experiments.csv for this execution.
+    workbook_path_str = (
+        workbook.relative_to(ROOT).as_posix()
+        if workbook.is_relative_to(ROOT)
+        else workbook.as_posix()
+    )
+    tracker.finish(status='completed', results={
+        'mapping_rows': len(accepted), 'placeholders': len(missing),
+        'rejected_proposals': len(rejected), 'structural_issues': len(issues),
+        'workbook_path': workbook_path_str,
+        'historical_evidence_checked': len(reference_evidence),
+        'historical_evidence_rejected': 0,
+    })
+    logger.info(f'Created Excel: {workbook}')
+    logger.info(f'{len(accepted)} rows; {len(missing)} placeholders; {len(rejected)} rejected; '
+                f'{len(issues)} structural issues.')
+    logger.info(f'Experiment recorded: output/experiments.csv and output/experiments/{tracker.run_id}.json')
+    logger.info('Every proposal needs expert approval; structural checks cannot prove business correctness.')
+    return MappingResult(
+        run_id=tracker.run_id, run_dir=run_dir, workbook_path=workbook,
+        mapping_rows=len(accepted), placeholders=len(missing),
+        rejected_proposals=len(rejected), structural_issues=len(issues),
+        batches_restored=tracker.data['batches_restored'], warnings=warnings,
+    )
 
 
 # ---------------------------------------------------------------------------
