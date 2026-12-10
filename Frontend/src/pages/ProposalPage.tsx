@@ -262,11 +262,11 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
     if (success) {
       setShowDeleteDialog(false);
       setDeleteConfirmText("");
-      navigate("/", {
-        state: {
-          deleteSuccessMessage: `Voorstel voor ${company} (${versionStr}) is succesvol verwijderd.`,
-        },
-      });
+      void navigate("/", {
+         state: {
+           deleteSuccessMessage: `Voorstel voor ${company} (${versionStr}) is succesvol verwijderd.`,
+         },
+       });
     } else {
       setShowDeleteDialog(false);
     }
