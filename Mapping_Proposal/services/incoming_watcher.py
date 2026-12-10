@@ -51,7 +51,7 @@ from scripts.config import (
 )
 from scripts.models import MappingSettings
 
-from .proposal_runner import RunMapping, generate_proposal, is_retryable_gemini_error, start_proposal
+from .proposal_runner import RunMapping, generate_proposal, is_retryable_ai_error, start_proposal
 from .proposals import AiStatus, ProposalRef, ProposalStatus, ProposalStore
 from .storage import proposal_storage
 
@@ -184,7 +184,7 @@ class IncomingWatcher:
             generate_proposal(upload.ref, self.settings, upload.folder, self.store,
                               self.run, retry_temporary=True)
         except Exception as error:
-            if is_retryable_gemini_error(error):
+            if is_retryable_ai_error(error):
                 state = self._read_retry_state(upload.folder)
                 attempts = int(state.get('attempts', 0)) + 1
                 maximum = ai_retry_max_attempts()
@@ -194,13 +194,13 @@ class IncomingWatcher:
                     state = {'attempts': attempts, 'next_retry_at': time.time() + delay,
                              'last_error': f'{type(error).__name__}: {error}'[:300]}
                     self._write_retry_state(upload.folder, state)
-                    logger.warning('Proposal %s: temporary Gemini failure (%s); '
+                    logger.warning('Proposal %s: temporary AI provider failure (%s); '
                                    'scheduled attempt %d/%d in %.0f seconds. '
                                    'Same proposal and checkpoints retained.',
                                    upload.ref.id, error, attempts + 1, maximum, delay)
                     return False
                 self.store.set_status(upload.ref, ProposalStatus.AI_GENERATING, AiStatus.FAILED,
-                                      error=f'Gemini failed after {maximum} job attempts: {error}'[:300])
+                                      error=f'AI provider failed after {maximum} job attempts: {error}'[:300])
                 logger.warning('Proposal %s: maximum %d upload attempts exhausted.',
                                upload.ref.id, maximum)
             logger.warning('Upload %s: %s: %s', upload.folder.name,

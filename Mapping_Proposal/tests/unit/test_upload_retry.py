@@ -153,7 +153,7 @@ def test_real_pipeline_restores_first_batch_after_transient_second_batch_failure
             'review_question': 'Verify.', 'risk_category': 'MEDIUM',
         }]
 
-    monkeypatch.setattr(pipeline, 'run_gemini', fake_gemini)
+    monkeypatch.setattr(pipeline, 'run_ai', fake_gemini)
     settings = MappingSettings(history_pairs=1, source_samples=1, limit_targets=3, batch_size=1)
     watcher = IncomingWatcher(incoming, store, settings=settings, run=pipeline.run_mapping)
     assert watcher.run_once() == 1
@@ -212,7 +212,7 @@ def test_pipeline_succeeds_when_output_dir_outside_root(tmp_path, monkeypatch):
             'review_question': 'Verify.', 'risk_category': 'MEDIUM',
         }]
 
-    monkeypatch.setattr(pipeline, 'run_gemini', fake_gemini)
+    monkeypatch.setattr(pipeline, 'run_ai', fake_gemini)
     settings = MappingSettings(history_pairs=1, source_samples=1, limit_targets=1, batch_size=1)
     watcher = IncomingWatcher(incoming, store, settings=settings, run=pipeline.run_mapping)
     assert watcher.run_once() == 1

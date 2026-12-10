@@ -25,22 +25,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--history-pairs', type=int, default=1,
                         help='Complete original/converted examples from EACH historical company (default 1).')
     parser.add_argument('--source-samples', type=int, default=2,
-                        help='Complete raw new-customer XML examples sent to Gemini (default 2).')
+                        help='Complete raw new-customer XML examples sent to the selected AI provider (default 2).')
     parser.add_argument('--max-source-chars', type=int, default=180000,
                         help='Combined character budget for raw new-customer examples (default 180000).')
     parser.add_argument('--limit-targets', type=int, default=10,
                         help='Number of target fields to propose (default 10, 0 = all).')
     parser.add_argument('--batch-size', type=int, default=10,
-                        help='Target fields per Gemini request (default 10).')
+                        help='Target fields per AI request (default 10).')
     parser.add_argument('--target-segment', default='',
                         help='Optional target segment filter, e.g. E1BPOBDLVITEM.')
-    parser.add_argument('--model', default='', help='Optional override for GEMINI_MODEL from .env.')
+    parser.add_argument('--provider', default='', help='Optional override for AI_PROVIDER from .env.')
+    parser.add_argument('--model', default='', help='Optional override for AI_MODEL from .env.')
     parser.add_argument('--customer', default='',
                         help='Customer name: register the run as a proposal, so the overview shows its status.')
     parser.add_argument('--proposal-type', default='inbound',
                         help='Proposal type (default inbound, e.g. inbound, outbound, inboud-accept).')
     parser.add_argument('--preview', action='store_true',
-                        help='Show exactly what would be sent, without calling Gemini.')
+                        help='Show exactly what would be sent, without calling the AI provider.')
     return parser
 
 
@@ -77,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = MappingSettings(
         history_pairs=args.history_pairs, source_samples=args.source_samples,
         max_source_chars=args.max_source_chars, limit_targets=args.limit_targets,
-        batch_size=args.batch_size, target_segment=args.target_segment, model=args.model,
+        batch_size=args.batch_size, target_segment=args.target_segment, model=args.model, provider=args.provider,
     )
     # Invalid numbers (e.g. --batch-size 0) are reported as a normal argparse error.
     try:
@@ -92,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.preview:
             log_preview(preview_mapping(settings))
-            print('Preview only: no Gemini request and no Excel output.')
+            print('Preview only: no AI request and no Excel output.')
         elif args.customer:
             # The proposals overview shows "AI maakt voorstel / Bezig" during this run.
             run_for_customer(args.customer, settings, proposal_type=args.proposal_type)

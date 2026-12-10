@@ -1,8 +1,8 @@
 """The mapping workflow: raw historical pairs + new customer XML -> Excel.
 
-``preview_mapping`` shows what would be sent to Gemini; ``run_mapping`` performs a
+``preview_mapping`` shows what would be sent to the AI provider; ``run_mapping`` performs a
 complete run. Both are used by ``main.py`` and can later be used by an API.
-All mapping decisions are proposed by Gemini and require expert approval.
+All mapping decisions are proposed by AI and require expert approval.
 """
 from __future__ import annotations
 
@@ -31,7 +31,8 @@ from .experiment_tracker import ExperimentTracker
 from .historical_evidence import extract_reference_evidence
 from .mapping_validator import find_proposals_needing_retry, validate_mappings
 from .models import MappingResult, MappingSettings, PreviewResult
-from .readprompt import build_mapping_contents, run_gemini
+from .ai.service import run_ai
+from .prompt_builder import build_mapping_contents
 from .safe_files import atomic_writer, confined_path
 from .xml_parser import (
     discover_historical_pairs,
@@ -51,8 +52,12 @@ CODE_FILES = [
     ROOT / 'main.py',
     *(ROOT / 'scripts' / name for name in (
         'config.py', 'errors.py', 'models.py', 'pipeline.py', 'xml_parser.py',
-        'readprompt.py', 'mapping_validator.py', 'historical_evidence.py', 'excel_generator.py',
+        'readprompt.py', 'prompt_builder.py', 'mapping_validator.py', 'historical_evidence.py', 'excel_generator.py',
         'experiment_tracker.py', 'safe_files.py',
+    )),
+    *(ROOT / 'scripts' / 'ai' / name for name in (
+        '__init__.py', 'base.py', 'response.py', 'factory.py', 'retry_policy.py', 'service.py',
+        'providers/__init__.py', 'providers/gemini.py', 'providers/claude.py',
     )),
     TEMPLATE_PATH,
     ROOT / 'mapping_schema.json',
@@ -110,12 +115,12 @@ def job_signature(settings: dict, dataset_hash: str, prompt_hash: str, code_hash
 
 
 def unresolved(target: str) -> dict:
-    """Clearly labelled placeholder when Gemini omits a target."""
+    """Clearly labelled placeholder when AI omits a target."""
     return {
         'source_path': '', 'target_path': target,
         'rule_type': 'REVIEW_REQUIRED', 'confidence': 0,
         'requires_review': True, 'review_priority': 'High',
-        'reason': 'Gemini did not produce a valid mapping proposal for this target.',
+        'reason': 'AI did not produce a valid mapping proposal for this target.',
         'evidence': '', 'fixed_value': '', 'transformation': '',
         'condition': '', 'lookup': '', 'loop': '',
         'review_question': 'Which source field or business rule should populate this target?',
@@ -124,7 +129,7 @@ def unresolved(target: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Step 1: read data/ and choose what Gemini will see (shared by preview and run)
+# Step 1: read data/ and choose what the provider will see (shared by preview and run)
 # ---------------------------------------------------------------------------
 @dataclass
 class _Inputs:
@@ -149,7 +154,7 @@ def _prepare(settings: MappingSettings) -> _Inputs:
         raise ConfigError(str(error)) from error
 
     # Python scans ALL files, so the lists of valid source and target paths are
-    # complete, even though Gemini only receives a few example documents.
+    # complete, even though the AI provider only receives a few example documents.
     # settings.source_dir is set when a run belongs to a proposal (services/proposal_runner.py).
     # Only the XML files directly in the folder: uploads waiting in subfolders of
     # data/source/ (see services/incoming_watcher.py) are not part of this run.
@@ -168,7 +173,7 @@ def _prepare(settings: MappingSettings) -> _Inputs:
         raise InputDataError('No XML fields found. Check data/source and data/historical.')
 
     # Optional filters: --target-segment and --limit-targets narrow down which
-    # target fields are requested from Gemini.
+    # target fields are requested from AI.
     target_fields = all_target_fields
     if settings.target_segment:
         target_fields = [f for f in target_fields if settings.target_segment.casefold()
@@ -178,7 +183,7 @@ def _prepare(settings: MappingSettings) -> _Inputs:
     if settings.limit_targets:
         target_fields = target_fields[:settings.limit_targets]
 
-    # Gemini receives SELECTED complete raw XML files, not all hundreds by default.
+    # The AI provider receives SELECTED complete raw XML files, not all hundreds by default.
     try:
         source_docs = select_raw_examples(source_files, settings.source_samples, settings.max_source_chars)
         historical_docs = select_historical_examples(pairs, settings.history_pairs)
@@ -201,7 +206,7 @@ def _prepare(settings: MappingSettings) -> _Inputs:
 
 
 # ---------------------------------------------------------------------------
-# Preview: what would be sent, without calling Gemini
+# Preview: what would be sent, without calling the AI provider
 # ---------------------------------------------------------------------------
 def _preview(inputs: _Inputs, settings: MappingSettings) -> PreviewResult:
     return PreviewResult(
@@ -220,7 +225,7 @@ def _preview(inputs: _Inputs, settings: MappingSettings) -> PreviewResult:
 
 
 def preview_mapping(settings: MappingSettings) -> PreviewResult:
-    """Show what a run would send to Gemini, without calling Gemini or writing output."""
+    """Show what a run would send to the AI provider, without inference or export."""
     return _preview(_prepare(settings), settings)
 
 
@@ -230,9 +235,9 @@ def log_preview(preview: PreviewResult) -> None:
                 f'{preview.source_field_count} unique source fields.')
     logger.info(f'Target format: {preview.converted_file_count} historical converted XML files; '
                 f'{preview.target_path_count} total paths, {preview.selected_target_count} selected.')
-    logger.info(f'Raw customer XMLs provided to Gemini: {len(preview.source_documents)}')
+    logger.info(f'Raw customer XMLs provided to AI: {len(preview.source_documents)}')
     logger.info('  ' + ', '.join(preview.source_documents))
-    logger.info(f'Matched historical pairs provided to Gemini: {len(preview.historical_documents)}')
+    logger.info(f'Matched historical pairs provided to AI: {len(preview.historical_documents)}')
     logger.info('  ' + (', '.join(preview.historical_documents) or '(none)'))
     logger.info(f'First request size: {preview.first_request_chars:,} characters; batches: {preview.batch_count}')
     if preview.source_budget_warning:
@@ -240,13 +245,13 @@ def log_preview(preview: PreviewResult) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Full run: Gemini batches -> validation -> Excel
+# Full run: AI batches -> validation -> Excel
 # ---------------------------------------------------------------------------
 def run_mapping(settings: MappingSettings) -> MappingResult:
     """Run the complete workflow and return where the Excel package was written.
 
     Raises a ``MappingError`` subclass for expected problems (configuration, input
-    data, Gemini quota). Completed batches are checkpointed, so rerunning with the
+    data, AI quota). Completed batches are checkpointed, so rerunning with the
     same settings resumes the job.
     """
     started = time.perf_counter()
@@ -254,13 +259,17 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     inputs = _prepare(settings)
     log_preview(_preview(inputs, settings))
 
-    # --model on the command line wins over GEMINI_MODEL in .env.
-    model = settings.model or load_settings().gemini_model
+    # CLI settings override the environment. Both provider and model identify a job.
+    ai_settings = load_settings()
+    provider = (settings.provider or ai_settings.ai_provider).lower()
+    model = settings.model or ai_settings.model_for(provider)
+    if not model:
+        raise ConfigError(f'No AI model configured for provider {provider!r}. Set AI_MODEL.')
 
     # Everything that influences the result. Together with the hashes below it
     # forms the job signature: same signature = same job = checkpoints reusable.
     run_settings = {
-        'model': model, 'history_pairs_per_company': settings.history_pairs,
+        'provider': provider, 'model': model, 'history_pairs_per_company': settings.history_pairs,
         'source_samples': settings.source_samples,
         'max_source_chars': settings.max_source_chars,
         'target_paths': [f['path'] for f in inputs.target_fields],
@@ -283,7 +292,7 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     tracker = ExperimentTracker(
         root=ROOT, run_dir=run_dir, output_dir=OUTPUT_DIR, job_signature=signature,
         started_monotonic=started, started_utc=started_utc, settings={
-            'model': model,
+            'provider': provider, 'model': model,
             'dataset_version': dataset_hash[:12],
             'prompt_sha256': prompt_hash,
             'code_version': code_hash[:12],
@@ -317,13 +326,12 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     # 'stage' records where a failure happened, for the experiment log.
     stage = 'setup'
     try:
-        if not load_settings().gemini_api_key:
-            raise ConfigError('GEMINI_API_KEY is missing. Add your Gemini API key to ai_tool/.env.')
+        # The provider factory validates its own credentials at call time.
 
         proposals = []
         source_paths = {f['path'] for f in inputs.source_fields}
         for index, batch in enumerate(inputs.batches, start=1):
-            stage = 'gemini'
+            stage = 'ai_provider'
             target_paths = [f['path'] for f in batch]
             checkpoint = checkpoints / f'batch_{index:04d}.json'
             tracker.begin_batch(index)
@@ -338,7 +346,7 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
 
             logger.info(f'Mapping batch {index}/{len(inputs.batches)}: {len(batch)} target fields')
             try:
-                batch_proposals = _map_batch(inputs, batch, source_paths, model, tracker)
+                batch_proposals = _map_batch(inputs, batch, source_paths, provider, model, tracker)
             except QuotaExceededError as error:
                 # Add the resume hint; all batches finished so far are on disk.
                 raise QuotaExceededError(
@@ -359,7 +367,7 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
         missing = [f['path'] for f in inputs.target_fields if f['path'] not in found]
         accepted.extend(unresolved(path) for path in missing)
         # Independent, deterministic XML evidence; no extra task for Gemini.
-        # Only exact-value candidates from the historical examples Gemini saw.
+        # Only exact-value candidates from the historical examples sent to AI.
         reference_evidence = extract_reference_evidence(
             inputs.historical_docs, [f['path'] for f in inputs.target_fields],
         )
@@ -372,7 +380,7 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
                     len(reference_evidence))
         warnings = []
         if missing:
-            warnings.append(f'{len(missing)} target fields have explicit placeholders (not Gemini mappings).')
+            warnings.append(f'{len(missing)} target fields have explicit placeholders (not AI mappings).')
             logger.warning(warnings[-1])
         save_json(run_dir / 'mapping_proposals.json', accepted)
         save_json(run_dir / 'rejected_proposals.json', rejected)
@@ -439,21 +447,21 @@ def _restore_checkpoint(checkpoint: Path, signature: str, target_paths: list[str
 
 
 def _map_batch(inputs: _Inputs, batch: list[dict], source_paths: set[str],
-               model: str, tracker: ExperimentTracker) -> list[dict]:
-    """Ask Gemini for one batch; retry omitted or invalid targets once."""
+               provider: str, model: str, tracker: ExperimentTracker) -> list[dict]:
+    """Ask the selected AI provider for one batch; retry invalid targets once."""
     target_paths = [f['path'] for f in batch]
-    batch_proposals = run_gemini(
+    batch_proposals = run_ai(
         inputs.source_fields, batch, all_target_fields=inputs.all_target_fields,
         source_documents=inputs.source_docs, historical_pairs=inputs.historical_docs,
-        model=model, on_event=tracker.event,
+        provider=provider, model=model, on_event=tracker.event,
     )
     repair = find_proposals_needing_retry(batch_proposals, batch, source_paths)
     if repair:
-        logger.info(f'Gemini omitted or invalidated {len(repair)} target(s); retrying those once.')
-        corrections = run_gemini(
+        logger.info(f'AI omitted or invalidated {len(repair)} target(s); retrying those once.')
+        corrections = run_ai(
             inputs.source_fields, repair, all_target_fields=inputs.all_target_fields,
             source_documents=inputs.source_docs, historical_pairs=inputs.historical_docs,
-            model=model, on_event=tracker.event,
+            provider=provider, model=model, on_event=tracker.event,
         )
         # Merge: corrected proposals replace the original ones for those targets.
         repair_paths = {r['path'] for r in repair}
@@ -463,5 +471,5 @@ def _map_batch(inputs: _Inputs, batch: list[dict], source_paths: set[str],
                     if isinstance(p, dict) and p.get('target_path') in target_paths}
         original.update(corrected)
         batch_proposals = [original[p] for p in target_paths if p in original]
-    # Drop anything Gemini returned for targets that were not part of this batch.
+    # Drop anything returned by AI for targets that were not part of this batch.
     return [p for p in batch_proposals if isinstance(p, dict) and p.get('target_path') in target_paths]

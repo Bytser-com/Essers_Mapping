@@ -74,7 +74,7 @@ def ai(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, 'ROOT', tmp_path)
     monkeypatch.setattr(pipeline, 'RUNS_DIR', tmp_path / 'output' / 'runs')
     gemini = FakeGemini()
-    monkeypatch.setattr(pipeline, 'run_gemini', gemini)
+    monkeypatch.setattr(pipeline, 'run_ai', gemini)
     return gemini
 
 

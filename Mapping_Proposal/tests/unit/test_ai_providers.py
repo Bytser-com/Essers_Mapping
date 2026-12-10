@@ -1,0 +1,169 @@
+"""Mock SDK tests: no external AI requests or API keys required."""
+from __future__ import annotations
+
+import json
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from scripts.ai import service
+from scripts.ai.factory import create_provider
+from scripts.ai.providers.claude import ClaudeProvider, _strict_objects
+from scripts.ai.response import AIResponse, parse_mappings
+from scripts.errors import AIProviderError, ConfigError
+from scripts.pipeline import job_signature
+
+
+class StubAI:
+    def __init__(self, response: AIResponse):
+        self.response = response
+        self.calls = []
+        self.closed = False
+
+    def generate(self, prompt, schema, model):
+        self.calls.append((prompt, schema, model))
+        return self.response
+
+    def close(self):
+        self.closed = True
+
+
+def test_selected_provider_and_usage_are_normalized(monkeypatch):
+    stub = StubAI(AIResponse('{"mappings": []}', 120, 21, 141))
+    monkeypatch.setenv('AI_PROVIDER', 'claude')
+    monkeypatch.setenv('ANTHROPIC_MODEL', 'fake-test-model')
+    monkeypatch.setenv('AI_MODEL', '')
+    monkeypatch.setattr(service, 'create_provider', lambda name, settings: stub if name == 'claude' else None)
+    events = []
+    assert service.run_ai([], [], on_event=events.append) == []
+    assert stub.calls[0][2] == 'fake-test-model'
+    assert stub.closed
+    assert [event for event in events if event['type'] == 'usage'] == [
+        {'type': 'usage', 'input_tokens': 120, 'output_tokens': 21, 'total_tokens': 141},
+    ]
+
+
+def test_usage_is_counted_even_if_output_is_invalid(monkeypatch):
+    monkeypatch.setenv('AI_PROVIDER', 'gemini')
+    stub = StubAI(AIResponse('NOT JSON', 31, 8, 39))
+    monkeypatch.setattr(service, 'create_provider', lambda name, settings: stub)
+    events = []
+    with pytest.raises(AIProviderError, match='invalid JSON'):
+        service.run_ai([], [], model='mock', on_event=events.append)
+    assert events[-1]['total_tokens'] == 39
+    assert stub.closed
+
+
+def test_truncated_result_rejected():
+    with pytest.raises(AIProviderError, match='token limit'):
+        parse_mappings(AIResponse(text='{"mappings": []}', truncated=True))
+
+
+def test_unimplemented_provider_rejected():
+    with pytest.raises(ConfigError, match='Unknown AI_PROVIDER'):
+        create_provider('copilot', SimpleNamespace())
+
+
+def test_claude_schema_preserves_original_and_disallows_extra_keys():
+    original = {'type': 'object', 'properties': {
+        'items': {'type': 'array', 'items': {'type': 'object', 'properties': {'code': {'type': 'string'}},
+                                          'required': ['code']}}}, 'required': ['items']}
+    strict = _strict_objects(original)
+    assert original.get('additionalProperties') is None
+    assert strict['additionalProperties'] is False
+    assert strict['properties']['items']['items']['additionalProperties'] is False
+
+
+def test_claude_adapter_maps_schema_and_token_usage(monkeypatch):
+    class APIStatusError(Exception):
+        status_code = 429
+    class APIConnectionError(Exception):
+        pass
+    class APITimeoutError(APIConnectionError):
+        pass
+    class RateLimitError(APIStatusError):
+        pass
+
+    class FakeClient:
+        def __init__(self):
+            self.kwargs = None
+            self.closed = False
+            self.messages = SimpleNamespace(create=self.create)
+
+        def create(self, **kwargs):
+            self.kwargs = kwargs
+            return SimpleNamespace(
+                content=[SimpleNamespace(type='text', text='{"mappings": []}')],
+                usage=SimpleNamespace(input_tokens=42, output_tokens=7,
+                                      cache_creation_input_tokens=8, cache_read_input_tokens=10),
+                stop_reason='end_turn',
+            )
+
+        def close(self):
+            self.closed = True
+
+    client = FakeClient()
+    fake_sdk = SimpleNamespace(Anthropic=lambda **kwargs: client, RateLimitError=RateLimitError,
+                               APIStatusError=APIStatusError, APITimeoutError=APITimeoutError,
+                               APIConnectionError=APIConnectionError)
+    monkeypatch.setitem(sys.modules, 'anthropic', fake_sdk)
+    provider = ClaudeProvider('fake-key', 15000)
+    result = provider.generate('prompt', {'type': 'object', 'properties': {}, 'required': []}, 'test-model')
+    assert json.loads(result.text) == {'mappings': []}
+    assert result.input_tokens == 60
+    assert result.output_tokens == 7
+    assert result.total_tokens == 67
+    assert client.kwargs['output_config']['format']['schema']['additionalProperties'] is False
+    assert client.kwargs['messages'][0]['content'] == 'prompt'
+    assert client.kwargs['model'] == 'test-model'
+    assert client.kwargs['max_tokens'] == 8192
+    provider.close()
+    assert client.closed
+
+
+def test_provider_is_included_in_checkpoint_signature():
+    a = job_signature({'provider': 'gemini', 'model': 'same'}, 'data', 'prompt', 'code')
+    b = job_signature({'provider': 'claude', 'model': 'same'}, 'data', 'prompt', 'code')
+    assert a != b
+
+
+def test_gemini_adapter_keeps_structured_output_and_reports_usage(monkeypatch):
+    """Mock the Gemini SDK so this test works without installing an API client."""
+    import google
+    from types import ModuleType
+    from scripts.ai.providers.gemini import GeminiProvider
+
+    class FakeClient:
+        def __init__(self):
+            self.kwargs = None
+            self.closed = False
+            self.models = SimpleNamespace(generate_content=self.generate_content)
+
+        def generate_content(self, **kwargs):
+            self.kwargs = kwargs
+            return SimpleNamespace(text='{"mappings": []}', usage_metadata=SimpleNamespace(
+                prompt_token_count=81, candidates_token_count=10, total_token_count=95,
+            ))
+
+        def close(self):
+            self.closed = True
+
+    fake = FakeClient()
+    sdk = ModuleType('google.genai')
+    sdk.Client = lambda **kwargs: fake
+    sdk.errors = SimpleNamespace(ClientError=type('ClientError', (Exception,), {}),
+                                 ServerError=type('ServerError', (Exception,), {}))
+    sdk.types = SimpleNamespace(HttpOptions=lambda **kwargs: None,
+                                HttpRetryOptions=lambda **kwargs: None,
+                                GenerateContentConfig=lambda **kwargs: SimpleNamespace(**kwargs))
+    monkeypatch.setitem(sys.modules, 'google.genai', sdk)
+    monkeypatch.setattr(google, 'genai', sdk, raising=False)
+    adapter = GeminiProvider('test', 120000)
+    result = adapter.generate('prompt', {'type': 'object', 'properties': {}}, 'model-1')
+    assert result.input_tokens == 81 and result.output_tokens == 10 and result.total_tokens == 95
+    assert fake.kwargs['model'] == 'model-1'
+    assert fake.kwargs['contents'] == 'prompt'
+    assert fake.kwargs['config'].response_mime_type == 'application/json'
+    adapter.close()
+    assert fake.closed

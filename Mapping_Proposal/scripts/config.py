@@ -66,27 +66,44 @@ PROMPT_PATH = ROOT / 'prompt.txt'
 DEFAULT_MODEL = 'gemini-3.5-flash-lite'
 
 
-# frozen=True: the settings cannot be changed by accident after loading.
 @dataclass(frozen=True)
 class Settings:
+    ai_provider: str
+    ai_model: str
+    ai_timeout_ms: int
     gemini_api_key: str
     gemini_model: str
-    gemini_timeout_ms: int
+    gemini_timeout_ms: int  # old attribute retained for external compatibility
+    anthropic_api_key: str
+    anthropic_model: str
+    anthropic_max_output_tokens: int
+
+    def model_for(self, provider: str) -> str:
+        if self.ai_model:
+            return self.ai_model
+        if provider == 'gemini':
+            return self.gemini_model
+        if provider in ('claude', 'anthropic'):
+            return self.anthropic_model
+        return ''
 
 
 def load_settings() -> Settings:
-    """Read the current settings from the environment (after loading ``.env``)."""
+    """Read common AI settings, falling back to legacy Gemini settings."""
     _load_env()
-    # A non-numeric timeout in .env falls back to the default of 120 seconds.
-    try:
-        timeout = int(os.getenv('GEMINI_TIMEOUT_MS', '120000'))
-    except ValueError:
-        timeout = 120000
+    provider = (os.getenv('AI_PROVIDER', 'gemini').strip() or 'gemini').lower()
+    legacy_timeout = _int_env('GEMINI_TIMEOUT_MS', 120000, 1)
+    timeout = _int_env('AI_TIMEOUT_MS', legacy_timeout, 1)
     return Settings(
+        ai_provider=provider,
+        ai_model=os.getenv('AI_MODEL', '').strip(),
+        ai_timeout_ms=timeout,
         gemini_api_key=os.getenv('GEMINI_API_KEY', '').strip(),
-        # An empty GEMINI_MODEL= line also falls back to the default model.
         gemini_model=os.getenv('GEMINI_MODEL', '').strip() or DEFAULT_MODEL,
-        gemini_timeout_ms=timeout,
+        gemini_timeout_ms=legacy_timeout,
+        anthropic_api_key=os.getenv('ANTHROPIC_API_KEY', '').strip(),
+        anthropic_model=os.getenv('ANTHROPIC_MODEL', '').strip(),
+        anthropic_max_output_tokens=_int_env('ANTHROPIC_MAX_OUTPUT_TOKENS', 8192, 1),
     )
 
 
@@ -259,8 +276,14 @@ def ai_batch_size() -> int:
 
 
 def gemini_max_attempts() -> int:
-    """Maximum attempts for one Gemini API request (default 20)."""
+    """Legacy setting for Gemini attempts."""
     return _int_env('GEMINI_MAX_ATTEMPTS', 20, 1)
+
+
+def ai_max_attempts(provider: str) -> int:
+    """Shared override; preserve Gemini's old default and use 5 for Claude."""
+    default = gemini_max_attempts() if provider == 'gemini' else 5
+    return _int_env('AI_MAX_ATTEMPTS', default, 1)
 
 
 def ai_retry_max_attempts() -> int:

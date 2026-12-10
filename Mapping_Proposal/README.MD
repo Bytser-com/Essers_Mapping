@@ -4,6 +4,8 @@
 
 This is a **proposal generator**, not an executable XML converter. No AI proposal should be implemented without human approval.
 
+> **Sprint 3 provider integration:** The pipeline supports provider selection via `AI_PROVIDER` and `AI_MODEL`. Gemini remains the default; Claude is available with `ANTHROPIC_API_KEY`. See [AI_PROVIDER_MIGRATION.md](AI_PROVIDER_MIGRATION.md) for the architecture and setup.
+
 ## What happens when you run it?
 
 1. **Python reads your data.** It finds all original XML files in `data/source/`, matches the previous customers' `Original` and `Converted` files in `data/historical/`, and lists all available source and target XML paths.
@@ -37,7 +39,9 @@ Mapping_Proposal/
 │   ├── models.py           Settings and result data structures
 │   ├── errors.py           Clear error types instead of crashes/tracebacks
 │   ├── xml_parser.py       Reads XML, discovers valid paths, matches historical pairs
-│   ├── readprompt.py       Builds Gemini's request; handles API calls, quota/retries
+│   ├── prompt_builder.py  Builds one shared prompt for every AI provider
+│   ├── ai/                 Provider interface, factory, retries, Gemini and Claude adapters
+│   ├── readprompt.py       Legacy compatibility wrapper
 │   ├── mapping_validator.py  Flags unknown source/target paths or invalid rule types
 │   ├── excel_generator.py  Fills the original mapping Excel template
 │   └── experiment_tracker.py  Writes the experiment log

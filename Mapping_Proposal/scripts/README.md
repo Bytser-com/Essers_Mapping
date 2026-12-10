@@ -1,5 +1,7 @@
 # How the Essers AI Mapping Scripts Work
 
+> **Architecture update (Sprint 3):** This guide describes the original Gemini pipeline. Provider API calls now live under `scripts/ai/`; prompt construction lives in `scripts/prompt_builder.py`. The `readprompt.py` file is a legacy compatibility wrapper. See `../AI_PROVIDER_MIGRATION.md` for current setup.
+
 This README explains the Python scripts in our **H. Essers XML mapping prototype**, step by step. It is intended for teammates who want to understand what the code does without needing to know every implementation detail.
 
 **The goal:** Use previous *original → converted* XML examples to help Gemini suggest how a new customer's XML fields should map to the target XML format. The suggestions are exported to Excel for **human review**.
