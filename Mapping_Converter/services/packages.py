@@ -10,6 +10,8 @@ half-written package.
 """
 from __future__ import annotations
 
+import json
+import logging
 import posixpath
 import re
 from datetime import UTC, datetime
@@ -22,7 +24,10 @@ from services.excel_converter import parse_mapping_excel
 from services.storage import Storage
 
 PACKAGE_FILENAME = 'MPackage.json'
+ACTIVE_FILENAME = 'active.json'
 DEFAULT_USER = 'analist_a'
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_version(version: str | int) -> str:
@@ -96,6 +101,43 @@ def save_mapping_package(
         s.make_dirs(posixpath.dirname(relative_path))
         s.write_text(relative_path, package.model_dump_json(indent=2))
     return remote_package_path(relative_path)
+
+
+def set_active_version(
+    storage: Storage,
+    company: str,
+    version: str | int,
+    proposal_type: str,
+    *,
+    updated_by: str = DEFAULT_USER,
+    now: datetime | None = None,
+) -> str:
+    """Make this version the active package of the company for its type (story 187).
+
+    Updates <company>/active.json in the same layout as Version Control,
+    {"inbound": {"version": "v2", "updated_at": "...", "updated_by": "..."}}, and keeps the
+    other types. An older file with the types inside a "types" block is updated in that block.
+    Returns the relative path of active.json.
+    """
+    path = posixpath.join(normalize_slug(company), ACTIVE_FILENAME)
+    entry = {
+        'version': normalize_version(version),
+        'updated_at': (now or datetime.now(UTC)).strftime('%Y-%m-%dT%H:%M:%SZ'),
+        'updated_by': updated_by or DEFAULT_USER,
+    }
+    with storage.session() as s:
+        current: dict = {}
+        if s.exists(path):
+            try:
+                loaded = json.loads(s.read_text(path) or '{}')
+                current = loaded if isinstance(loaded, dict) else {}
+            except ValueError:
+                logger.warning('active.json at %s is not valid JSON and is replaced', path)
+        types = current['types'] if isinstance(current.get('types'), dict) else current
+        types[normalize_slug(proposal_type)] = entry
+        s.make_dirs(posixpath.dirname(path))
+        s.write_text(path, json.dumps(current, indent=2, ensure_ascii=False))
+    return path
 
 
 def convert_excel_to_package(

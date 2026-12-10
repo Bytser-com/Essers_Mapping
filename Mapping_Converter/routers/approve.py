@@ -87,7 +87,7 @@ def _convert_and_remove_proposal(
     (IN_REVIEW) with conversion_status FAILED, so they see which step went wrong and can
     approve it again.
     """
-    from services.packages import DEFAULT_USER, convert_excel_to_package, format_semver
+    from services.packages import DEFAULT_USER, convert_excel_to_package, format_semver, set_active_version
     from services.proposal_files import delete_proposal_after_conversion, find_proposal
 
     try:
@@ -111,6 +111,8 @@ def _convert_and_remove_proposal(
             package_version=package_ver,
             description=description,
         )
+        # The new version becomes the active version of the customer for this type
+        set_active_version(pkg_storage, company, version, proposal_type, updated_by=user_created)
     except Exception as exc:
         logger.warning('Conversion of %s/%s/%s failed: %s', company, version, proposal_type, exc)
         _update_metadata(storage, company, version, proposal_type, {
