@@ -193,14 +193,21 @@ class IncomingWatcher:
         shutil.rmtree(upload.folder, ignore_errors=True)
         return True
 
-    def _handle_upload_error(self, upload: ClaimedUpload, error: Exception) -> bool:
+    def _handle_upload_error(self, upload: ClaimedUpload, error: Exception) -> None:
         if is_retryable_ai_error(error) and self._schedule_retry(upload, error):
-            return False
-        logger.warning('Upload %s: %s: %s', upload.folder.name,
-                       type(error).__name__, error)
-        self._finish(upload.folder, FAILED_DIR,
-                     error=f'{type(error).__name__}: {error}')
-        return False
+            return
+
+        logger.warning(
+            'Upload %s: %s: %s',
+            upload.folder.name,
+            type(error).__name__,
+            error,
+        )
+        self._finish(
+            upload.folder,
+            FAILED_DIR,
+            error=f'{type(error).__name__}: {error}',
+        )
 
     def _schedule_retry(self, upload: ClaimedUpload, error: Exception) -> bool:
         state = self._read_retry_state(upload.folder)
@@ -300,7 +307,7 @@ class IncomingWatcher:
             destination = destination_root / f'{name}-{counter}'
         if error:
             (folder / 'error.txt').write_text(error + '\n', encoding='utf-8')
-        os.replace(folder, destination)
+        shutil.move(str(folder), str(destination))
 
 
 def _is_internal(name: str) -> bool:

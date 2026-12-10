@@ -7,9 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.ai import service
+from scripts.ai import retry_policy, service
 from scripts.ai.factory import create_provider
-from scripts.ai import retry_policy
 from scripts.ai.providers.claude import ClaudeProvider, _strict_objects
 from scripts.ai.response import AIResponse, parse_mappings
 from scripts.errors import AIProviderError, ConfigError
