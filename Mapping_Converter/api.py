@@ -22,9 +22,8 @@ from __future__ import annotations
 import logging
 import string
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
 
 from routers import approve, convert, metrics, review
 from scripts.config import cors_origins, is_swagger_enabled
@@ -82,12 +81,6 @@ def create_app() -> FastAPI:
     application.include_router(convert.router)
     application.include_router(review.router)
     application.include_router(metrics.router)
-
-    if swagger_on:
-        @application.get("/swagger", include_in_schema=False)
-        def swagger_redirect(request: Request):
-            root_path = request.scope.get("root_path", "").rstrip("/")
-            return RedirectResponse(url=f"{root_path}/docs")
 
     @application.get("/health")
     def health() -> dict:
