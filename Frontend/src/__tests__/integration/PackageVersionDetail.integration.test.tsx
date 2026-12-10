@@ -1,6 +1,7 @@
 // One version of a mapping package – integration test: the PackageVersionDetail page, the
 // mapping package store and the real API service together. Only the network (fetch) is replaced
-// by a fake backend that answers like the Version_Control API (GET /packages/versions/changes).
+// by a fake backend that answers like the Version_Control API (GET /packages/versions/changes and,
+// for user story 317, PUT /packages/active).
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -43,6 +44,47 @@ function fakeBackend(detail: VersionDetail) {
   return fetchMock
 }
 
+// Fake backend that remembers the active version: PUT /api/version-control/packages/active makes the
+// version in the body active (or answers with `activateStatus`), GET .../changes returns the version
+// with the active status at that moment.
+function fakeBackendWithActivation(detail: VersionDetail, activateStatus = 200) {
+  let activeVersion: string | null = detail.isActive ? detail.version : null
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes('/packages/versions/changes')) return json({ ...detail, isActive: detail.version === activeVersion })
+    if (url === '/api/version-control/packages/active' && init?.method === 'PUT') {
+      if (activateStatus !== 200) return json({ title: 'SFTP Storage Error' }, activateStatus)
+      const body = JSON.parse(String(init.body)) as { company: string; packageType: string; version: string; updatedBy: string }
+      activeVersion = body.version
+      return json({
+        company: body.company,
+        latestVersion: 'v3',
+        createdAt: '2026-11-12T10:00:00',
+        createdBy: 'analist_a',
+        customerName: 'Brevalis',
+        packageType: body.packageType,
+        activeVersion: body.version,
+        activeUpdatedAt: '2026-12-01T09:15:00',
+        activeUpdatedBy: body.updatedBy,
+      })
+    }
+    return json({ detail: 'not found' }, 404)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+// The "Activeren" button next to the title (not the one in the dialog)
+function activateButton() {
+  return screen.getAllByRole('button', { name: 'Activeren' }).find((button) => !button.closest('dialog'))!
+}
+
+// Clicks "Activeren" and confirms in the dialog
+async function activateAndConfirm() {
+  await userEvent.click(activateButton())
+  const dialog = screen.getByRole('dialog', { name: 'Versie 3 activeren' })
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Activeren' }))
+}
+
 function renderPage(path = '/package-versions/brevalis/inbound/v3') {
   render(
     <MemoryRouter initialEntries={[path]}>
@@ -62,7 +104,13 @@ function cellTexts() {
 
 beforeEach(() => {
   // Every test starts with an empty store: the version of the previous test must not stay behind
-  useMappingPackageStore.setState({ versionDetail: null, versionDetailLoading: false, versionDetailError: null })
+  useMappingPackageStore.setState({
+    packages: null,
+    versionDetail: null,
+    versionDetailLoading: false,
+    versionDetailError: null,
+    activateError: null,
+  })
 })
 
 afterEach(() => {
@@ -181,5 +229,89 @@ describe('Version Control – one version of a mapping package', () => {
       'href',
       '/package-versions/Brevalis%20%26%20Co%2FBE/inbound',
     )
+  })
+
+  // ---- User story 317: activate a version ----
+
+  it('"Activeren" sends a PUT with company, packageType and version, then loads the version again and shows it as active', async () => {
+    const fetchMock = fakeBackendWithActivation({ ...v3, isActive: false })
+    renderPage()
+    await screen.findByRole('table')
+    expect(screen.queryByText('Actief')).not.toBeInTheDocument()
+    expect(activateButton()).toBeEnabled()
+
+    await activateAndConfirm()
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Versie 3 is nu de actieve versie.')
+    expect(await screen.findByText('Actief')).toBeInTheDocument()
+    expect(activateButton()).toBeDisabled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    // GET version, PUT active version, GET version again
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    const [url, init] = fetchMock.mock.calls[1]!
+    expect(url).toBe('/api/version-control/packages/active')
+    expect(init?.method).toBe('PUT')
+    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json')
+    expect(JSON.parse(String(init?.body))).toMatchObject({ company: 'brevalis', packageType: 'inbound', version: 'v3' })
+    expect(fetchMock.mock.calls[2]![0]).toBe(
+      '/api/version-control/packages/versions/changes?company=brevalis&packageType=inbound&version=v3',
+    )
+  })
+
+  it('the changes of the version stay visible after activating', async () => {
+    fakeBackendWithActivation({ ...v3, isActive: false })
+    renderPage()
+    await screen.findByRole('table')
+
+    await activateAndConfirm()
+
+    await screen.findByText('Actief')
+    expect(cellTexts()).toEqual([['Order/Klant/Naam', '/order/customer/name', '/order/client/name']])
+  })
+
+  it('"Annuleren" sends nothing to the backend', async () => {
+    const fetchMock = fakeBackendWithActivation({ ...v3, isActive: false })
+    renderPage()
+    await screen.findByRole('table')
+
+    await userEvent.click(activateButton())
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Annuleren' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Actief')).not.toBeInTheDocument()
+  })
+
+  it('shows "De versie kon niet geactiveerd worden." when the backend answers 502, and the version stays not active', async () => {
+    const fetchMock = fakeBackendWithActivation({ ...v3, isActive: false }, 502)
+    renderPage()
+    await screen.findByRole('table')
+
+    await activateAndConfirm()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('De versie kon niet geactiveerd worden.')
+    expect(screen.queryByText('Actief')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(activateButton()).toBeEnabled()
+    // Only GET and the failed PUT: the version is not loaded again
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(useMappingPackageStore.getState().activateError).toBe('Setting active package failed (HTTP 502)')
+  })
+
+  it('shows the error message when the backend cannot be reached while activating', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json({ ...v3, isActive: false }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    vi.stubGlobal('fetch', fetchMock)
+    renderPage()
+    await screen.findByRole('table')
+
+    await activateAndConfirm()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('De versie kon niet geactiveerd worden.')
+    expect(screen.queryByText('Actief')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })

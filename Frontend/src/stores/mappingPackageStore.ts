@@ -106,7 +106,7 @@ export const useMappingPackageStore = create<MappingPackageState>()((set, get) =
 
   fetchVersionDetail: async (company, packageType, version) => {
     // Clear the previous version, so it is never shown under the title of another one
-    set({ versionDetail: null, versionDetailLoading: true, versionDetailError: null })
+    set({ versionDetail: null, versionDetailLoading: true, versionDetailError: null, activateError: null })
     try {
       const versionDetail = await fetchVersionChangesRequest(company, packageType, version)
       set({ versionDetail, versionDetailLoading: false, versionDetailError: null })
