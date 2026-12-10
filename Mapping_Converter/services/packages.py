@@ -77,6 +77,7 @@ def save_mapping_package(
     *,
     user_created: str = DEFAULT_USER,
     package_version: str | None = None,
+    description: str | None = None,
     now: datetime | None = None,
 ) -> str:
     """Add the metadata header (when missing) and store the package; returns the full remote path."""
@@ -87,6 +88,7 @@ def save_mapping_package(
             package_type=normalize_slug(proposal_type),
             date_created=(now or datetime.now(UTC)).strftime('%Y-%m-%dT%H:%M:%SZ'),
             user_created=user_created or DEFAULT_USER,
+            description=description or None,
         )
 
     relative_path = build_package_path(company, version, proposal_type)
@@ -105,9 +107,11 @@ def convert_excel_to_package(
     *,
     user_created: str = DEFAULT_USER,
     package_version: str | None = None,
+    description: str | None = None,
 ) -> tuple[MappingPackage, str]:
     """Parse an Excel proposal and store it as a mapping package; returns (package, remote path)."""
     package = parse_mapping_excel(excel_source)
     path = save_mapping_package(storage, package, company, version, proposal_type,
-                                user_created=user_created, package_version=package_version)
+                                user_created=user_created, package_version=package_version,
+                                description=description)
     return package, path

@@ -99,6 +99,7 @@ def _convert_and_remove_proposal(
             meta = read_metadata(s, location)
             user_created = meta.get('uploadUser') or meta.get('upload_user') or meta.get('createdBy') or DEFAULT_USER
             package_ver = meta.get('package_version') or format_semver(version)
+            description = meta.get('approval_description') or None
 
         _, sftp_path = convert_excel_to_package(
             pkg_storage,
@@ -108,6 +109,7 @@ def _convert_and_remove_proposal(
             proposal_type,
             user_created=user_created,
             package_version=package_ver,
+            description=description,
         )
     except Exception as exc:
         logger.warning('Conversion of %s/%s/%s failed: %s', company, version, proposal_type, exc)
