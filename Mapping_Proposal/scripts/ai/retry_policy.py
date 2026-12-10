@@ -31,6 +31,29 @@ def should_retry(error: AIProviderError) -> bool:
 
 
 
+def _retry_delay(error: AIProviderError, attempt: int) -> float:
+    """Calculate safe retry timing and defer excessive waits."""
+    if error.retry_after is None:
+        if error.code == 429:
+            return 65.0
+        return min(2 ** (attempt - 1) + random.uniform(0, 1), 30)
+
+    delay = error.retry_after
+    if not math.isfinite(delay) or delay < 0:
+        raise AIProviderError(
+            'AI provider returned an invalid Retry-After value.',
+            code=error.code,
+            retryable=False,
+        ) from error
+    if delay > MAX_INLINE_RETRY_SECONDS:
+        logger.warning(
+            'Provider requests %.1fs before retry; defer instead of blocking worker.',
+            delay,
+        )
+        raise error
+    return delay
+
+
 def generate_with_retries(
     provider: AIProvider,
     prompt: str,
@@ -51,27 +74,7 @@ def generate_with_retries(
             if attempt == attempts or not should_retry(error):
                 raise
 
-            if error.retry_after is not None:
-                if not math.isfinite(error.retry_after) or error.retry_after < 0:
-                    raise AIProviderError(
-                        'AI provider returned an invalid Retry-After value.',
-                        code=error.code,
-                        retryable=False,
-                    ) from error
-                if error.retry_after > MAX_INLINE_RETRY_SECONDS:
-                    logger.warning(
-                        'Provider requests %.1fs before retry; defer instead of blocking worker.',
-                        error.retry_after,
-                    )
-                    raise
-                delay = error.retry_after
-            elif error.code == 429:
-                delay = 65.0
-            else:
-                delay = min(
-                    2 ** (attempt - 1) + random.uniform(0, 1),
-                    30,
-                )
+            delay = _retry_delay(error, attempt)
 
             logger.warning(
                 "Transient AI request error (%s); retrying in %.1fs (%d/%d).",
