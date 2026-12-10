@@ -4,6 +4,8 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,6 +21,9 @@ import be.pxl.services.runtime.domain.ClaimedInterface;
  * {@link SftpRuntimeInterfaceStorage}.
  */
 final class SftpInterfacePathSupport {
+
+    private static final DateTimeFormatter LOCAL_TIME =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss").withZone(ZoneId.of("Europe/Brussels"));
 
     static final String INCOMING_DIR = "incoming";
     static final String PROCESSING_DIR = "processing";
@@ -79,8 +84,16 @@ final class SftpInterfacePathSupport {
         return filename + "." + timestamp.toEpochMilli() + "." + shortToken() + CONVERTED_TEMP_SUFFIX;
     }
 
-    static String buildCollisionFreeName(String filename, long epochMillis, String token) {
-        String suffix = "_" + epochMillis + "_" + token;
+    /**
+     * {@code "order_1.xml"} at 15:51:03 becomes {@code "order_1_2026-12-10_15-51-03.xml"}: Belgian time,
+     * because people read these names, and no {@code ':'} so the file can also be downloaded to Windows.
+     */
+    static String withLocalTime(String filename, Instant at) {
+        return withSuffix(filename, "_" + LOCAL_TIME.format(at));
+    }
+
+    /** {@code "order_1.xml"} with {@code "_2"} becomes {@code "order_1_2.xml"}; the extension stays last. */
+    static String withSuffix(String filename, String suffix) {
         int dotIndex = filename.lastIndexOf('.');
         return dotIndex > 0
                 ? filename.substring(0, dotIndex) + suffix + filename.substring(dotIndex)

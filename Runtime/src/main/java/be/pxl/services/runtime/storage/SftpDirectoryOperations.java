@@ -17,7 +17,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.integration.file.remote.session.Session;
 
-import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildCollisionFreeName;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.INCOMING_DIR;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isAlreadyExistsError;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isDirectory;
@@ -25,6 +24,7 @@ import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isMissing
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isSafeSegment;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.joinPath;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.shortToken;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.withSuffix;
 
 /**
  * Shared low-level SFTP directory, atomic rename, listing, and cleanup primitives
@@ -37,6 +37,7 @@ final class SftpDirectoryOperations {
     private static final Duration VERIFIED_DIR_TTL = Duration.ofMinutes(5);
     private static final int MAX_VERIFIED_DIRECTORIES = 1_024;
     private static final int RENAME_LOCK_STRIPES = 64;
+    private static final int MAX_NUMBERED_NAMES = 100;
 
     private final String rootDir;
     private final Clock clock;
@@ -135,12 +136,11 @@ final class SftpDirectoryOperations {
         ReentrantLock lock = lockForTarget(primaryTarget);
         lock.lock();
         try {
+            // Check first: some SFTP servers (SFTPGo) silently overwrite an existing target on rename
+            String target = firstFreeTarget(session, targetDir, filename);
             if (session.getClientInstance() instanceof SftpClient sftpClient) {
-                return renameDirectWithoutOverwrite(sftpClient, sourcePath, targetDir, filename, primaryTarget);
+                return renameDirectWithoutOverwrite(sftpClient, session, sourcePath, targetDir, filename, target);
             }
-            String target = session.exists(primaryTarget)
-                    ? joinPath(targetDir, buildCollisionFreeName(filename, clock.millis(), shortToken()))
-                    : primaryTarget;
             return renameClaimAtomically(session, sourcePath, target) ? Optional.of(target) : Optional.empty();
         } finally {
             lock.unlock();
@@ -281,14 +281,15 @@ final class SftpDirectoryOperations {
 
     private Optional<String> renameDirectWithoutOverwrite(
             SftpClient sftpClient,
+            Session<SftpClient.DirEntry> session,
             String sourcePath,
             String targetDir,
             String filename,
-            String primaryTarget
+            String target
     ) throws IOException {
         try {
-            sftpClient.rename(sourcePath, primaryTarget);
-            return Optional.of(primaryTarget);
+            sftpClient.rename(sourcePath, target);
+            return Optional.of(target);
         } catch (IOException ex) {
             if (isMissingFileError(ex)) {
                 LOGGER.debug("File {} was already moved by another pod/worker", sourcePath);
@@ -297,10 +298,11 @@ final class SftpDirectoryOperations {
             if (!isAlreadyExistsError(ex)) {
                 throw ex;
             }
-            String collisionFreeTarget = joinPath(targetDir, buildCollisionFreeName(filename, clock.millis(), shortToken()));
+            // Taken between the check and the rename (another pod): pick the next free name
+            String nextTarget = firstFreeTarget(session, targetDir, filename);
             try {
-                sftpClient.rename(sourcePath, collisionFreeTarget);
-                return Optional.of(collisionFreeTarget);
+                sftpClient.rename(sourcePath, nextTarget);
+                return Optional.of(nextTarget);
             } catch (IOException retryEx) {
                 if (isMissingFileError(retryEx)) {
                     LOGGER.debug("File {} was already moved by another pod/worker", sourcePath);
@@ -323,16 +325,21 @@ final class SftpDirectoryOperations {
 
     /**
      * Creates a new, empty folder {@code <parentDir>/<name>}. When that name is already taken (the same
-     * file failed before, or another pod creates it at the same moment) a unique
-     * {@code <name>_<epochMs>_<token>} folder is created instead, so earlier failures are never mixed.
+     * file failed twice in the same second, or another pod creates it at the same moment) it tries
+     * {@code <name>_2}, {@code <name>_3}, ... so earlier failures are never mixed.
      */
     String createUniqueDirectory(Session<SftpClient.DirEntry> session, String parentDir, String name)
             throws IOException {
-        String preferred = joinPath(parentDir, name);
-        String created = preferred;
-        if (!tryCreateNewDirectory(session, preferred)) {
-            created = joinPath(parentDir, name + "_" + clock.millis() + "_" + shortToken());
-            session.mkdir(created);
+        String created = joinPath(parentDir, name);
+        int attempt = 1;
+        while (!tryCreateNewDirectory(session, created)) {
+            attempt++;
+            if (attempt > MAX_NUMBERED_NAMES) {
+                created = joinPath(parentDir, name + "_" + shortToken());
+                session.mkdir(created);
+                break;
+            }
+            created = joinPath(parentDir, name + "_" + attempt);
         }
         rememberVerifiedDirectory(created, clock.instant());
         return created;
@@ -352,6 +359,19 @@ final class SftpDirectoryOperations {
             }
             throw ex;
         }
+    }
+
+    // The file name itself when it is free, otherwise name_2, name_3, ... (extension kept last)
+    private static String firstFreeTarget(Session<SftpClient.DirEntry> session, String targetDir, String filename)
+            throws IOException {
+        String target = joinPath(targetDir, filename);
+        for (int attempt = 2; session.exists(target); attempt++) {
+            if (attempt > MAX_NUMBERED_NAMES) {
+                return joinPath(targetDir, withSuffix(filename, "_" + shortToken()));
+            }
+            target = joinPath(targetDir, withSuffix(filename, "_" + attempt));
+        }
+        return target;
     }
 
     // Parent folder of an absolute path, or null for a top-level folder like /incoming

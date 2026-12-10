@@ -40,13 +40,18 @@ same `<customer>/<message-type>/` structure underneath:
 /
 ├── incoming/<customer>/<message-type>/     # customer drops .xml files here (ignores .tmp/.part/dotfiles)
 ├── processing/<customer>/<message-type>/   # atomically claimed: <file>.<epochMs>.<token>.processing
-├── processed/<customer>/<message-type>/    # atomically delivered converted H. Essers XML (collision-safe naming)
-└── error/<customer>/<message-type>/<name>/ # one folder per failed file: <name>.xml + <name>.xml.error.txt
+├── processed/<customer>/<message-type>/    # converted H. Essers XML as <name>_<date>_<time>.xml
+└── error/<customer>/<message-type>/<name>_<date>_<time>/  # one folder per failed file + its .error.txt
 ```
 
-Example: `/incoming/nouryon/inbound/order_1.xml` ends up in `/processed/nouryon/inbound/order_1.xml`,
-or on failure in `/error/nouryon/inbound/order_1/` together with `order_1.xml.error.txt`. When that
-folder already exists (the same file failed before), a unique `order_1_<epochMs>_<token>/` folder is used.
+Example: `/incoming/nouryon/inbound/order_1.xml` ends up in
+`/processed/nouryon/inbound/order_1_2026-12-10_15-51-03.xml`, or on failure in
+`/error/nouryon/inbound/order_1_2026-12-10_15-51-03/` together with `order_1.xml.error.txt`. The time is
+Belgian time (Europe/Brussels) without `:`, so files can also be downloaded to Windows; the `timestamp=`
+inside the `.error.txt` stays in UTC. Customers often send files with the same name (e.g. `interface.xml`),
+so a name is never overwritten: when it is already taken (same file in the same second), `_2`, `_3`, ...
+is added. The Runtime checks this itself before every rename, because SFTPGo overwrites an existing target
+on rename instead of refusing it.
 
 Keeping the stages apart allows SFTP permissions per stage: customers only need write access to
 `incoming/` (and read access to their own `processed/` and `error/`), while `processing/` stays

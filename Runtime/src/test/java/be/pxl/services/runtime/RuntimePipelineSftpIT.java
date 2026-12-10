@@ -237,9 +237,10 @@ class RuntimePipelineSftpIT {
             assertEquals(5L, processedFiles.count());
         }
 
-        Path unknownError = runtimeHome.resolve("error/unknown-client/inbound/orphan");
-        assertTrue(Files.exists(unknownError.resolve("orphan.xml")));
-        String errorNote = Files.readString(unknownError.resolve("orphan.xml.error.txt"), StandardCharsets.UTF_8);
+        Path unknownError = runtimeHome.resolve("error/unknown-client/inbound");
+        assertTrue(Files.exists(TimestampedFiles.failedFile(unknownError, "orphan.xml")));
+        String errorNote = Files.readString(
+                TimestampedFiles.failedFile(unknownError, "orphan.xml.error.txt"), StandardCharsets.UTF_8);
         assertTrue(errorNote.contains("reason=Geen actief mapping package voor deze klant en dit type"));
     }
 

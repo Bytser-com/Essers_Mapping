@@ -149,20 +149,18 @@ class RuntimeConversionPipelineIT {
                 Function.identity(), ignored -> dispatched::add);
 
         // 4. Start poller and wait for all 3 incoming files to complete their lifecycle
-        Path nouryonProcessed = runtimeServer.home.resolve("processed/nouryon/inbound/order_valid.xml");
-        Path nouryonErrorXml = runtimeServer.home.resolve("error/nouryon/inbound/order_broken/order_broken.xml");
-        Path nouryonErrorNote = runtimeServer.home.resolve("error/nouryon/inbound/order_broken/order_broken.xml.error.txt");
-        Path unknownErrorXml = runtimeServer.home.resolve("error/unknown_client/inbound/order_no_pkg/order_no_pkg.xml");
-        Path unknownErrorNote = runtimeServer.home.resolve("error/unknown_client/inbound/order_no_pkg/order_no_pkg.xml.error.txt");
+        Path nouryonProcessedDir = runtimeServer.home.resolve("processed/nouryon/inbound");
+        Path nouryonErrorDir = runtimeServer.home.resolve("error/nouryon/inbound");
+        Path unknownErrorDir = runtimeServer.home.resolve("error/unknown_client/inbound");
 
         harness.poller().start();
 
         awaitCondition(Duration.ofSeconds(15), () ->
-                Files.isRegularFile(nouryonProcessed)
-                        && Files.isRegularFile(nouryonErrorXml)
-                        && Files.isRegularFile(nouryonErrorNote)
-                        && Files.isRegularFile(unknownErrorXml)
-                        && Files.isRegularFile(unknownErrorNote)
+                Files.isRegularFile(TimestampedFiles.processedFile(nouryonProcessedDir, "order_valid.xml"))
+                        && Files.isRegularFile(TimestampedFiles.failedFile(nouryonErrorDir, "order_broken.xml"))
+                        && Files.isRegularFile(TimestampedFiles.failedFile(nouryonErrorDir, "order_broken.xml.error.txt"))
+                        && Files.isRegularFile(TimestampedFiles.failedFile(unknownErrorDir, "order_no_pkg.xml"))
+                        && Files.isRegularFile(TimestampedFiles.failedFile(unknownErrorDir, "order_no_pkg.xml.error.txt"))
                         && harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count() >= 1.0
                         && harness.meterRegistry().counter(RuntimeMetrics.FILES_FAILED_METRIC).count() >= 2.0);
 
@@ -230,17 +228,19 @@ class RuntimeConversionPipelineIT {
         assertThat(Files.exists(validOrderFile)).isFalse();
         assertThat(Files.exists(brokenOrderFile)).isFalse();
         assertThat(Files.exists(unknownClientFile)).isFalse();
-        assertThat(Files.isRegularFile(nouryonProcessed)).isTrue();
+        assertThat(Files.isRegularFile(TimestampedFiles.processedFile(nouryonProcessedDir, "order_valid.xml"))).isTrue();
 
         assertDirectoryEmpty(runtimeServer.home.resolve("processing/nouryon/inbound"));
         assertDirectoryEmpty(runtimeServer.home.resolve("processing/unknown_client/inbound"));
 
-        String brokenNote = Files.readString(nouryonErrorNote, StandardCharsets.UTF_8);
+        String brokenNote = Files.readString(
+                TimestampedFiles.failedFile(nouryonErrorDir, "order_broken.xml.error.txt"), StandardCharsets.UTF_8);
         assertThat(brokenNote)
                 .contains("reason=Interface is geen geldige XML")
                 .doesNotContain("InvalidXmlException");
 
-        String unknownNote = Files.readString(unknownErrorNote, StandardCharsets.UTF_8);
+        String unknownNote = Files.readString(
+                TimestampedFiles.failedFile(unknownErrorDir, "order_no_pkg.xml.error.txt"), StandardCharsets.UTF_8);
         assertThat(unknownNote)
                 .contains("reason=Geen actief mapping package voor deze klant en dit type")
                 .contains("unknown_client");
@@ -271,15 +271,13 @@ class RuntimeConversionPipelineIT {
                 Function.identity(), SftpConvertedInterfaceDispatcher::new);
 
         Path processedDir = runtimeServer.home.resolve("processed/nouryon/inbound");
-        Path firstProcessed = processedDir.resolve("order_valid.xml");
-
         harness.poller().start();
         awaitCondition(Duration.ofSeconds(15), () ->
-                Files.isRegularFile(firstProcessed)
+                Files.isRegularFile(TimestampedFiles.processedFile(processedDir, "order_valid.xml"))
                         && harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count() >= 1.0);
 
         // Verify processed/order_valid.xml contains the CONVERTED H. Essers XML, not raw DELVRY03
-        byte[] deliveredBytes = Files.readAllBytes(firstProcessed);
+        byte[] deliveredBytes = Files.readAllBytes(TimestampedFiles.processedFile(processedDir, "order_valid.xml"));
         Document deliveredDoc = parseOutputDom(deliveredBytes);
         Element root = deliveredDoc.getDocumentElement();
         assertThat(root.getTagName()).isEqualTo("SHP_OBDLV_SAVE_REPLICA05");
@@ -331,7 +329,7 @@ class RuntimeConversionPipelineIT {
                 SftpConvertedInterfaceDispatcher::new);
 
         Path processingDir = runtimeServer.home.resolve("processing/nouryon/inbound");
-        Path processedFile = runtimeServer.home.resolve("processed/nouryon/inbound/order_transient.xml");
+        Path processedDir = runtimeServer.home.resolve("processed/nouryon/inbound");
         Path errorDir = runtimeServer.home.resolve("error/nouryon/inbound");
 
         harness.poller().start();
@@ -345,7 +343,7 @@ class RuntimeConversionPipelineIT {
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.FILES_FAILED_METRIC).count()).isZero();
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count()).isZero();
         assertThat(Files.exists(errorDir)).isFalse();
-        assertThat(Files.exists(processedFile)).isFalse();
+        assertThat(Files.exists(TimestampedFiles.processedFile(processedDir, "order_transient.xml"))).isFalse();
         try (var claimedEntries = Files.list(processingDir)) {
             List<Path> claimedFiles = claimedEntries.toList();
             assertThat(claimedFiles).hasSize(1);
@@ -360,11 +358,12 @@ class RuntimeConversionPipelineIT {
         harness.poller().start();
 
         awaitCondition(Duration.ofSeconds(15), () ->
-                Files.isRegularFile(processedFile)
+                Files.isRegularFile(TimestampedFiles.processedFile(processedDir, "order_transient.xml"))
                         && harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count() >= 1.0);
         harness.poller().stop();
 
-        Document deliveredDoc = parseOutputDom(Files.readAllBytes(processedFile));
+        Document deliveredDoc = parseOutputDom(
+                Files.readAllBytes(TimestampedFiles.processedFile(processedDir, "order_transient.xml")));
         assertThat(deliveredDoc.getDocumentElement().getTagName()).isEqualTo("SHP_OBDLV_SAVE_REPLICA05");
         assertDirectoryEmpty(processingDir);
         assertThat(Files.exists(errorDir)).isFalse();

@@ -39,6 +39,7 @@ import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.ERROR_NOT
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.PROCESSED_DIR;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.PROCESSING_DIR;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.stageDir;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.withLocalTime;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildClaimedFilename;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildConvertedTempFilename;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildErrorNote;
@@ -54,8 +55,9 @@ import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.normalize
  * <p>Layout under {@code sftp.runtime.remote-dir} (default {@code /}), one top-level folder per stage
  * so SFTP permissions can differ per stage:
  * {@code /{incoming,processing,processed,error}/<customer>/<messageType>/}.
- * A failed file gets its own folder in error/ together with its reason:
- * {@code /error/<customer>/<messageType>/<name>/<name>.xml} and {@code <name>.xml.error.txt}.
+ * A failed file gets its own folder in error/ together with its reason, named after the file and the
+ * Belgian time of the failure: {@code /error/<customer>/<messageType>/<name>_<yyyy-MM-dd_HH-mm-ss>/}.
+ * Processed files get the delivery time in their name as well: {@code <name>_<yyyy-MM-dd_HH-mm-ss>.xml}.
  */
 @Service
 public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
@@ -264,11 +266,12 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         String processedRoot = stageDir(rootDir, PROCESSED_DIR, claimed.customer(), claimed.messageType());
         boolean partitioned = (processedMode == ProcessedMode.DATE_PARTITIONED);
         String targetDir = resolveProcessedTargetDir(processedRoot, partitioned);
+        String processedName = withLocalTime(claimed.filename(), clock.instant());
         try {
             SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
                 directoryOps.renameIntoEnsuredDirectory(
                         session, claimed.claimedPath(), partitioned ? processedRoot : null,
-                        targetDir, claimed.filename());
+                        targetDir, processedName);
                 return null;
             });
         } catch (Exception ex) {
@@ -296,6 +299,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         boolean partitioned = (processedMode == ProcessedMode.DATE_PARTITIONED);
         String targetDir = resolveProcessedTargetDir(processedRoot, partitioned);
         String processingDir = stageDir(rootDir, PROCESSING_DIR, claimed.customer(), claimed.messageType());
+        // The delivery time in the name keeps files with the same name apart, e.g. interface.xml sent twice
+        String processedName = withLocalTime(claimed.filename(), clock.instant());
 
         AtomicBoolean retryClaimRemoval = new AtomicBoolean(false);
         String deliveredPath;
@@ -308,7 +313,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 try {
                     directoryOps.writeIntoEnsuredDirectory(session, processingDir, tempPath, convertedXml);
                     destination = directoryOps.renameIntoEnsuredDirectory(
-                            session, tempPath, partitioned ? processedRoot : null, targetDir, claimed.filename());
+                            session, tempPath, partitioned ? processedRoot : null, targetDir, processedName);
                 } catch (IOException | RuntimeException ex) {
                     directoryOps.removeBestEffort(session, tempPath, ex);
                     throw ex;
@@ -344,7 +349,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 if (failureDirRef.get() == null) {
                     directoryOps.ensureDirectoryExists(session, errorDir);
                     failureDirRef.set(directoryOps.createUniqueDirectory(
-                            session, errorDir, failureFolderName(claimed.filename())));
+                            session, errorDir, failureFolderName(claimed.filename(), clock.instant())));
                 }
                 Optional<String> destination = directoryOps.renameIntoEnsuredDirectory(
                         session, claimed.claimedPath(), null, failureDirRef.get(), claimed.filename());
@@ -435,10 +440,11 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         }
     }
 
-    // "order_1.xml" -> "order_1": the folder that holds a failed file and its .error.txt
-    static String failureFolderName(String filename) {
-        int dot = filename.lastIndexOf('.');
-        return dot > 0 ? filename.substring(0, dot) : filename;
+    // "order_1.xml" failed at 15:51:03 -> "order_1_2026-12-10_15-51-03": the folder for the file and its .error.txt
+    static String failureFolderName(String filename, Instant failedAt) {
+        String dated = withLocalTime(filename, failedAt);
+        int dot = dated.lastIndexOf('.');
+        return dot > 0 ? dated.substring(0, dot) : dated;
     }
 
     private void writeErrorNoteBestEffort(

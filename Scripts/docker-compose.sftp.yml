@@ -18,8 +18,8 @@
 # - Runtime Server (sftp-runtime), one folder per stage:
 #     /incoming/<customer>/<type>/<file>.xml    (customer upload)
 #     /processing/<customer>/<type>/            (claimed by the Runtime)
-#     /processed/<customer>/<type>/             (converted H. Essers XML)
-#     /error/<customer>/<type>/<name>/          (failed file + <name>.xml.error.txt)
+#     /processed/<customer>/<type>/<name>_<yyyy-MM-dd_HH-mm-ss>.xml  (converted H. Essers XML)
+#     /error/<customer>/<type>/<name>_<yyyy-MM-dd_HH-mm-ss>/  (failed file + .error.txt)
 #
 # ------------------------------------------------------------------------------
 # WebClient UI (Browse files & verify proposals in your web browser):

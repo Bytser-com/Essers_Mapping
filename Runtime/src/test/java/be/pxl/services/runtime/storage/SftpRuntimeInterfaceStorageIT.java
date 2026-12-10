@@ -1,5 +1,6 @@
 package be.pxl.services.runtime.storage;
 
+import be.pxl.services.runtime.TimestampedFiles;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.CopyOption;
@@ -220,7 +221,9 @@ class SftpRuntimeInterfaceStorageIT {
 
         // Pre-populate processed/order_ok.xml to prove no-overwrite collision handling on real SFTP
         Path processedDir = Files.createDirectories(sftpHome.resolve("processed/nouryon/outbound"));
-        Path existingProcessed = processedDir.resolve("order_ok.xml");
+        // Same name the Runtime gives it (time is fixed by testClock), so the move really collides
+        Path existingProcessed = processedDir.resolve(
+                SftpInterfacePathSupport.withLocalTime("order_ok.xml", testClock.instant()));
         Files.writeString(existingProcessed, "<previous/>");
 
         List<IncomingInterface> ready = storage.listReadyIncoming(Duration.ofSeconds(3));
@@ -244,9 +247,9 @@ class SftpRuntimeInterfaceStorageIT {
                 assertThrows(InterfacePayloadTooLargeException.class, () -> storage.readBytes(bigClaim));
         storage.moveToError(bigClaim, sizeEx.getClass().getSimpleName() + ": " + sizeEx.getMessage());
 
-        Path errorDir = sftpHome.resolve("error/nouryon/outbound/order_big");
-        assertTrue(Files.exists(errorDir.resolve("order_big.xml")));
-        Path errorNote = errorDir.resolve("order_big.xml.error.txt");
+        Path errorDir = sftpHome.resolve("error/nouryon/outbound");
+        assertTrue(Files.exists(TimestampedFiles.failedFile(errorDir, "order_big.xml")));
+        Path errorNote = TimestampedFiles.failedFile(errorDir, "order_big.xml.error.txt");
         assertTrue(Files.exists(errorNote));
         String noteContent = Files.readString(errorNote, StandardCharsets.UTF_8);
         assertTrue(noteContent.contains("InterfacePayloadTooLargeException"));
@@ -306,16 +309,18 @@ class SftpRuntimeInterfaceStorageIT {
         partitionedStorage.moveToProcessed(claimA);
 
         Path dateDir = sftpHome.resolve("processed/nouryon/outbound/" + today);
-        assertTrue(Files.exists(dateDir.resolve(claimA.filename())));
+        String processedA = SftpInterfacePathSupport.withLocalTime(claimA.filename(), testClock.instant());
+        assertTrue(Files.exists(dateDir.resolve(processedA)));
 
         // Delete the entire processed/ parent externally while verifiedDirectories cache is warm
-        Files.delete(dateDir.resolve(claimA.filename()));
+        Files.delete(dateDir.resolve(processedA));
         Files.delete(dateDir);
         Files.delete(dateDir.getParent());
 
         ClaimedInterface claimB = partitionedStorage.tryClaim(ready.get(1), "pod-1").orElseThrow();
         partitionedStorage.moveToProcessed(claimB);
-        assertTrue(Files.exists(dateDir.resolve(claimB.filename())),
+        assertTrue(Files.exists(dateDir.resolve(
+                        SftpInterfacePathSupport.withLocalTime(claimB.filename(), testClock.instant()))),
                 "Parent processed/ and YYYY-MM-DD/ must both be recreated automatically on cache miss");
     }
 
@@ -407,7 +412,8 @@ class SftpRuntimeInterfaceStorageIT {
                 .orElseThrow();
         String delivered1 = storage.deliverConvertedToProcessed(
                 claim1, "<CONVERTED>first</CONVERTED>".getBytes(StandardCharsets.UTF_8));
-        assertEquals("/processed/nouryon/inbound/order_dup.xml", delivered1);
+        String firstName = SftpInterfacePathSupport.withLocalTime("order_dup.xml", testClock.instant());
+        assertEquals("/processed/nouryon/inbound/" + firstName, delivered1);
 
         // Second delivery with exact same filename -> must NOT overwrite first file
         Path second = incomingDir.resolve("order_dup.xml");
@@ -423,7 +429,7 @@ class SftpRuntimeInterfaceStorageIT {
 
         Path processedDir = sftpHome.resolve("processed/nouryon/inbound");
         assertEquals("<CONVERTED>first</CONVERTED>",
-                Files.readString(processedDir.resolve("order_dup.xml"), StandardCharsets.UTF_8));
+                Files.readString(processedDir.resolve(firstName), StandardCharsets.UTF_8));
         assertEquals("<CONVERTED>second</CONVERTED>",
                 Files.readString(sftpHome.resolve(delivered2.substring(1)), StandardCharsets.UTF_8));
         try (var procFiles = Files.list(sftpHome.resolve("processing/nouryon/inbound"))) {
@@ -449,9 +455,10 @@ class SftpRuntimeInterfaceStorageIT {
                 claimed, "<SHP_DATED/>".getBytes(StandardCharsets.UTF_8));
 
         String today = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(testClock.instant());
-        assertEquals("/processed/nouryon/outbound/" + today + "/dated.xml", delivered);
+        String datedName = SftpInterfacePathSupport.withLocalTime("dated.xml", testClock.instant());
+        assertEquals("/processed/nouryon/outbound/" + today + "/" + datedName, delivered);
         assertEquals("<SHP_DATED/>", Files.readString(
-                sftpHome.resolve("processed/nouryon/outbound/" + today + "/dated.xml"), StandardCharsets.UTF_8));
+                sftpHome.resolve("processed/nouryon/outbound/" + today + "/" + datedName), StandardCharsets.UTF_8));
 
         // Seed stale and fresh .converted.tmp files in processing/ and verify stale recovery cleans only stale temp
         Path processingDir = sftpHome.resolve("processing/nouryon/outbound");
@@ -582,10 +589,11 @@ class SftpRuntimeInterfaceStorageIT {
         String delivered = storage.deliverConvertedToProcessed(
                 claim2, "<CONVERTED>healed</CONVERTED>".getBytes(StandardCharsets.UTF_8));
 
-        assertEquals("/processed/nouryon/inbound/healed.xml", delivered);
+        String healedName = SftpInterfacePathSupport.withLocalTime("healed.xml", testClock.instant());
+        assertEquals("/processed/nouryon/inbound/" + healedName, delivered);
         assertTrue(Files.exists(processingDir));
         assertEquals("<CONVERTED>healed</CONVERTED>", Files.readString(
-                sftpHome.resolve("processed/nouryon/inbound/healed.xml"), StandardCharsets.UTF_8));
+                sftpHome.resolve("processed/nouryon/inbound/" + healedName), StandardCharsets.UTF_8));
     }
 
     @Test
@@ -622,7 +630,7 @@ class SftpRuntimeInterfaceStorageIT {
         ClaimReadResult bigAttempt = storage.tryClaimAndRead(bigCandidate, "pod-1");
         ClaimReadResult.PayloadTooLarge tooLarge = assertInstanceOf(ClaimReadResult.PayloadTooLarge.class, bigAttempt);
         storage.moveToError(tooLarge.claimed(), tooLarge.failure().getMessage());
-        assertTrue(Files.exists(sftpHome.resolve("error/nouryon/outbound/single_big/single_big.xml")));
+        assertTrue(Files.exists(TimestampedFiles.failedFile(sftpHome.resolve("error/nouryon/outbound"), "single_big.xml")));
     }
 
     private static final class MutableClock extends Clock {
