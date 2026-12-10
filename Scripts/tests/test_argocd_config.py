@@ -52,6 +52,20 @@ class ArgoCdConfigTests(unittest.TestCase):
         self.assertIn('cluster-addons/argocd/applications/${OVERLAY}.yaml', workflow)
         self.assertIn('kubectl apply -n "$NAMESPACE" -f "base/common/secrets.yaml"', workflow)
 
+    def test_service_accounts_use_public_ghcr_pulls(self):
+        manifests = [
+            "Kubernetes/base/preparation/frontend.yaml",
+            "Kubernetes/base/preparation/mapping-converter.yaml",
+            "Kubernetes/base/preparation/mapping-proposal.yaml",
+            "Kubernetes/base/preparation/version-control-backend.yaml",
+            "Kubernetes/base/runtime/runtime-backend.yaml",
+        ]
+        for rel in manifests:
+            with self.subTest(manifest=rel):
+                text = (ROOT / rel).read_text(encoding="utf-8")
+                self.assertIn("imagePullSecrets: []", text)
+                self.assertNotIn("name: ghcr-pull-secret", text)
+
 
 if __name__ == "__main__":
     unittest.main()
