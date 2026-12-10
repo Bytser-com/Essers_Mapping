@@ -83,6 +83,24 @@ def test_save_mapping_package_attaches_metadata_and_writes_json(packages_root, p
     assert stored['mappings'] == [{'source_path': '/A/B', 'target_path': '/C/D'}]
 
 
+def test_approval_description_is_stored_in_the_package_metadata(packages_root, packages_storage):
+    """TC-187-01: the description given when approving is saved with the new version."""
+    package = MappingPackage()
+
+    save_mapping_package(packages_storage, package, 'nouryon', 'v1', 'inbound',
+                         description='Leverdatum mapt nu op DeliveryDate', now=NOW)
+
+    stored = json.loads((packages_root / 'nouryon/v1/inbound/MPackage.json').read_text(encoding='utf-8'))
+    assert stored['meta']['description'] == 'Leverdatum mapt nu op DeliveryDate'
+
+
+def test_empty_approval_description_is_stored_as_null(packages_root, packages_storage):
+    save_mapping_package(packages_storage, MappingPackage(), 'nouryon', 'v1', 'inbound', description='', now=NOW)
+
+    stored = json.loads((packages_root / 'nouryon/v1/inbound/MPackage.json').read_text(encoding='utf-8'))
+    assert stored['meta']['description'] is None
+
+
 def test_existing_metadata_is_kept(packages_storage):
     meta = PackageMeta(client_name='x', package_version='9.9.9', package_type='y', date_created='2020-01-01T00:00:00Z')
     package = MappingPackage(meta=meta)
