@@ -24,20 +24,17 @@ import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 @Service
 public class SftpProposalStorageService implements ProposalStorageService {
 
     private static final Logger log = LoggerFactory.getLogger(SftpProposalStorageService.class);
-    private static final String EXCEL_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-    private static final String EXCEL_XLS_MIME = "application/vnd.ms-excel";
     private static final int MAX_COMPANY_LENGTH = 20;
     private static final int MAX_PROPOSAL_TYPE_LENGTH = 20;
-    // Statuses the overview can show (same values as Mapping_Proposal writes in proposal.json)
-    private static final Set<String> PROPOSAL_STATUSES =
-            Set.of("AI_GENERATING", "READY_FOR_REVIEW", "IN_REVIEW", "In review", "AI_CHECKING_REVIEW", "RETURNED");
-    private static final Set<String> AI_STATUSES = Set.of("RUNNING", "FAILED");
     // Status of the AI review and of the conversion (story IT2627T06-63)
     private static final Set<String> STEP_STATUSES = Set.of("NOT_RUN", "RUNNING", "SUCCEEDED", "FAILED");
 
@@ -46,6 +43,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
     private final ProposalMetadataFile metadataFile;
     private final ExcelProposalParser excelProposalParser;
     private final SftpFolders folders;
+    private final ProposalOverviewReader overviews;
 
     @org.springframework.beans.factory.annotation.Autowired
     public SftpProposalStorageService(@org.springframework.beans.factory.annotation.Qualifier("sftpRemoteFileTemplate") SftpRemoteFileTemplate template,
@@ -56,6 +54,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
         this.folders = new SftpFolders(template);
         this.properties = properties;
         this.metadataFile = new ProposalMetadataFile(template, objectMapper);
+        this.overviews = new ProposalOverviewReader(folders, metadataFile);
         this.excelProposalParser = excelProposalParser != null ? excelProposalParser : new ExcelProposalParser();
     }
 
@@ -71,29 +70,13 @@ public class SftpProposalStorageService implements ProposalStorageService {
     @Override
     public List<CompanyProposalOverviewDto> listProposals(String company, String proposalType) {
         try {
-            if (company != null && !company.isBlank()) {
-                if (company.length() > MAX_COMPANY_LENGTH) {
-                    throw new IllegalArgumentException("Company parameter must not exceed " + MAX_COMPANY_LENGTH + " characters");
-                }
-                String sanitized = SftpFolders.sanitizeSegment(company);
-                String sanitizedType = null;
-                if (proposalType != null && !proposalType.isBlank()) {
-                    if (proposalType.length() > MAX_PROPOSAL_TYPE_LENGTH) {
-                        throw new IllegalArgumentException("Proposal type parameter must not exceed " + MAX_PROPOSAL_TYPE_LENGTH + " characters");
-                    }
-                    sanitizedType = SftpFolders.sanitizeSegment(proposalType).toLowerCase();
-                }
-                return getOverviewsForCompany(sanitized, sanitizedType);
-            } else {
-                String sanitizedType = null;
-                if (proposalType != null && !proposalType.isBlank()) {
-                    if (proposalType.length() > MAX_PROPOSAL_TYPE_LENGTH) {
-                        throw new IllegalArgumentException("Proposal type parameter must not exceed " + MAX_PROPOSAL_TYPE_LENGTH + " characters");
-                    }
-                    sanitizedType = SftpFolders.sanitizeSegment(proposalType).toLowerCase();
-                }
-                return listAllProposals(sanitizedType);
+            String rootPath = normalizePath(properties.basePath());
+            if (company == null || company.isBlank()) {
+                return overviews.all(rootPath, typeFilter(proposalType));
             }
+            validateCompany(company);
+            String sanitizedCompany = SftpFolders.sanitizeSegment(company);
+            return overviews.forCompany(rootPath, sanitizedCompany, typeFilter(proposalType));
         } catch (EntityNotFoundException | IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
@@ -122,7 +105,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
                     excel.location().version(),
                     excel.entry().getFilename(),
                     excel.path(),
-                    getExcelContentType(excel.entry().getFilename()),
+                    ProposalExcelFiles.contentType(excel.entry().getFilename()),
                     excel.content().length,
                     createdDate,
                     metadata != null ? metadata.createdBy() : null,
@@ -206,7 +189,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
             SftpClient.DirEntry[] folderEntries = listProposalFolder(targetFolderPath);
             ProposalMetadata metadata = metadataFile.read(targetFolderPath, folderEntries);
-            SftpClient.DirEntry existingExcelEntry = findExcelEntry(folderEntries, metadata != null ? metadata.filename() : null);
+            SftpClient.DirEntry existingExcelEntry = ProposalExcelFiles.find(folderEntries, metadata != null ? metadata.filename() : null);
 
             String targetFilename;
             if (existingExcelEntry != null) {
@@ -234,7 +217,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             String nowIso = now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
 
             String base64Content = Base64.getEncoder().encodeToString(fileBytes);
-            String contentType = getExcelContentType(targetFilename);
+            String contentType = ProposalExcelFiles.contentType(targetFilename);
             String createdDate = (metadata != null && metadata.createdDate() != null)
                     ? metadata.createdDate()
                     : (existingExcelEntry != null ? IsoTimes.created(existingExcelEntry) : nowIso);
@@ -437,7 +420,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
     private ProposalExcel readProposalExcel(ProposalLocation location) {
         SftpClient.DirEntry[] entries = listProposalFolder(location.folderPath());
         ProposalMetadata metadata = metadataFile.read(location.folderPath(), entries);
-        SftpClient.DirEntry entry = findExcelEntry(entries, metadata != null ? metadata.filename() : null);
+        SftpClient.DirEntry entry = ProposalExcelFiles.find(entries, metadata != null ? metadata.filename() : null);
         if (entry == null) {
             throw new EntityNotFoundException("No Excel proposal file found for company '" + location.company()
                     + "' and version '" + location.version() + "'");
@@ -474,219 +457,6 @@ public class SftpProposalStorageService implements ProposalStorageService {
         }
     }
 
-    private List<CompanyProposalOverviewDto> getOverviewsForCompany(String company, String proposalTypeFilter) {
-        String rootPath = normalizePath(properties.basePath());
-        String resolvedCompany = folders.findSubfolder(rootPath, company);
-        if (resolvedCompany == null) {
-            throw new EntityNotFoundException("Company directory '" + company + "' does not exist at " + rootPath);
-        }
-
-        String companyPath = SftpFolders.path(rootPath, resolvedCompany);
-        List<String> versions = listVersions(companyPath);
-        if (versions.isEmpty()) {
-            throw new EntityNotFoundException("No proposal versions found for company '" + resolvedCompany + "'");
-        }
-
-        List<CompanyProposalOverviewDto> overviews = findLatestProposalsForCompany(rootPath, resolvedCompany, versions, proposalTypeFilter);
-        if (overviews.isEmpty()) {
-            String latestVersion = versions.get(versions.size() - 1);
-            String versionPath = SftpFolders.path(companyPath, latestVersion);
-            SftpClient.DirEntry[] versionEntries = folders.list(versionPath);
-            CompanyProposalOverviewDto fallback = buildCompanyOverviewFallback(resolvedCompany, latestVersion, versionPath, versionEntries, proposalTypeFilter);
-            if (fallback != null) {
-                return List.of(fallback);
-            }
-            throw new EntityNotFoundException("No proposal versions found for company '" + resolvedCompany + "'");
-        }
-        return overviews;
-    }
-
-    private List<CompanyProposalOverviewDto> listAllProposals(String proposalTypeFilter) {
-        String rootPath = normalizePath(properties.basePath());
-        if (!template.exists(rootPath)) {
-            log.warn("Root proposals directory '{}' does not exist on SFTP server", rootPath);
-            return Collections.emptyList();
-        }
-
-        SftpClient.DirEntry[] entries = template.list(rootPath);
-        if (entries == null || entries.length == 0) {
-            return Collections.emptyList();
-        }
-
-        List<CompanyProposalOverviewDto> results = new ArrayList<>();
-        for (SftpClient.DirEntry entry : entries) {
-            String entryName = entry.getFilename();
-            if (SftpFolders.isSpecial(entryName) || !SftpFolders.isDirectory(entry)) {
-                continue;
-            }
-
-            String companyPath = SftpFolders.path(rootPath, entryName);
-            List<String> versions = listVersions(companyPath);
-            List<CompanyProposalOverviewDto> companyOverviews = findLatestProposalsForCompany(rootPath, entryName, versions, proposalTypeFilter);
-            results.addAll(companyOverviews);
-        }
-
-        // Newest upload first; the company name keeps the order stable
-        results.sort(Comparator
-                .comparing((CompanyProposalOverviewDto p) -> IsoTimes.parse(p.createdDate()),
-                        Comparator.nullsLast(Comparator.reverseOrder()))
-                .thenComparing(CompanyProposalOverviewDto::company, String.CASE_INSENSITIVE_ORDER));
-        return results;
-    }
-
-    private List<CompanyProposalOverviewDto> findLatestProposalsForCompany(
-            String rootPath, String companyName, List<String> versions, String proposalTypeFilter) {
-        String companyPath = SftpFolders.path(rootPath, companyName);
-        Map<String, CompanyProposalOverviewDto> latestByType = new LinkedHashMap<>();
-
-        for (int i = versions.size() - 1; i >= 0; i--) {
-            String version = versions.get(i);
-            String versionPath = SftpFolders.path(companyPath, version);
-            SftpClient.DirEntry[] versionEntries = folders.list(versionPath);
-
-            List<SftpClient.DirEntry> subdirs = new ArrayList<>();
-            for (SftpClient.DirEntry entry : versionEntries) {
-                if (!SftpFolders.isSpecial(entry.getFilename()) && SftpFolders.isDirectory(entry)) {
-                    subdirs.add(entry);
-                }
-            }
-
-            if (!subdirs.isEmpty()) {
-                for (SftpClient.DirEntry subdir : subdirs) {
-                    String typeName = subdir.getFilename();
-                    if (proposalTypeFilter != null && !typeName.equalsIgnoreCase(proposalTypeFilter)) {
-                        continue;
-                    }
-                    String typeKey = typeName.toLowerCase();
-                    if (latestByType.containsKey(typeKey)) {
-                        continue;
-                    }
-                    String typePath = SftpFolders.path(versionPath, typeName);
-                    SftpClient.DirEntry[] typeEntries = folders.list(typePath);
-                    ProposalMetadata metadata = metadataFile.read(typePath, typeEntries);
-                    if (metadata == null || metadata.status() == null) {
-                        continue;
-                    }
-                    String problem = findMetadataProblem(metadata);
-                    if (problem != null) {
-                        log.warn("Skipping proposal {}: {}", typePath, problem);
-                        continue;
-                    }
-                    CompanyProposalOverviewDto dto = toOverview(companyName, version, typePath, typeName.toLowerCase(), typeEntries, metadata);
-                    latestByType.put(typeKey, dto);
-                }
-            } else {
-                ProposalMetadata metadata = metadataFile.read(versionPath, versionEntries);
-                if (metadata == null || metadata.status() == null) {
-                    continue;
-                }
-                String problem = findMetadataProblem(metadata);
-                if (problem != null) {
-                    log.warn("Skipping proposal {}: {}", versionPath, problem);
-                    continue;
-                }
-                String typeName = metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : "";
-                if (proposalTypeFilter != null && !proposalTypeFilter.equalsIgnoreCase(typeName)) {
-                    continue;
-                }
-                String typeKey = typeName.toLowerCase();
-                if (!latestByType.containsKey(typeKey)) {
-                    CompanyProposalOverviewDto dto = toOverview(companyName, version, versionPath, typeName.toLowerCase(), versionEntries, metadata);
-                    latestByType.put(typeKey, dto);
-                }
-            }
-
-            if (proposalTypeFilter != null && !latestByType.isEmpty()) {
-                break;
-            }
-        }
-
-        return new ArrayList<>(latestByType.values());
-    }
-
-    private CompanyProposalOverviewDto buildCompanyOverviewFallback(
-            String companyName, String version, String versionPath, SftpClient.DirEntry[] versionEntries, String proposalTypeFilter) {
-        for (SftpClient.DirEntry entry : versionEntries) {
-            if (!SftpFolders.isSpecial(entry.getFilename()) && SftpFolders.isDirectory(entry)) {
-                String typeName = entry.getFilename().toLowerCase();
-                if (proposalTypeFilter != null && !typeName.equalsIgnoreCase(proposalTypeFilter)) {
-                    continue;
-                }
-                String typePath = SftpFolders.path(versionPath, entry.getFilename());
-                SftpClient.DirEntry[] typeEntries = folders.list(typePath);
-                ProposalMetadata metadata = metadataFile.read(typePath, typeEntries);
-                return toOverview(companyName, version, typePath, typeName, typeEntries, metadata);
-            }
-        }
-        ProposalMetadata metadata = metadataFile.read(versionPath, versionEntries);
-        String typeName = metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : null;
-        if (proposalTypeFilter != null && (typeName == null || !typeName.equalsIgnoreCase(proposalTypeFilter))) {
-            return null;
-        }
-        return toOverview(companyName, version, versionPath, typeName, versionEntries, metadata);
-    }
-
-    // Version folders of a company, sorted from oldest to newest (v2 before v10)
-    private List<String> listVersions(String companyPath) {
-        List<String> versions = folders.subfolders(companyPath);
-        versions.sort(VersionComparator.INSTANCE);
-        return versions;
-    }
-
-    // Returns why the proposal data cannot be shown in the overview, or null when it is valid
-    private String findMetadataProblem(ProposalMetadata metadata) {
-        if (metadata == null) {
-            return "metadata.json / proposal.json is missing or not valid JSON";
-        }
-        if (metadata.status() == null || !PROPOSAL_STATUSES.contains(metadata.status())) {
-            return "unknown status '" + metadata.status() + "'";
-        }
-        if (metadata.aiStatus() != null && !metadata.aiStatus().isBlank() && !AI_STATUSES.contains(metadata.aiStatus())) {
-            return "unknown AI status '" + metadata.aiStatus() + "'";
-        }
-        if (IsoTimes.parse(metadata.createdDate()) == null) {
-            return "upload time is missing or not an ISO 8601 timestamp";
-        }
-        return null;
-    }
-
-    private CompanyProposalOverviewDto toOverview(String companyName, String version, String versionPath,
-                                                  String proposalType, SftpClient.DirEntry[] versionEntries,
-                                                  ProposalMetadata metadata) {
-        SftpClient.DirEntry excelEntry = findExcelEntry(versionEntries, metadata != null ? metadata.filename() : null);
-
-        String filename = (excelEntry != null)
-                ? excelEntry.getFilename()
-                : (metadata != null ? metadata.filename() : null);
-        String fullPath = (filename != null) ? SftpFolders.path(versionPath, filename) : null;
-
-        String createdDate = (metadata != null && metadata.createdDate() != null)
-                ? metadata.createdDate()
-                : (excelEntry != null ? IsoTimes.created(excelEntry) : null);
-        String createdBy = (metadata != null) ? metadata.createdBy() : null;
-        String description = (metadata != null) ? metadata.description() : null;
-        String status = (metadata != null) ? metadata.status() : null;
-        String aiStatus = (metadata != null) ? metadata.aiStatus() : null;
-        String customerName = (metadata != null) ? metadata.company() : null;
-        String finalProposalType = (proposalType != null && !proposalType.isBlank())
-                ? proposalType.toLowerCase()
-                : (metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : null);
-
-        return new CompanyProposalOverviewDto(
-                companyName,
-                version,
-                filename,
-                fullPath,
-                createdDate,
-                createdBy,
-                description,
-                status,
-                aiStatus,
-                customerName,
-                finalProposalType
-        );
-    }
-
     // A known step status, or null (the frontend then shows "Niet uitgevoerd")
     private static String stepStatus(String value) {
         if (value == null) {
@@ -696,36 +466,13 @@ public class SftpProposalStorageService implements ProposalStorageService {
         return STEP_STATUSES.contains(upper) ? upper : null;
     }
 
-    private SftpClient.DirEntry findExcelEntry(SftpClient.DirEntry[] entries, String preferredFilename) {
-        if (entries == null || entries.length == 0) {
+    // The requested proposal type in lowercase, or null to show all types
+    private String typeFilter(String proposalType) {
+        if (proposalType == null || proposalType.isBlank()) {
             return null;
         }
-
-        if (preferredFilename != null && !preferredFilename.isBlank()) {
-            for (SftpClient.DirEntry entry : entries) {
-                if (!SftpFolders.isDirectory(entry) && preferredFilename.equalsIgnoreCase(entry.getFilename())) {
-                    return entry;
-                }
-            }
-        }
-
-        for (SftpClient.DirEntry entry : entries) {
-            if (!SftpFolders.isDirectory(entry)) {
-                String name = entry.getFilename().toLowerCase();
-                if (name.endsWith(".xlsx") || name.endsWith(".xls")) {
-                    return entry;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private String getExcelContentType(String filename) {
-        if (filename != null && filename.toLowerCase().endsWith(".xlsx")) {
-            return EXCEL_XLSX_MIME;
-        }
-        return EXCEL_XLS_MIME;
+        validateProposalTypeIfPresent(proposalType);
+        return SftpFolders.sanitizeSegment(proposalType).toLowerCase();
     }
 
     private void validateCompany(String company) {
