@@ -252,9 +252,33 @@ describe('proposalService', () => {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ description: 'Eerste versie voor Brunos' }),
+          body: JSON.stringify({ description: 'Eerste versie voor Brunos', override: false }),
         }
       )
+    })
+
+    it('IT2627T06-318 sends override true in the body when overriding', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, { status: 'ACCEPTED', overridden: true }))
+
+      // Act
+      await approveProposal('Brunos', 'v3', 'inbound', 'Bewust afgeweken', true)
+
+      // Assert
+      const [, options] = vi.mocked(fetch).mock.calls[0]!
+      expect(JSON.parse(String(options?.body))).toEqual({ description: 'Bewust afgeweken', override: true })
+    })
+
+    it('IT2627T06-318 sends override false by default', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, { status: 'ACCEPTED' }))
+
+      // Act
+      await approveProposal('Brunos', 'v3', 'inbound', 'Ok')
+
+      // Assert
+      const [, options] = vi.mocked(fetch).mock.calls[0]!
+      expect(JSON.parse(String(options?.body))).toEqual({ description: 'Ok', override: false })
     })
 
     it('throws the backend detail when the AI review is already running (409)', async () => {
