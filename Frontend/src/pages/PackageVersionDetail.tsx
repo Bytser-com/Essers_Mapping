@@ -1,4 +1,4 @@
-import { Fragment, useEffect } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useMappingPackageStore } from '../stores/mappingPackageStore'
 import { formatUploadedAt } from '../services/proposalOverviewService'
@@ -7,7 +7,7 @@ import { formatUploadedAt } from '../services/proposalOverviewService'
 // (Figma "09 · Versie bekijken" → "Lijst – wijzigingen"). Each cell's width includes its padding.
 const MAPPING_CELL = 'w-[268px] pl-4 pr-3' // 16 + 240 + 12
 const OLD_VALUE_CELL = 'w-[435px] pr-3' // 423 + 12
-const NEW_VALUE_CELL = 'pr-4' // rest of the width
+const NEW_VALUE_CELL = 'pr-4' // rest of the width 
 
 const HEADER_TEXT = 'py-2.5 text-left align-middle text-[11px] font-bold tracking-[0.66px] text-grey'
 const BODY_CELL = 'py-[13px] align-middle break-words'
@@ -86,6 +86,11 @@ export default function PackageVersionDetail() {
     const loading = useMappingPackageStore((state) => state.versionDetailLoading)
     const error = useMappingPackageStore((state) => state.versionDetailError)
     const fetchVersionDetail = useMappingPackageStore((state) => state.fetchVersionDetail)
+    const [showActivateDialog, setShowActivateDialog] = useState(false);
+    const [isActivating, setIsActivating] = useState(false);
+    const activatePackage = useMappingPackageStore((state) => state.setActivePackage);
+    const activateError = useMappingPackageStore((state) => state.activateError)
+    const [activatedVersion, setActivatedVersion] = useState<string | null>(null)
 
     useEffect(() => {
         if (company && packageType && version) {
@@ -97,6 +102,20 @@ export default function PackageVersionDetail() {
     const previousVersion = detail?.previousVersion ?? null
     const isFirstVersion = detail !== null && previousVersion === null
     const hasChanges = (detail?.changes.length ?? 0) > 0
+
+    function openActivateDialog() {
+        setActivatedVersion(null)
+        setShowActivateDialog(true)
+    }
+
+    async function handleConfirmActivate() {
+        if (!company || !version || !packageType) return;
+        setIsActivating(true);
+        const success = await activatePackage(company, packageType, version);
+        setIsActivating(false);
+        setShowActivateDialog(false)
+        setActivatedVersion(success ? version : null)
+    }
 
     return (
         <main className="flex flex-col gap-4 px-8 py-7">
@@ -116,10 +135,30 @@ export default function PackageVersionDetail() {
                 <div className="flex items-center gap-3">
                     <h1 className="m-0 font-title text-2xl font-bold">Versie {versionNumber(version)}</h1>
                     {detail?.isActive && <span className="status status--success">Actief</span>}
+                    <button
+                        type="button"
+                        className="btn btn--primary ml-auto"
+                        disabled={!detail || detail.isActive || isActivating}
+                        onClick={openActivateDialog}
+                    >
+                        Activeren
+                    </button>
                 </div>
 
                 {approved && <p className="m-0 text-[13px] text-grey">{approved}</p>}
             </header>
+
+            {activatedVersion === version && (
+                <output className="rounded-medium border border-line-grey bg-white px-4 py-3.25 text-[13px]">
+                    Versie {versionNumber(version)} is nu de actieve versie.
+                </output>
+            )}
+
+            {activateError && (
+                <div role="alert" className="rounded-medium border border-red bg-white px-4 py-3.25 text-[13px] text-red">
+                    De versie kon niet geactiveerd worden.
+                </div>
+            )}
 
             {loading && <div className={MESSAGE_BOX}>Versie laden…</div>}
 
@@ -197,6 +236,44 @@ export default function PackageVersionDetail() {
                         </div>
                     )}
                 </>
+            )}
+
+            {showActivateDialog && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
+                    <dialog
+                        open
+                        aria-labelledby="activate-dialog-title"
+                        className="static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white border border-line-grey shadow-lg"
+                    >
+                        <h2 id="activate-dialog-title" className="m-0 font-title text-xl font-bold text-anthracite">
+                            Versie {versionNumber(version)} activeren
+                        </h2>
+
+                        <p className="m-0 text-sm text-grey">
+                            Ben je zeker dat je versie {versionNumber(version)} de actieve versie wil maken? De huidige actieve versie
+                            wordt vervangen.
+                        </p>
+
+                        <div className="flex justify-end gap-2.5">
+                            <button
+                                type="button"
+                                className="btn"
+                                onClick={() => setShowActivateDialog(false)}
+                                disabled={isActivating}
+                            >
+                                Annuleren
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn--primary"
+                                onClick={() => void handleConfirmActivate()}
+                                disabled={isActivating}
+                            >
+                                {isActivating ? 'Activeren…' : 'Activeren'}
+                            </button>
+                        </div>
+                    </dialog>
+                </div>
             )}
         </main>
     )
