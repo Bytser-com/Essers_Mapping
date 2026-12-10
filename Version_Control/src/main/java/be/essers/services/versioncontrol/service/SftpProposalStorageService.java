@@ -79,7 +79,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             return overviews.forCompany(rootPath, sanitizedCompany, typeFilter(proposalType));
         } catch (EntityNotFoundException | IllegalArgumentException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("Failed to list proposals from SFTP share at {}: {}", properties.basePath(), e.getMessage(), e);
             throw new StorageException("Unable to read proposals from SFTP storage: " + e.getMessage(), e);
         }
@@ -115,7 +115,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             );
         } catch (EntityNotFoundException | IllegalArgumentException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("Failed to retrieve proposal file for company '{}' and version '{}': {}", company, version, e.getMessage(), e);
             throw new StorageException("Unable to read proposal file from SFTP storage: " + e.getMessage(), e);
         }
@@ -161,7 +161,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             );
         } catch (EntityNotFoundException | IllegalArgumentException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("Failed to retrieve proposal file data for company '{}' and version '{}': {}", company, version, e.getMessage(), e);
             throw new StorageException("Unable to read proposal file data from SFTP storage: " + e.getMessage(), e);
         }
@@ -182,64 +182,47 @@ public class SftpProposalStorageService implements ProposalStorageService {
 
         try {
             ProposalLocation location = locate(company, version, proposalType, true);
-            String targetFolderPath = location.folderPath();
-            String resolvedCompany = location.company();
-            String resolvedVersion = location.version();
-            String resolvedProposalType = location.type();
-
-            SftpClient.DirEntry[] folderEntries = listProposalFolder(targetFolderPath);
-            ProposalMetadata metadata = metadataFile.read(targetFolderPath, folderEntries);
-            SftpClient.DirEntry existingExcelEntry = ProposalExcelFiles.find(folderEntries, metadata != null ? metadata.filename() : null);
-
-            String targetFilename;
-            if (existingExcelEntry != null) {
-                targetFilename = existingExcelEntry.getFilename();
-            } else if (originalFilename != null && !originalFilename.isBlank()) {
-                targetFilename = SftpFolders.sanitizeSegment(originalFilename);
-            } else {
-                targetFilename = "mappingproposal.xlsx";
-            }
-
-            String targetFullPath = SftpFolders.path(targetFolderPath, targetFilename);
+            SftpClient.DirEntry[] entries = listProposalFolder(location.folderPath());
+            ProposalMetadata metadata = metadataFile.read(location.folderPath(), entries);
+            SftpClient.DirEntry existingExcel = ProposalExcelFiles.find(entries, metadata != null ? metadata.filename() : null);
+            String filename = uploadFilename(existingExcel, originalFilename);
+            String path = SftpFolders.path(location.folderPath(), filename);
 
             // Overwrite the Excel first, then mark the proposal as "In review" for it
             template.execute(session -> {
-                session.write(new ByteArrayInputStream(fileBytes), targetFullPath);
+                session.write(new ByteArrayInputStream(fileBytes), path);
                 return null;
             });
-
             OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-            String effectiveType = (resolvedProposalType != null)
-                    ? resolvedProposalType.toLowerCase()
-                    : (proposalType != null ? proposalType.toLowerCase() : (metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : null));
-            metadataFile.writeAfterUpload(targetFolderPath, folderEntries,
-                    new ProposalMetadataFile.Upload(resolvedCompany, resolvedVersion, targetFilename, effectiveType), now);
-            String nowIso = now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+            String type = uploadType(location, metadata, proposalType);
+            metadataFile.writeAfterUpload(location.folderPath(), entries,
+                    new ProposalMetadataFile.Upload(location.company(), location.version(), filename, type), now);
 
-            String base64Content = Base64.getEncoder().encodeToString(fileBytes);
-            String contentType = ProposalExcelFiles.contentType(targetFilename);
-            String createdDate = (metadata != null && metadata.createdDate() != null)
-                    ? metadata.createdDate()
-                    : (existingExcelEntry != null ? IsoTimes.created(existingExcelEntry) : nowIso);
-            String createdBy = (metadata != null) ? metadata.createdBy() : null;
-            String description = (metadata != null) ? metadata.description() : null;
+            String createdDate;
+            if (metadata != null && metadata.createdDate() != null) {
+                createdDate = metadata.createdDate();
+            } else if (existingExcel != null) {
+                createdDate = IsoTimes.created(existingExcel);
+            } else {
+                createdDate = now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+            }
 
             return new ProposalFileDetailsDto(
-                    resolvedCompany,
-                    resolvedVersion,
-                    targetFilename,
-                    targetFullPath,
-                    contentType,
+                    location.company(),
+                    location.version(),
+                    filename,
+                    path,
+                    ProposalExcelFiles.contentType(filename),
                     fileBytes.length,
                     createdDate,
-                    createdBy,
-                    description,
-                    base64Content,
-                    effectiveType
+                    metadata != null ? metadata.createdBy() : null,
+                    metadata != null ? metadata.description() : null,
+                    Base64.getEncoder().encodeToString(fileBytes),
+                    type
             );
         } catch (EntityNotFoundException | IllegalArgumentException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("Failed to overwrite proposal file for company '{}' and version '{}': {}", company, version, e.getMessage(), e);
             throw new StorageException("Unable to overwrite proposal file on SFTP storage: " + e.getMessage(), e);
         }
@@ -255,99 +238,85 @@ public class SftpProposalStorageService implements ProposalStorageService {
         validateRequest(company, version, proposalType);
         try {
             ProposalLocation location = locate(company, version, proposalType, false);
-            String targetDeletePath = location.folderPath();
-            String versionPath = location.versionPath();
-            String companyPath = location.companyPath();
-            boolean finalIsTypeSubdir = location.type() != null;
-            SftpClient.DirEntry[] targetEntries = template.list(targetDeletePath);
+            SftpClient.DirEntry[] entries = template.list(location.folderPath());
 
             template.execute(session -> {
-                if (targetEntries != null) {
-                    for (SftpClient.DirEntry entry : targetEntries) {
-                        String name = entry.getFilename();
-                        if (SftpFolders.isSpecial(name)) {
-                            continue;
-                        }
-                        String childPath = SftpFolders.path(targetDeletePath, name);
-                        if (SftpFolders.isDirectory(entry)) {
-                            deleteRecursively(session, childPath);
-                        } else {
-                            session.remove(childPath);
-                        }
-                    }
+                deleteContents(session, location.folderPath(), entries);
+                session.rmdir(location.folderPath());
+                // Deleting a type folder can leave an empty version folder, and that an empty company folder
+                if (location.type() != null) {
+                    removeIfEmpty(session, location.versionPath(), "version");
                 }
-                session.rmdir(targetDeletePath);
-
-                // If deleted a type subdirectory, clean up empty version directory if no other entries remain
-                if (finalIsTypeSubdir) {
-                    SftpClient.DirEntry[] remainingInVersion = template.list(versionPath);
-                    boolean versionEmpty = true;
-                    if (remainingInVersion != null) {
-                        for (SftpClient.DirEntry entry : remainingInVersion) {
-                            if (!SftpFolders.isSpecial(entry.getFilename())) {
-                                versionEmpty = false;
-                                break;
-                            }
-                        }
-                    }
-                    if (versionEmpty) {
-                        try {
-                            session.rmdir(versionPath);
-                            log.info("Cleaned up empty version directory '{}'", versionPath);
-                        } catch (Exception ex) {
-                            log.warn("Could not remove empty version directory '{}': {}", versionPath, ex.getMessage());
-                        }
-                    }
-                }
-
-                // Clean up empty company directory if no other versions/files remain
-                SftpClient.DirEntry[] remaining = template.list(companyPath);
-                boolean isEmpty = true;
-                if (remaining != null) {
-                    for (SftpClient.DirEntry entry : remaining) {
-                        if (!SftpFolders.isSpecial(entry.getFilename())) {
-                            isEmpty = false;
-                            break;
-                        }
-                    }
-                }
-                if (isEmpty) {
-                    try {
-                        session.rmdir(companyPath);
-                        log.info("Cleaned up empty company directory '{}'", companyPath);
-                    } catch (Exception ex) {
-                        log.warn("Could not remove empty company directory '{}': {}", companyPath, ex.getMessage());
-                    }
-                }
+                removeIfEmpty(session, location.companyPath(), "company");
                 return null;
             });
 
-            log.info("Successfully deleted proposal directory '{}' from SFTP", targetDeletePath);
+            log.info("Successfully deleted proposal directory '{}' from SFTP", location.folderPath());
         } catch (EntityNotFoundException | IllegalArgumentException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("Failed to delete proposal for company '{}' and version '{}': {}", company, version, e.getMessage(), e);
             throw new StorageException("Unable to delete proposal from SFTP storage: " + e.getMessage(), e);
         }
     }
 
     private void deleteRecursively(Session<SftpClient.DirEntry> session, String path) throws IOException {
-        SftpClient.DirEntry[] entries = session.list(path);
-        if (entries != null) {
-            for (SftpClient.DirEntry entry : entries) {
-                String name = entry.getFilename();
-                if (SftpFolders.isSpecial(name)) {
-                    continue;
-                }
-                String childPath = SftpFolders.path(path, name);
-                if (SftpFolders.isDirectory(entry)) {
-                    deleteRecursively(session, childPath);
-                } else {
-                    session.remove(childPath);
-                }
+        deleteContents(session, path, session.list(path));
+        session.rmdir(path);
+    }
+
+    private void deleteContents(Session<SftpClient.DirEntry> session, String path, SftpClient.DirEntry[] entries) throws IOException {
+        if (entries == null) {
+            return;
+        }
+        for (SftpClient.DirEntry entry : entries) {
+            if (SftpFolders.isSpecial(entry.getFilename())) {
+                continue;
+            }
+            String childPath = SftpFolders.path(path, entry.getFilename());
+            if (SftpFolders.isDirectory(entry)) {
+                deleteRecursively(session, childPath);
+            } else {
+                session.remove(childPath);
             }
         }
-        session.rmdir(path);
+    }
+
+    // Removes a folder that has nothing left in it; failing to do so does not fail the delete
+    private void removeIfEmpty(Session<SftpClient.DirEntry> session, String path, String kind) {
+        for (SftpClient.DirEntry entry : folders.list(path)) {
+            if (!SftpFolders.isSpecial(entry.getFilename())) {
+                return;
+            }
+        }
+        try {
+            session.rmdir(path);
+            log.info("Cleaned up empty {} directory '{}'", kind, path);
+        } catch (IOException | RuntimeException e) {
+            log.warn("Could not remove empty {} directory '{}': {}", kind, path, e.getMessage());
+        }
+    }
+
+    // The existing Excel keeps its name; otherwise the uploaded name, or a default
+    private static String uploadFilename(SftpClient.DirEntry existingExcel, String originalFilename) {
+        if (existingExcel != null) {
+            return existingExcel.getFilename();
+        }
+        if (originalFilename != null && !originalFilename.isBlank()) {
+            return SftpFolders.sanitizeSegment(originalFilename);
+        }
+        return "mappingproposal.xlsx";
+    }
+
+    // Type folder name, else the requested type, else the type in the metadata; always lowercase
+    private static String uploadType(ProposalLocation location, ProposalMetadata metadata, String requestedType) {
+        if (location.type() != null) {
+            return location.type().toLowerCase();
+        }
+        if (requestedType != null) {
+            return requestedType.toLowerCase();
+        }
+        return metadata != null && metadata.proposalType() != null ? metadata.proposalType().toLowerCase() : null;
     }
 
     /**
@@ -452,7 +421,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             }
         } catch (IllegalArgumentException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (IOException | RuntimeException e) {
             throw new IllegalArgumentException("Uploaded file is not a valid Excel file (.xlsx or .xls): " + e.getMessage(), e);
         }
     }
