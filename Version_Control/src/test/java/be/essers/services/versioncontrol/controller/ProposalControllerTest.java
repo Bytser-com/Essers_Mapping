@@ -26,6 +26,7 @@ import java.util.List;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -403,7 +404,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("PUT /Proposals/file with multipart file overwrites proposal and returns details with proposalType")
     void overwriteProposalFile_multipart_success() throws Exception {
-        byte[] dummyContent = "dummy-excel".getBytes();
+        byte[] dummyContent = new byte[]{0x50, 0x4B, 0x03, 0x04, 0x14, 0x00};
         MockMultipartFile multipartFile = new MockMultipartFile(
                 "file",
                 "mappingproposal.xlsx",
@@ -447,7 +448,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("PUT /proposals/file (lowercase) with binary body overwrites proposal")
     void overwriteProposalFile_binary_success() throws Exception {
-        byte[] dummyContent = "binary-excel".getBytes();
+        byte[] dummyContent = new byte[]{0x50, 0x4B, 0x03, 0x04, 0x14, 0x00};
 
         ProposalFileDetailsDto details = new ProposalFileDetailsDto(
                 "vanroey",
@@ -481,7 +482,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("PUT /Proposals/file returns 404 when company or version not found")
     void overwriteProposalFile_notFound_returns404() throws Exception {
-        byte[] dummyContent = "dummy-excel".getBytes();
+        byte[] dummyContent = new byte[]{0x50, 0x4B, 0x03, 0x04, 0x14, 0x00};
         when(proposalStorageService.overwriteProposalFile(eq("NonExisting"), eq("v1"), eq("inbound"), any(byte[].class), eq(null)))
                 .thenThrow(new EntityNotFoundException("Company directory 'NonExisting' does not exist"));
 
@@ -517,6 +518,106 @@ class ProposalControllerTest {
                         .content(new byte[]{1, 2, 3}))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.title").value("Missing Required Parameter"));
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file with a PDF returns 415 with the Excel-only message")
+    void overwriteProposalFile_pdf_returns415() throws Exception {
+        mockMvc.perform(put("/proposals/file")
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound")
+                        .contentType(MediaType.APPLICATION_PDF)
+                        .content("%PDF-1.4".getBytes()))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.title").value("Unsupported File Type"))
+                .andExpect(jsonPath("$.detail").value("Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard"));
+
+        verify(proposalStorageService, never()).overwriteProposalFile(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file with legacy .xls Content-Type returns 415")
+    void overwriteProposalFile_legacyXlsContentType_returns415() throws Exception {
+        mockMvc.perform(put("/proposals/file")
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound")
+                        .contentType("application/vnd.ms-excel")
+                        .content(new byte[]{(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0}))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.title").value("Unsupported File Type"))
+                .andExpect(jsonPath("$.detail").value("Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard"));
+
+        verify(proposalStorageService, never()).overwriteProposalFile(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file with octet-stream PDF bytes returns 415")
+    void overwriteProposalFile_octetStreamPdfBytes_returns415() throws Exception {
+        mockMvc.perform(put("/proposals/file")
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound")
+                        .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                        .content("%PDF-1.4".getBytes()))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.title").value("Unsupported File Type"))
+                .andExpect(jsonPath("$.detail").value("Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard"));
+
+        verify(proposalStorageService, never()).overwriteProposalFile(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file multipart with non-.xlsx filename returns 415")
+    void overwriteProposalFile_multipartPdfFilename_returns415() throws Exception {
+        MockMultipartFile pdfFile = new MockMultipartFile(
+                "file",
+                "document.pdf",
+                MediaType.APPLICATION_PDF_VALUE,
+                new byte[]{0x50, 0x4B, 0x03, 0x04}
+        );
+
+        mockMvc.perform(MockMvcRequestBuilders.multipart("/proposals/file")
+                        .file(pdfFile)
+                        .with(request -> {
+                            request.setMethod("PUT");
+                            return request;
+                        })
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.title").value("Unsupported File Type"))
+                .andExpect(jsonPath("$.detail").value("Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard"));
+
+        verify(proposalStorageService, never()).overwriteProposalFile(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file multipart with .xlsx filename but non-XLSX bytes returns 415")
+    void overwriteProposalFile_multipartRenamedPdf_returns415() throws Exception {
+        MockMultipartFile spoofedFile = new MockMultipartFile(
+                "file",
+                "fake.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "%PDF-1.4".getBytes()
+        );
+
+        mockMvc.perform(MockMvcRequestBuilders.multipart("/proposals/file")
+                        .file(spoofedFile)
+                        .with(request -> {
+                            request.setMethod("PUT");
+                            return request;
+                        })
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.title").value("Unsupported File Type"))
+                .andExpect(jsonPath("$.detail").value("Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard"));
+
+        verify(proposalStorageService, never()).overwriteProposalFile(any(), any(), any(), any(), any());
     }
 
     @Test

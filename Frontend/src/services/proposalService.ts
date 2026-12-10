@@ -252,6 +252,14 @@ export async function getProposalFile(company: string, version: string, proposal
   return res.json();
 }
 
+/** Shown when a file that is not an Excel workbook is chosen, dropped or refused by Version Control. */
+export const EXCEL_ONLY_MESSAGE = "Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard";
+
+/** True when the file name has the .xlsx extension (case-insensitive). */
+export function isExcelFile(file: File): boolean {
+  return file.name.toLowerCase().endsWith(".xlsx");
+}
+
 export async function uploadProposalFile(company: string, version: string, proposalType: string, file: File): Promise<void> {
   const params = new URLSearchParams({ company, version, proposalType });
 
@@ -261,6 +269,9 @@ export async function uploadProposalFile(company: string, version: string, propo
     body: file,
   });
 
+  if (res.status === 415) {
+    throw new Error(EXCEL_ONLY_MESSAGE);
+  }
   if (res.status === 502 || res.status === 503) {
     throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);         
   }
