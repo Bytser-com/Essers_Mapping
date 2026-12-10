@@ -27,7 +27,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from scripts.config import SOURCE_DIR
-from scripts.errors import GeminiError, InputDataError
+from scripts.errors import AIProviderError, InputDataError
 from scripts.models import MappingResult, MappingSettings
 
 from .metrics import metrics
@@ -49,14 +49,16 @@ def workbook_name(customer: str, version: int) -> str:
 
 RunMapping = Callable[[MappingSettings], MappingResult]
 
-def is_retryable_gemini_error(error: BaseException) -> bool:
-    """Only transient Gemini failures can keep an upload in RUNNING state."""
-    if not isinstance(error, GeminiError):
+def is_retryable_ai_error(error: BaseException) -> bool:
+    """Only transient provider failures can keep an upload in RUNNING state."""
+    if not isinstance(error, AIProviderError):
         return False
-    if error.code == 429:
-        # Unknown/daily quota errors are not safe to retry indefinitely.
-        return 'minute quota' in str(error).lower()
-    return error.code in (500, 502, 503, 504, 'timeout')
+    from scripts.ai.retry_policy import should_retry
+    return should_retry(error)
+
+
+# Keep the old helper name as a compatibility alias for existing callers.
+is_retryable_gemini_error = is_retryable_ai_error
 
 
 
@@ -88,7 +90,7 @@ def generate_proposal(
 ) -> MappingResult:
     """Step 2: let the AI analyse the XML in ``source_dir`` and store the Excel on SFTP.
 
-    For automatic uploads, transient Gemini failures keep the status RUNNING so
+    For automatic uploads, transient AI provider failures keep the status RUNNING so
     the watcher can resume the same checkpoints. Permanent errors still fail.
     """
     run = run or _default_run()
@@ -100,9 +102,9 @@ def generate_proposal(
         store.save_file(ref, result.workbook_path, workbook_name(ref.customer, ref.version))
     except BaseException as error:
         elapsed = time.monotonic() - started
-        if retry_temporary and is_retryable_gemini_error(error):
+        if retry_temporary and is_retryable_ai_error(error):
             metrics.record_ai_run('retrying', elapsed)
-            logger.warning('Proposal %s: temporary Gemini failure; keeping it in progress.', ref.id)
+            logger.warning('Proposal %s: temporary AI provider failure; keeping it in progress.', ref.id)
         else:
             store.set_status(ref, ProposalStatus.AI_GENERATING, AiStatus.FAILED,
                              error=f'{type(error).__name__}: {error}'[:300])

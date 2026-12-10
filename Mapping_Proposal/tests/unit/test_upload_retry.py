@@ -2,7 +2,9 @@
 
 import json
 import logging
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from scripts.errors import GeminiError, QuotaExceededError
 from scripts.models import MappingResult
@@ -104,6 +106,26 @@ def test_permanent_error_fails_immediately(tmp_path):
     assert (incoming / 'failed' / 'upload-1' / 'error.txt').is_file()
 
 
+def test_large_retry_after_is_scheduled_without_blocking(tmp_path, monkeypatch):
+    incoming = tmp_path / 'incoming'
+    store = ProposalStore(tmp_path / 'storage')
+    _upload(incoming)
+    monkeypatch.setenv('AI_RETRY_MAX_ATTEMPTS', '3')
+    monkeypatch.setenv('AI_RETRY_DELAY_SECONDS', '0')
+    monkeypatch.setenv('AI_RETRY_MAX_DELAY_SECONDS', '600')
+    runner, calls = _runner(tmp_path, [
+        QuotaExceededError('Provider rate limited', code=429, retryable=True, retry_after=3600.0),
+    ])
+    watcher = IncomingWatcher(incoming, store, run=runner)
+    now = time.time()
+    assert watcher.run_once() == 1
+    state_file = incoming / 'upload-1.processing' / 'retry_state.json'
+    state = json.loads(state_file.read_text(encoding='utf-8'))
+    assert state['next_retry_at'] >= now + 3599
+    assert watcher.run_once() == 0
+    assert len(calls) == 1
+
+
 def test_api_logging_enables_batch_info(caplog):
     configure_ai_logging()
     with caplog.at_level(logging.INFO, logger='scripts'):
@@ -153,11 +175,23 @@ def test_real_pipeline_restores_first_batch_after_transient_second_batch_failure
             'review_question': 'Verify.', 'risk_category': 'MEDIUM',
         }]
 
-    monkeypatch.setattr(pipeline, 'run_gemini', fake_gemini)
+    monkeypatch.setattr(pipeline, 'run_ai', fake_gemini)
+    clients = []
+
+    def make_client(name, config):
+        client = SimpleNamespace(closed=False)
+        def close():
+            client.closed = True
+        client.close = close
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(pipeline, 'create_provider', make_client)
     settings = MappingSettings(history_pairs=1, source_samples=1, limit_targets=3, batch_size=1)
     watcher = IncomingWatcher(incoming, store, settings=settings, run=pipeline.run_mapping)
     assert watcher.run_once() == 1
     assert len(seen) == 2
+    assert len(clients) == 1 and clients[0].closed
     assert list((tmp_path / 'output' / 'runs').rglob('batch_0001.json'))
     assert not list((tmp_path / 'storage').rglob('*.xlsx'))
     [proposal] = store.list_proposals()
@@ -166,6 +200,7 @@ def test_real_pipeline_restores_first_batch_after_transient_second_batch_failure
     # Retry the exact same upload, without sending batch 1 again.
     assert IncomingWatcher(incoming, store, settings=settings, run=pipeline.run_mapping).run_once() == 1
     assert len(seen) == 4  # batch 1 once, batch 2 twice, batch 3 once
+    assert len(clients) == 2 and all(client.closed for client in clients)
     assert seen.count(seen[0]) == 1
     [proposal] = store.list_proposals()
     assert proposal.version == 1
@@ -212,7 +247,9 @@ def test_pipeline_succeeds_when_output_dir_outside_root(tmp_path, monkeypatch):
             'review_question': 'Verify.', 'risk_category': 'MEDIUM',
         }]
 
-    monkeypatch.setattr(pipeline, 'run_gemini', fake_gemini)
+    monkeypatch.setattr(pipeline, 'run_ai', fake_gemini)
+    monkeypatch.setattr(pipeline, 'create_provider',
+                        lambda name, settings: SimpleNamespace(close=lambda: None))
     settings = MappingSettings(history_pairs=1, source_samples=1, limit_targets=1, batch_size=1)
     watcher = IncomingWatcher(incoming, store, settings=settings, run=pipeline.run_mapping)
     assert watcher.run_once() == 1

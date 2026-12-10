@@ -15,7 +15,8 @@ class MappingSettings:
     limit_targets: int = 10         # number of target fields to propose (0 = all)
     batch_size: int = 10            # target fields per Gemini request
     target_segment: str = ''        # optional target segment filter, e.g. E1BPOBDLVITEM
-    model: str = ''                 # optional override of GEMINI_MODEL
+    model: str = ''                 # optional override of configured AI model
+    provider: str = ''              # optional override of AI_PROVIDER
     source_dir: Path | None = None  # folder with the new customer's XML (default: data/source)
 
     def validate(self) -> None:
