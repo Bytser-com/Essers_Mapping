@@ -102,6 +102,17 @@ def test_empty_approval_description_is_stored_as_null(packages_root, packages_st
     assert stored['meta']['description'] is None
 
 
+def test_whitespace_approval_description_is_normalized(packages_root, packages_storage):
+    save_mapping_package(packages_storage, MappingPackage(), 'nouryon', 'v1', 'inbound', description='   \t\n ', now=NOW)
+    stored_blank = json.loads((packages_root / 'nouryon/v1/inbound/MPackage.json').read_text(encoding='utf-8'))
+    assert stored_blank['meta']['description'] is None
+
+    save_mapping_package(packages_storage, MappingPackage(), 'nouryon', 'v2', 'inbound',
+                         description='  Bijgewerkte mapping  ', now=NOW)
+    stored_trimmed = json.loads((packages_root / 'nouryon/v2/inbound/MPackage.json').read_text(encoding='utf-8'))
+    assert stored_trimmed['meta']['description'] == 'Bijgewerkte mapping'
+
+
 def test_existing_metadata_is_kept(packages_storage):
     meta = PackageMeta(client_name='x', package_version='9.9.9', package_type='y', date_created='2020-01-01T00:00:00Z')
     package = MappingPackage(meta=meta)
@@ -187,3 +198,52 @@ def test_invalid_active_json_is_replaced(packages_root, packages_storage):
 
     active = json.loads((packages_root / 'nouryon/active.json').read_text(encoding='utf-8'))
     assert active == {'outbound': {'version': 'v2', 'updated_at': '2026-11-20T10:00:00Z', 'updated_by': 'analist_a'}}
+
+
+def test_concurrent_set_active_version_preserves_both_types(packages_root, packages_storage):
+    import threading
+    import time
+    from contextlib import contextmanager
+
+    class SlowWriteStorage:
+        def __init__(self, inner):
+            self._inner = inner
+
+        @contextmanager
+        def session(self):
+            with self._inner.session() as inner_s:
+                class SlowSession:
+                    def exists(self, path):
+                        return inner_s.exists(path)
+
+                    def read_text(self, path):
+                        text = inner_s.read_text(path)
+                        time.sleep(0.05)
+                        return text
+
+                    def make_dirs(self, path):
+                        inner_s.make_dirs(path)
+
+                    def write_text(self, path, text):
+                        time.sleep(0.05)
+                        inner_s.write_text(path, text)
+
+                yield SlowSession()
+
+    slow = SlowWriteStorage(packages_storage)
+    barrier = threading.Barrier(2)
+
+    def activate(proposal_type: str, version: str):
+        barrier.wait()
+        set_active_version(slow, 'nouryon', version, proposal_type, now=NOW)
+
+    t1 = threading.Thread(target=activate, args=('inbound', 'v2'))
+    t2 = threading.Thread(target=activate, args=('outbound', 'v3'))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    active = json.loads((packages_root / 'nouryon/active.json').read_text(encoding='utf-8'))
+    assert active['inbound']['version'] == 'v2'
+    assert active['outbound']['version'] == 'v3'

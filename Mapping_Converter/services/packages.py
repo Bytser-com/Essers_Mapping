@@ -14,6 +14,7 @@ import json
 import logging
 import posixpath
 import re
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO
@@ -28,6 +29,19 @@ ACTIVE_FILENAME = 'active.json'
 DEFAULT_USER = 'analist_a'
 
 logger = logging.getLogger(__name__)
+
+_active_locks_guard = threading.Lock()
+_active_locks: dict[str, threading.Lock] = {}
+
+
+def _active_lock(company_slug: str) -> threading.Lock:
+    """Return a per-company lock so concurrent approvals do not race on active.json."""
+    with _active_locks_guard:
+        lock = _active_locks.get(company_slug)
+        if lock is None:
+            lock = threading.Lock()
+            _active_locks[company_slug] = lock
+        return lock
 
 
 def normalize_version(version: str | int) -> str:
@@ -93,7 +107,7 @@ def save_mapping_package(
             package_type=normalize_slug(proposal_type),
             date_created=(now or datetime.now(UTC)).strftime('%Y-%m-%dT%H:%M:%SZ'),
             user_created=user_created or DEFAULT_USER,
-            description=description or None,
+            description=(description.strip() or None) if description else None,
         )
 
     relative_path = build_package_path(company, version, proposal_type)
@@ -119,24 +133,26 @@ def set_active_version(
     other types. An older file with the types inside a "types" block is updated in that block.
     Returns the relative path of active.json.
     """
-    path = posixpath.join(normalize_slug(company), ACTIVE_FILENAME)
+    company_slug = normalize_slug(company)
+    path = posixpath.join(company_slug, ACTIVE_FILENAME)
     entry = {
         'version': normalize_version(version),
         'updated_at': (now or datetime.now(UTC)).strftime('%Y-%m-%dT%H:%M:%SZ'),
         'updated_by': updated_by or DEFAULT_USER,
     }
-    with storage.session() as s:
-        current: dict = {}
-        if s.exists(path):
-            try:
-                loaded = json.loads(s.read_text(path) or '{}')
-                current = loaded if isinstance(loaded, dict) else {}
-            except ValueError:
-                logger.warning('active.json at %s is not valid JSON and is replaced', path)
-        types = current['types'] if isinstance(current.get('types'), dict) else current
-        types[normalize_slug(proposal_type)] = entry
-        s.make_dirs(posixpath.dirname(path))
-        s.write_text(path, json.dumps(current, indent=2, ensure_ascii=False))
+    with _active_lock(company_slug):
+        with storage.session() as s:
+            current: dict = {}
+            if s.exists(path):
+                try:
+                    loaded = json.loads(s.read_text(path) or '{}')
+                    current = loaded if isinstance(loaded, dict) else {}
+                except ValueError:
+                    logger.warning('active.json at %s is not valid JSON and is replaced', path)
+            types = current['types'] if isinstance(current.get('types'), dict) else current
+            types[normalize_slug(proposal_type)] = entry
+            s.make_dirs(posixpath.dirname(path))
+            s.write_text(path, json.dumps(current, indent=2, ensure_ascii=False))
     return path
 
 
