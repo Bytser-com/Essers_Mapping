@@ -17,6 +17,7 @@ from services.packages import (
     normalize_version,
     remote_package_path,
     save_mapping_package,
+    set_active_version,
 )
 from services.storage import LocalStorage
 
@@ -141,3 +142,48 @@ def test_describe_packages_server(monkeypatch):
 
     monkeypatch.setenv('SFTP_SHARED_HOST', '')
     assert describe_packages_server() == 'local-filesystem'
+
+
+def test_new_version_becomes_the_active_version(packages_root, packages_storage):
+    """TC-187-01: a customer without active.json gets the new version as active version."""
+    set_active_version(packages_storage, 'Nouryon', '1', 'Inbound', updated_by='analist_b', now=NOW)
+
+    active = json.loads((packages_root / 'nouryon/active.json').read_text(encoding='utf-8'))
+    assert active == {'inbound': {'version': 'v1', 'updated_at': '2026-11-20T10:00:00Z', 'updated_by': 'analist_b'}}
+
+
+def test_active_version_of_the_other_type_is_kept(packages_root, packages_storage):
+    """TC-187-01: activating a new inbound version replaces only the inbound entry."""
+    (packages_root / 'nouryon').mkdir(parents=True)
+    (packages_root / 'nouryon/active.json').write_text(json.dumps({
+        'inbound': {'version': 'v3', 'updated_at': '2024-10-15T14:30:00Z', 'updated_by': 'lead_analyst'},
+        'outbound': {'version': 'v1', 'updated_at': '2024-10-01T10:00:00Z', 'updated_by': 'analist_a'},
+    }), encoding='utf-8')
+
+    set_active_version(packages_storage, 'nouryon', 'v4', 'inbound', updated_by='analist_b', now=NOW)
+
+    active = json.loads((packages_root / 'nouryon/active.json').read_text(encoding='utf-8'))
+    assert active['inbound']['version'] == 'v4'
+    assert active['outbound'] == {'version': 'v1', 'updated_at': '2024-10-01T10:00:00Z', 'updated_by': 'analist_a'}
+
+
+def test_active_version_in_an_older_types_block_is_updated(packages_root, packages_storage):
+    (packages_root / 'nouryon').mkdir(parents=True)
+    (packages_root / 'nouryon/active.json').write_text(json.dumps({'types': {'inbound': {'version': 'v1'}}}),
+                                                       encoding='utf-8')
+
+    set_active_version(packages_storage, 'nouryon', 'v2', 'inbound', now=NOW)
+
+    active = json.loads((packages_root / 'nouryon/active.json').read_text(encoding='utf-8'))
+    assert active['types']['inbound']['version'] == 'v2'
+    assert 'inbound' not in active
+
+
+def test_invalid_active_json_is_replaced(packages_root, packages_storage):
+    (packages_root / 'nouryon').mkdir(parents=True)
+    (packages_root / 'nouryon/active.json').write_text('not json', encoding='utf-8')
+
+    set_active_version(packages_storage, 'nouryon', 'v2', 'outbound', now=NOW)
+
+    active = json.loads((packages_root / 'nouryon/active.json').read_text(encoding='utf-8'))
+    assert active == {'outbound': {'version': 'v2', 'updated_at': '2026-11-20T10:00:00Z', 'updated_by': 'analist_a'}}

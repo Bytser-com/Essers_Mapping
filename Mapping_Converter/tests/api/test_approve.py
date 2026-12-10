@@ -90,6 +90,22 @@ def test_approval_description_ends_up_in_the_mapping_package(client, proposals_r
     assert package['meta']['description'] == 'Eerste versie voor Nouryon'
 
 
+def test_converted_version_becomes_the_active_version(client, proposals_root, tmp_path, monkeypatch):
+    """TC-187-01: after a passed AI review the new version is the active version of the customer."""
+    monkeypatch.setattr('scripts.pipeline.run_review', lambda contents: {
+        'decision': 'ACCEPTED',
+        'summary': 'All mappings look consistent',
+        'findings': [],
+    })
+    write_metadata(proposals_root)
+
+    response = client.post(URL, json={'description': 'Eerste versie voor Nouryon'})
+
+    assert response.status_code == 200
+    active = json.loads((tmp_path / 'packages' / 'nouryon' / 'active.json').read_text(encoding='utf-8'))
+    assert active['inbound']['version'] == 'v1'
+
+
 def test_approve_rejected_returns_422(client, proposals_root, monkeypatch):
     monkeypatch.setattr('scripts.pipeline.run_review', lambda contents: {
         'decision': 'REJECTED',
