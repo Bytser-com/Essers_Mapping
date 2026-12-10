@@ -27,6 +27,10 @@ class ArgoCdConfigTests(unittest.TestCase):
         self.assertIn("https://github.com/Bytser-com/Essers_Mapping.git", project)
         self.assertIn("essers-mapping-testing", project)
         self.assertIn("essers-mapping-production", project)
+        self.assertNotIn('kind: "*"', project)
+        self.assertNotIn("kind: Secret", project)
+        for kind in ("Deployment", "Service", "Ingress", "NetworkPolicy", "ScaledObject", "PodDisruptionBudget"):
+            self.assertIn(f"kind: {kind}", project)
 
     def test_applications_match_branches_and_auto_sync(self):
         expected = {
@@ -48,7 +52,10 @@ class ArgoCdConfigTests(unittest.TestCase):
 
     def test_deploy_workflow_installs_and_syncs_argocd(self):
         workflow = (ROOT / ".github/workflows/kubernetes-deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("ARGOCD_CHART_VERSION:", workflow)
         self.assertIn("helm upgrade --install argocd argo/argo-cd", workflow)
+        self.assertIn('--version "${ARGOCD_CHART_VERSION}"', workflow)
+        self.assertIn('grep -q "CHANGE_ME_" "base/common/secrets.yaml"', workflow)
         self.assertIn('cluster-addons/argocd/applications/${OVERLAY}.yaml', workflow)
         self.assertIn('kubectl apply -n "$NAMESPACE" -f "base/common/secrets.yaml"', workflow)
 

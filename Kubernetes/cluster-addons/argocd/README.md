@@ -6,7 +6,7 @@ Argo CD beheert de applicatie-workloads in `essers-mapping-testing` en `essers-m
 - **Production:** `applications/production.yaml` volgt branch `main` (`Kubernetes/overlays/production`).
 - **Sync:** automatisch met `prune: true` en `selfHeal: true`, zodat handmatige wijzigingen in het cluster automatisch teruggezet worden naar Git.
 - **Secrets:** `Kubernetes/base/common/secrets.yaml` zit bewust niet in `base/common/kustomization.yaml`. De echte Secrets worden door de cluster-bootstrap (`kubernetes-deploy.yml`) aangemaakt en blijven buiten Git.
-- **Images & autoscaling:** `ignoreDifferences` + `RespectIgnoreDifferences=true` zorgen ervoor dat Argo CD geen gevecht aangaat met de image-digests uit `service-cd.yml` of de replica-aantallen van HPA/KEDA.
+- **Images & autoscaling:** `ignoreDifferences` + `RespectIgnoreDifferences=true` zorgen ervoor dat Argo CD geen gevecht aangaat met de image-digests uit `service-cd.yml` of de replica-aantallen van HPA/KEDA. Een `git revert` draait daarom Kubernetes-configuratie terug; image-rollbacks lopen voorlopig nog via de GHCR-digest / `service-cd.yml`.
 
 ## Argo CD UI openen (intern, geen publieke URL)
 

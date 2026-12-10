@@ -45,6 +45,7 @@ env:
   OVERLAY: "${{ (github.base_ref || github.ref_name) == 'main' && 'production' || 'testing' }}"
   NAMESPACE: "essers-mapping-${{ (github.base_ref || github.ref_name) == 'main' && 'production' || 'testing' }}"
   METALLB_VERSION: "v0.14.9"
+  ARGOCD_CHART_VERSION: "10.20.8"
 
 jobs:
   kubernetes:
@@ -281,12 +282,6 @@ jobs:
             perl -pi -e '$e = $ENV{ACME_EMAIL}; s/your-email\@example\.com/$e/g' "$ISSUERS_FILE"
           fi
 
-          # Inject public Domain Name into Ingress manifests
-          INGRESS_FILE="base/preparation/ingress.yaml"
-          if [ -f "$INGRESS_FILE" ] && [ -n "${DOMAIN_NAME:-}" ]; then
-            perl -pi -e '$d = $ENV{DOMAIN_NAME}; s/your-domain\.example\.com/$d/g' "$INGRESS_FILE"
-          fi
-
       - name: Reconcile cluster addons (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, cloudflared)
         if: steps.manifests.outputs.exists == 'true' && env.MODE == 'apply' && env.SKIP_ADDONS != 'true'
         shell: bash
@@ -478,10 +473,11 @@ jobs:
 
           # 8. Argo CD (GitOps controller for application workloads)
           if [ -f "cluster-addons/argocd/values.yaml" ]; then
-            echo "Reconciling Argo CD via Helm..."
+            echo "Reconciling Argo CD (${ARGOCD_CHART_VERSION}) via Helm..."
             helm repo add argo https://argoproj.github.io/argo-helm --force-update
             helm repo update
             helm upgrade --install argocd argo/argo-cd \
+              --version "${ARGOCD_CHART_VERSION}" \
               --namespace argocd \
               --create-namespace \
               -f "cluster-addons/argocd/values.yaml" \
@@ -503,6 +499,10 @@ jobs:
           # Ensure target namespace and cluster secrets exist outside Argo CD
           kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
           if [ -f "base/common/secrets.yaml" ]; then
+            if grep -q "CHANGE_ME_" "base/common/secrets.yaml"; then
+              echo "::error::base/common/secrets.yaml still contains CHANGE_ME_ placeholders; refusing to overwrite cluster secrets."
+              exit 1
+            fi
             echo "Applying cluster secrets to ${NAMESPACE}..."
             kubectl apply -n "$NAMESPACE" -f "base/common/secrets.yaml" 2>&1 | tee "$APPLY_LOG"
           fi
@@ -619,7 +619,7 @@ jobs:
         shell: bash
         run: |
           # Restore manifests template so injected credentials never remain in the working tree
-          git checkout -- base/common/secrets.yaml base/preparation/ingress.yaml cluster-addons/cert-manager/cluster-issuers.yaml 2>/dev/null || true
+          git checkout -- base/common/secrets.yaml cluster-addons/cert-manager/cluster-issuers.yaml 2>/dev/null || true
 
           # Shred and remove isolated kubeconfig & temporary SSH key material
           if [ -d "$RUNNER_TEMP/k8s" ]; then
