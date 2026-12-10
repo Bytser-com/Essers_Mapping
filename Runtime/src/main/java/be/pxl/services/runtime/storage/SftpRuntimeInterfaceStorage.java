@@ -38,6 +38,7 @@ import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.ERROR_DIR
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.ERROR_NOTE_SUFFIX;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.PROCESSED_DIR;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.PROCESSING_DIR;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.stageDir;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildClaimedFilename;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildConvertedTempFilename;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildErrorNote;
@@ -50,8 +51,11 @@ import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.normalize
  * SFTP-backed implementation of {@link RuntimeInterfaceStorage} using atomic SFTP rename
  * claims for multi-instance safety across Kubernetes replicas.
  *
- * <p>Layout under {@code sftp.runtime.remote-dir}:
- * {@code /Clients/<customer>/<messageType>/{incoming,processing,processed,error}/}
+ * <p>Layout under {@code sftp.runtime.remote-dir} (default {@code /}), one top-level folder per stage
+ * so SFTP permissions can differ per stage:
+ * {@code /{incoming,processing,processed,error}/<customer>/<messageType>/}.
+ * A failed file gets its own folder in error/ together with its reason:
+ * {@code /error/<customer>/<messageType>/<name>/<name>.xml} and {@code <name>.xml.error.txt}.
  */
 @Service
 public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
@@ -63,7 +67,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
 
     private final SftpRemoteFileTemplate sftpTemplate;
-    private final String clientsRoot;
+    private final String rootDir;
     private final long maxFileSizeBytes;
     private final ProcessedMode processedMode;
     private final Clock clock;
@@ -94,46 +98,46 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
 
     SftpRuntimeInterfaceStorage(
             SftpRemoteFileTemplate sftpTemplate,
-            String clientsRoot,
+            String rootDir,
             long maxFileSizeBytes,
             Clock clock
     ) {
-        this(sftpTemplate, clientsRoot, maxFileSizeBytes,
+        this(sftpTemplate, rootDir, maxFileSizeBytes,
                 RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES, ProcessedMode.FLAT, clock);
     }
 
     SftpRuntimeInterfaceStorage(
             SftpRemoteFileTemplate sftpTemplate,
-            String clientsRoot,
+            String rootDir,
             long maxFileSizeBytes,
             int maxScanEntries,
             Clock clock
     ) {
-        this(sftpTemplate, clientsRoot, maxFileSizeBytes, maxScanEntries, ProcessedMode.FLAT, clock);
+        this(sftpTemplate, rootDir, maxFileSizeBytes, maxScanEntries, ProcessedMode.FLAT, clock);
     }
 
     SftpRuntimeInterfaceStorage(
             SftpRemoteFileTemplate sftpTemplate,
-            String clientsRoot,
+            String rootDir,
             long maxFileSizeBytes,
             int maxScanEntries,
             boolean partitionProcessedByDate,
             Clock clock
     ) {
-        this(sftpTemplate, clientsRoot, maxFileSizeBytes, maxScanEntries,
+        this(sftpTemplate, rootDir, maxFileSizeBytes, maxScanEntries,
                 partitionProcessedByDate ? ProcessedMode.DATE_PARTITIONED : ProcessedMode.FLAT, clock);
     }
 
     SftpRuntimeInterfaceStorage(
             SftpRemoteFileTemplate sftpTemplate,
-            String clientsRoot,
+            String rootDir,
             long maxFileSizeBytes,
             int maxScanEntries,
             ProcessedMode processedMode,
             Clock clock
     ) {
         this.sftpTemplate = sftpTemplate;
-        this.clientsRoot = normalizeRoot(clientsRoot);
+        this.rootDir = normalizeRoot(rootDir);
         this.maxFileSizeBytes = maxFileSizeBytes > 0
                 ? maxFileSizeBytes
                 : RuntimeSftpProperties.DEFAULT_MAX_FILE_SIZE_BYTES;
@@ -142,9 +146,9 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 : RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES;
         this.processedMode = processedMode != null ? processedMode : ProcessedMode.FLAT;
         this.clock = clock;
-        this.directoryOps = new SftpDirectoryOperations(this.clientsRoot, clock);
-        this.incomingScanner = new SftpIncomingScanner(this.directoryOps, this.clientsRoot, effectiveMaxScanEntries);
-        this.staleRecovery = new SftpStaleClaimRecovery(this.directoryOps, this.clientsRoot, effectiveMaxScanEntries);
+        this.directoryOps = new SftpDirectoryOperations(this.rootDir, clock);
+        this.incomingScanner = new SftpIncomingScanner(this.directoryOps, this.rootDir, effectiveMaxScanEntries);
+        this.staleRecovery = new SftpStaleClaimRecovery(this.directoryOps, this.rootDir, effectiveMaxScanEntries);
     }
 
     @Override
@@ -161,14 +165,14 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                     sftpTemplate, session -> incomingScanner.scanIncoming(session, cutoff));
             return result != null ? result : List.of();
         } catch (Exception ex) {
-            throw new RuntimeStorageException("Failed to list incoming interfaces under " + clientsRoot, ex);
+            throw new RuntimeStorageException("Failed to list incoming interfaces under " + rootDir, ex);
         }
     }
 
     @Override
     public Optional<ClaimedInterface> tryClaim(IncomingInterface candidate, String instanceId) {
         Objects.requireNonNull(candidate, "candidate must not be null");
-        String processingDir = joinPath(candidate.baseDir(), PROCESSING_DIR);
+        String processingDir = stageDir(rootDir, PROCESSING_DIR, candidate.customer(), candidate.messageType());
         String claimedPath = joinPath(
                 processingDir, buildClaimedFilename(candidate.filename(), clock.instant()));
         try {
@@ -179,8 +183,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                     }));
             return claimed
                     ? Optional.of(new ClaimedInterface(
-                            candidate.customer(), candidate.messageType(), candidate.filename(),
-                            candidate.baseDir(), claimedPath))
+                            candidate.customer(), candidate.messageType(), candidate.filename(), claimedPath))
                     : Optional.empty();
         } catch (Exception ex) {
             throw new RuntimeStorageException("Failed to claim incoming interface " + candidate.remotePath(), ex);
@@ -190,7 +193,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     @Override
     public ClaimReadResult tryClaimAndRead(IncomingInterface candidate, String instanceId) {
         Objects.requireNonNull(candidate, "candidate must not be null");
-        String processingDir = joinPath(candidate.baseDir(), PROCESSING_DIR);
+        String processingDir = stageDir(rootDir, PROCESSING_DIR, candidate.customer(), candidate.messageType());
         String claimedPath = joinPath(
                 processingDir, buildClaimedFilename(candidate.filename(), clock.instant()));
         AtomicReference<ClaimedInterface> claimedRef = new AtomicReference<>();
@@ -204,8 +207,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                         return ClaimReadResult.alreadyClaimed();
                     }
                     claimed = new ClaimedInterface(
-                            candidate.customer(), candidate.messageType(), candidate.filename(),
-                            candidate.baseDir(), claimedPath);
+                            candidate.customer(), candidate.messageType(), candidate.filename(), claimedPath);
                     claimedRef.set(claimed);
                 }
                 byte[] bytes = readClaimedInSession(session, claimed);
@@ -259,7 +261,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             deleteClaimed(claimed);
             return;
         }
-        String processedRoot = joinPath(claimed.baseDir(), PROCESSED_DIR);
+        String processedRoot = stageDir(rootDir, PROCESSED_DIR, claimed.customer(), claimed.messageType());
         boolean partitioned = (processedMode == ProcessedMode.DATE_PARTITIONED);
         String targetDir = resolveProcessedTargetDir(processedRoot, partitioned);
         try {
@@ -290,10 +292,10 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                     + "writing converted files to flat processed/ so output is never discarded");
         }
 
-        String processedRoot = joinPath(claimed.baseDir(), PROCESSED_DIR);
+        String processedRoot = stageDir(rootDir, PROCESSED_DIR, claimed.customer(), claimed.messageType());
         boolean partitioned = (processedMode == ProcessedMode.DATE_PARTITIONED);
         String targetDir = resolveProcessedTargetDir(processedRoot, partitioned);
-        String processingDir = joinPath(claimed.baseDir(), PROCESSING_DIR);
+        String processingDir = stageDir(rootDir, PROCESSING_DIR, claimed.customer(), claimed.messageType());
 
         AtomicBoolean retryClaimRemoval = new AtomicBoolean(false);
         String deliveredPath;
@@ -334,11 +336,18 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     @Override
     public void moveToError(ClaimedInterface claimed, String reason) {
         Objects.requireNonNull(claimed, CLAIMED_REQUIRED_MESSAGE);
-        String errorDir = joinPath(claimed.baseDir(), ERROR_DIR);
+        String errorDir = stageDir(rootDir, ERROR_DIR, claimed.customer(), claimed.messageType());
+        // One folder per failed file keeps the XML and its .error.txt together; created once, also across retries
+        AtomicReference<String> failureDirRef = new AtomicReference<>();
         try {
             SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
+                if (failureDirRef.get() == null) {
+                    directoryOps.ensureDirectoryExists(session, errorDir);
+                    failureDirRef.set(directoryOps.createUniqueDirectory(
+                            session, errorDir, failureFolderName(claimed.filename())));
+                }
                 Optional<String> destination = directoryOps.renameIntoEnsuredDirectory(
-                        session, claimed.claimedPath(), null, errorDir, claimed.filename());
+                        session, claimed.claimedPath(), null, failureDirRef.get(), claimed.filename());
                 destination.ifPresent(dest -> writeErrorNoteBestEffort(session, claimed, reason, dest));
                 return null;
             });
@@ -358,7 +367,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                     sftpTemplate, session -> staleRecovery.scanAndRecoverStale(session, staleCutoff));
             return recovered != null ? recovered : 0;
         } catch (Exception ex) {
-            throw new RuntimeStorageException("Failed to recover stale claims under " + clientsRoot, ex);
+            throw new RuntimeStorageException("Failed to recover stale claims under " + rootDir, ex);
         }
     }
 
@@ -424,6 +433,12 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             LOGGER.warn("Delivered converted XML to {} but failed to obtain fresh SFTP session to remove original claim {}: {}",
                     deliveredPath, claimedPath, ex.getMessage());
         }
+    }
+
+    // "order_1.xml" -> "order_1": the folder that holds a failed file and its .error.txt
+    static String failureFolderName(String filename) {
+        int dot = filename.lastIndexOf('.');
+        return dot > 0 ? filename.substring(0, dot) : filename;
     }
 
     private void writeErrorNoteBestEffort(

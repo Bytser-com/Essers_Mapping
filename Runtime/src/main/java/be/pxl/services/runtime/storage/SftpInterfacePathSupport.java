@@ -44,6 +44,15 @@ final class SftpInterfacePathSupport {
         return trimmed;
     }
 
+    /**
+     * Folder of one stage for one customer and message type: {@code <root>/<stage>/<customer>/<messageType>},
+     * for example {@code /incoming/nouryon/inbound}. Each stage has its own top-level folder so SFTP
+     * permissions can be set per stage (customers write to incoming/, consumers read processed/).
+     */
+    static String stageDir(String root, String stage, String customer, String messageType) {
+        return joinPath(joinPath(joinPath(root, stage), customer), messageType);
+    }
+
     static String joinPath(String parent, String child) {
         return "/".equals(parent) ? "/" + child : parent + "/" + child;
     }

@@ -18,6 +18,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.integration.file.remote.session.Session;
 
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildCollisionFreeName;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.INCOMING_DIR;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isAlreadyExistsError;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isDirectory;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isMissingFileError;
@@ -37,23 +38,31 @@ final class SftpDirectoryOperations {
     private static final int MAX_VERIFIED_DIRECTORIES = 1_024;
     private static final int RENAME_LOCK_STRIPES = 64;
 
-    private final String clientsRoot;
+    private final String rootDir;
     private final Clock clock;
     private final AtomicReference<Instant> lastMissingRootWarnAt = new AtomicReference<>();
     private final ConcurrentHashMap<String, Instant> verifiedDirectories = new ConcurrentHashMap<>();
     private final ReentrantLock[] renameLockStripes = createRenameLockStripes();
 
-    SftpDirectoryOperations(String clientsRoot, Clock clock) {
-        this.clientsRoot = clientsRoot;
+    SftpDirectoryOperations(String rootDir, Clock clock) {
+        this.rootDir = rootDir;
         this.clock = clock;
     }
 
-    Optional<List<String>> listRootCustomers(Session<SftpClient.DirEntry> session) throws IOException {
+    /**
+     * Customer folders of one stage, e.g. the subfolders of {@code <root>/incoming}. Empty when the stage
+     * folder does not exist yet; only a missing {@code incoming/} is warned about, because the other
+     * stage folders are created on first use.
+     */
+    Optional<List<String>> listStageCustomers(Session<SftpClient.DirEntry> session, String stage) throws IOException {
+        String stageRoot = joinPath(rootDir, stage);
         try {
-            return Optional.of(listSafeSubdirectories(session, clientsRoot));
+            return Optional.of(listSafeSubdirectories(session, stageRoot));
         } catch (IOException ex) {
             if (isMissingFileError(ex)) {
-                warnMissingClientsRootThrottled();
+                if (INCOMING_DIR.equals(stage)) {
+                    warnMissingIncomingRootThrottled(stageRoot);
+                }
                 return Optional.empty();
             }
             throw ex;
@@ -186,6 +195,11 @@ final class SftpDirectoryOperations {
             rememberVerifiedDirectory(dirPath, now);
             return false;
         }
+        // Stage folders are nested (<stage>/<customer>/<type>), so create missing parents first
+        String parentDir = parentOf(dirPath);
+        if (parentDir != null) {
+            ensureDirectoryExists(session, parentDir);
+        }
         try {
             session.mkdir(dirPath);
         } catch (IOException ex) {
@@ -297,14 +311,53 @@ final class SftpDirectoryOperations {
         }
     }
 
-    private void warnMissingClientsRootThrottled() {
+    private void warnMissingIncomingRootThrottled(String incomingRoot) {
         Instant now = clock.instant();
         Instant lastWarn = lastMissingRootWarnAt.get();
         if ((lastWarn == null || !now.isBefore(lastWarn.plus(MISSING_ROOT_WARN_INTERVAL)))
                 && lastMissingRootWarnAt.compareAndSet(lastWarn, now)) {
-            LOGGER.warn("Configured SFTP clients root '{}' does not exist on sftp-runtime; "
-                    + "verify SFTP_RUNTIME_REMOTE_DIR", clientsRoot);
+            LOGGER.warn("SFTP incoming folder '{}' does not exist on sftp-runtime; "
+                    + "verify SFTP_RUNTIME_REMOTE_DIR", incomingRoot);
         }
+    }
+
+    /**
+     * Creates a new, empty folder {@code <parentDir>/<name>}. When that name is already taken (the same
+     * file failed before, or another pod creates it at the same moment) a unique
+     * {@code <name>_<epochMs>_<token>} folder is created instead, so earlier failures are never mixed.
+     */
+    String createUniqueDirectory(Session<SftpClient.DirEntry> session, String parentDir, String name)
+            throws IOException {
+        String preferred = joinPath(parentDir, name);
+        String created = preferred;
+        if (!tryCreateNewDirectory(session, preferred)) {
+            created = joinPath(parentDir, name + "_" + clock.millis() + "_" + shortToken());
+            session.mkdir(created);
+        }
+        rememberVerifiedDirectory(created, clock.instant());
+        return created;
+    }
+
+    private static boolean tryCreateNewDirectory(Session<SftpClient.DirEntry> session, String dirPath)
+            throws IOException {
+        if (session.exists(dirPath)) {
+            return false;
+        }
+        try {
+            session.mkdir(dirPath);
+            return true;
+        } catch (IOException ex) {
+            if (session.exists(dirPath)) {
+                return false;
+            }
+            throw ex;
+        }
+    }
+
+    // Parent folder of an absolute path, or null for a top-level folder like /incoming
+    private static String parentOf(String dirPath) {
+        int lastSlash = dirPath.lastIndexOf('/');
+        return lastSlash > 0 ? dirPath.substring(0, lastSlash) : null;
     }
 
     private void rememberVerifiedDirectory(String dirPath, Instant now) {

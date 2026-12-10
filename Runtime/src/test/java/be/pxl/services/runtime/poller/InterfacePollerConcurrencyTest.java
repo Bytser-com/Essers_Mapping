@@ -290,7 +290,7 @@ class InterfacePollerConcurrencyTest {
             return incoming.keySet().stream()
                     .sorted()
                     .map(name -> new IncomingInterface(
-                            CUSTOMER, MESSAGE_TYPE, name, BASE_DIR, BASE_DIR + "/incoming/" + name, Instant.EPOCH))
+                            CUSTOMER, MESSAGE_TYPE, name, BASE_DIR + "/incoming/" + name, Instant.EPOCH))
                     .toList();
         }
 
@@ -304,7 +304,7 @@ class InterfacePollerConcurrencyTest {
             processing.put(claimedPath, payload);
             notifyProgress();
             return Optional.of(new ClaimedInterface(
-                    candidate.customer(), candidate.messageType(), candidate.filename(), BASE_DIR, claimedPath));
+                    candidate.customer(), candidate.messageType(), candidate.filename(), claimedPath));
         }
 
         @Override

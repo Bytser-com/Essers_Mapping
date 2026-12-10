@@ -13,6 +13,7 @@ import org.springframework.integration.file.remote.session.Session;
 
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.INCOMING_DIR;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.PROCESSING_DIR;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.stageDir;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.extractOriginalFilename;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isMissingFileError;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isSafeSegment;
@@ -29,18 +30,18 @@ final class SftpStaleClaimRecovery {
     private static final Logger LOGGER = LoggerFactory.getLogger(SftpStaleClaimRecovery.class);
 
     private final SftpDirectoryOperations directoryOps;
-    private final String clientsRoot;
+    private final String rootDir;
     private final int maxScanEntries;
     private final AtomicInteger staleCustomerCursor = new AtomicInteger(0);
 
-    SftpStaleClaimRecovery(SftpDirectoryOperations directoryOps, String clientsRoot, int maxScanEntries) {
+    SftpStaleClaimRecovery(SftpDirectoryOperations directoryOps, String rootDir, int maxScanEntries) {
         this.directoryOps = directoryOps;
-        this.clientsRoot = clientsRoot;
+        this.rootDir = rootDir;
         this.maxScanEntries = maxScanEntries;
     }
 
     int scanAndRecoverStale(Session<SftpClient.DirEntry> session, Instant staleCutoff) throws IOException {
-        Optional<List<String>> customersOpt = directoryOps.listRootCustomers(session);
+        Optional<List<String>> customersOpt = directoryOps.listStageCustomers(session, PROCESSING_DIR);
         if (customersOpt.isEmpty() || customersOpt.get().isEmpty()) {
             return 0;
         }
@@ -61,15 +62,17 @@ final class SftpStaleClaimRecovery {
             Instant staleCutoff,
             int remainingBudget
     ) {
-        String customerDir = joinPath(clientsRoot, customer);
+        String customerDir = joinPath(joinPath(rootDir, PROCESSING_DIR), customer);
         int recovered = 0;
         try {
             for (String messageType : directoryOps.listSafeSubdirectories(session, customerDir)) {
                 if (recovered >= remainingBudget) {
                     break;
                 }
-                recovered += recoverStaleInBaseDirSafely(
-                        session, joinPath(customerDir, messageType), staleCutoff, remainingBudget - recovered);
+                recovered += recoverStaleClaimsSafely(
+                        session, joinPath(customerDir, messageType),
+                        stageDir(rootDir, INCOMING_DIR, customer, messageType),
+                        staleCutoff, remainingBudget - recovered);
             }
         } catch (IOException ex) {
             LOGGER.warn("Skipping stale-claim scan for {} due to SFTP error: {}", customerDir, ex.getMessage());
@@ -77,14 +80,13 @@ final class SftpStaleClaimRecovery {
         return recovered;
     }
 
-    private int recoverStaleInBaseDirSafely(
+    private int recoverStaleClaimsSafely(
             Session<SftpClient.DirEntry> session,
-            String baseDir,
+            String processingDir,
+            String incomingDir,
             Instant staleCutoff,
             int maxRecoveries
     ) {
-        String processingDir = joinPath(baseDir, PROCESSING_DIR);
-        String incomingDir = joinPath(baseDir, INCOMING_DIR);
         try {
             if (session.getClientInstance() instanceof SftpClient sftpClient) {
                 return recoverStaleViaStreamingReadDir(

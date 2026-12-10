@@ -564,13 +564,13 @@ class InterfacePollerTest {
 
     private IncomingInterface incomingFile(String name) {
         return new IncomingInterface(
-                CUSTOMER, MESSAGE_TYPE, name, BASE_DIR, BASE_DIR + "/incoming/" + name, Instant.EPOCH
+                CUSTOMER, MESSAGE_TYPE, name, BASE_DIR + "/incoming/" + name, Instant.EPOCH
         );
     }
 
     private ClaimedInterface claimedFile(String name) {
         return new ClaimedInterface(
-                CUSTOMER, MESSAGE_TYPE, name, BASE_DIR, BASE_DIR + "/processing/" + name + ".processing"
+                CUSTOMER, MESSAGE_TYPE, name, BASE_DIR + "/processing/" + name + ".processing"
         );
     }
 

@@ -9,14 +9,12 @@ public record ClaimedInterface(
         String customer,
         String messageType,
         String filename,
-        String baseDir,
         String claimedPath
 ) {
     public ClaimedInterface {
         customer = requireExactNonBlank(customer, "customer");
         messageType = requireExactNonBlank(messageType, "messageType");
         filename = requireExactNonBlank(filename, "filename");
-        baseDir = requireExactNonBlank(baseDir, "baseDir");
         claimedPath = requireExactNonBlank(claimedPath, "claimedPath");
     }
 

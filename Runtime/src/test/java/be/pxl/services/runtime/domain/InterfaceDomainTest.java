@@ -22,8 +22,7 @@ class InterfaceDomainTest {
     void incomingInterfaceValidatesFields() {
         Instant now = Instant.now();
         IncomingInterface item = new IncomingInterface(
-                "nouryon", "outbound", "order1.xml", "/Clients/nouryon/outbound",
-                "/Clients/nouryon/outbound/incoming/order1.xml", now
+                "nouryon", "outbound", "order1.xml", "/incoming/nouryon/outbound/order1.xml", now
         );
 
         assertEquals("nouryon", item.customer());
@@ -32,16 +31,13 @@ class InterfaceDomainTest {
         assertEquals(now, item.lastModified());
 
         assertThrows(IllegalArgumentException.class, () -> new IncomingInterface(
-                " ", "outbound", "order1.xml", "/Clients/nouryon/outbound",
-                "/Clients/nouryon/outbound/incoming/order1.xml", now
+                " ", "outbound", "order1.xml", "/incoming/nouryon/outbound/order1.xml", now
         ));
         assertThrows(IllegalArgumentException.class, () -> new IncomingInterface(
-                "nouryon", "outbound ", "order1.xml", "/Clients/nouryon/outbound",
-                "/Clients/nouryon/outbound/incoming/order1.xml", now
+                "nouryon", "outbound ", "order1.xml", "/incoming/nouryon/outbound/order1.xml", now
         ));
         assertThrows(NullPointerException.class, () -> new IncomingInterface(
-                "nouryon", "outbound", "order1.xml", "/Clients/nouryon/outbound",
-                "/Clients/nouryon/outbound/incoming/order1.xml", null
+                "nouryon", "outbound", "order1.xml", "/incoming/nouryon/outbound/order1.xml", null
         ));
     }
 
@@ -49,8 +45,7 @@ class InterfaceDomainTest {
     @DisplayName("ClaimedInterface preserves exact values and rejects blank or whitespace-padded fields")
     void claimedInterfaceValidatesFields() {
         ClaimedInterface claimed = new ClaimedInterface(
-                "nouryon", "inbound", "order1.xml", "/Clients/nouryon/inbound",
-                "/Clients/nouryon/inbound/processing/order1.xml.pod1.processing"
+                "nouryon", "inbound", "order1.xml", "/processing/nouryon/inbound/order1.xml.pod1.processing"
         );
 
         assertEquals("nouryon", claimed.customer());
@@ -58,12 +53,10 @@ class InterfaceDomainTest {
         assertEquals("order1.xml", claimed.filename());
 
         assertThrows(IllegalArgumentException.class, () -> new ClaimedInterface(
-                "nouryon", "inbound", "", "/Clients/nouryon/inbound",
-                "/Clients/nouryon/inbound/processing/order1.xml.pod1.processing"
+                "nouryon", "inbound", "", "/processing/nouryon/inbound/order1.xml.pod1.processing"
         ));
         assertThrows(IllegalArgumentException.class, () -> new ClaimedInterface(
-                " nouryon", "inbound", "order1.xml", "/Clients/nouryon/inbound",
-                "/Clients/nouryon/inbound/processing/order1.xml.pod1.processing"
+                " nouryon", "inbound", "order1.xml", "/processing/nouryon/inbound/order1.xml.pod1.processing"
         ));
     }
 
@@ -83,8 +76,7 @@ class InterfaceDomainTest {
     @DisplayName("ClaimReadResult variants validate inputs and compare Ready payloads by content")
     void claimReadResultValidatesAndComparesByContent() {
         ClaimedInterface claimed = new ClaimedInterface(
-                "nouryon", "outbound", "order1.xml", "/Clients/nouryon/outbound",
-                "/Clients/nouryon/outbound/processing/order1.xml.1700000000000.abcdef.processing"
+                "nouryon", "outbound", "order1.xml", "/processing/nouryon/outbound/order1.xml.1700000000000.abcdef.processing"
         );
 
         assertSame(ClaimReadResult.alreadyClaimed(), ClaimReadResult.alreadyClaimed());

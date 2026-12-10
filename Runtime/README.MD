@@ -33,17 +33,29 @@ The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime
 
 ## SFTP Folder Layout (`sftp-runtime`)
 
-Under `SFTP_RUNTIME_REMOTE_DIR` (default `/Clients`):
+Under `SFTP_RUNTIME_REMOTE_DIR` (default `/`), every stage has its own top-level folder with the
+same `<customer>/<message-type>/` structure underneath:
 
 ```text
-/Clients/
-└── <customer>/                  # e.g. nouryon
-    └── <message-type>/          # e.g. inbound, outbound
-        ├── incoming/            # customer drops .xml files here (ignores .tmp/.part/dotfiles)
-        ├── processing/          # atomically claimed: <file>.<epochMs>.<token>.processing
-        ├── processed/           # atomically delivered converted H. Essers XML (collision-safe naming)
-        └── error/               # failed files + single-line companion <file>.error.txt
+/
+├── incoming/<customer>/<message-type>/     # customer drops .xml files here (ignores .tmp/.part/dotfiles)
+├── processing/<customer>/<message-type>/   # atomically claimed: <file>.<epochMs>.<token>.processing
+├── processed/<customer>/<message-type>/    # atomically delivered converted H. Essers XML (collision-safe naming)
+└── error/<customer>/<message-type>/<name>/ # one folder per failed file: <name>.xml + <name>.xml.error.txt
 ```
+
+Example: `/incoming/nouryon/inbound/order_1.xml` ends up in `/processed/nouryon/inbound/order_1.xml`,
+or on failure in `/error/nouryon/inbound/order_1/` together with `order_1.xml.error.txt`. When that
+folder already exists (the same file failed before), a unique `order_1_<epochMs>_<token>/` folder is used.
+
+Keeping the stages apart allows SFTP permissions per stage: customers only need write access to
+`incoming/` (and read access to their own `processed/` and `error/`), while `processing/` stays
+internal to the Runtime. The Runtime creates missing `processing/`, `processed/` and `error/` folders
+on first use; `incoming/<customer>/<message-type>/` is created when the customer is onboarded.
+
+**Requirement:** claiming relies on an atomic, exclusive SFTP `rename` (as SFTPGo on Linux provides).
+On a Windows/NTFS-backed SFTP server two replicas can claim the same file, which is why the
+high-volume `RuntimePipelineSftpIT` only runs on Linux.
 
 ---
 
@@ -61,7 +73,7 @@ All settings are configured via environment variables (see the root `.env.exampl
 | `SFTP_RUNTIME_PASSWORD` | *(empty — set in `.env` / K8s Secret)* | SFTP password (always redacted in logs/toString) |
 | `SFTP_RUNTIME_PRIVATE_KEY` | *(empty)* | Optional Spring resource path to SSH private key |
 | `SFTP_RUNTIME_PRIVATE_KEY_PASSPHRASE` | *(empty)* | Optional passphrase for encrypted private key (always redacted) |
-| `SFTP_RUNTIME_REMOTE_DIR` | `/Clients` | Base directory for customer interfaces |
+| `SFTP_RUNTIME_REMOTE_DIR` | `/` | Root containing the `incoming/`, `processing/`, `processed/` and `error/` stage folders |
 | `SFTP_ALLOW_UNKNOWN_KEYS` | `false` | Secure-by-default; set `true` in local `.env` or provide `SFTP_KNOWN_HOSTS` |
 | `SFTP_KNOWN_HOSTS` | *(empty)* | Optional Spring resource path to SSH `known_hosts` file |
 | `SFTP_RUNTIME_SESSION_WAIT_TIMEOUT_MS` | `10000` | Max wait time in ms to borrow a pooled SFTP session |
@@ -98,7 +110,7 @@ Spring Boot Actuator exposes `/actuator/health`, `/actuator/health/readiness`, `
 ### Kubernetes Infra Alignment & High-Volume Readiness
 
 The Kubernetes manifests in `Kubernetes/` are aligned for backlog-driven autoscaling and high-volume SFTP bursts:
-1. `common-config` sets `SFTP_RUNTIME_REMOTE_DIR=/Clients`, `SFTP_ALLOW_UNKNOWN_KEYS=true`, `RUNTIME_WORKER_CONCURRENCY=12`, `RUNTIME_POLLER_MAX_SCAN_ENTRIES=500`, `RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW=32`, and `SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true`.
+1. `common-config` sets `SFTP_RUNTIME_REMOTE_DIR=/`, `SFTP_ALLOW_UNKNOWN_KEYS=true`, `RUNTIME_WORKER_CONCURRENCY=12`, `RUNTIME_POLLER_MAX_SCAN_ENTRIES=500`, `RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW=32`, and `SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true`.
 2. `essers-mapping-runtime` `ServiceMonitor` scrapes `runtime-backend` on `/actuator/prometheus` every `15s`, feeding Prometheus alerts (`RuntimeSftpBacklogHigh`, `RuntimeSftpBacklogCritical`, `PvcInodesHigh`, etc.) and KEDA `ScaledObject` (`runtime-backend-scaler`) autoscaling on `max(runtime_sftp_backlog_files)` + CPU/Memory.
 3. `runtime-backend` uses HTTP Actuator probes (`/actuator/health/readiness`, `/actuator/health/liveness`) with `terminationGracePeriodSeconds: 35`.
 4. `sftp-runtime` and `sftp-shared` use SFTPGo's lock-free `memory` provider (seeded from `loaddata.json`) with `SFTPGO_COMMON__MAX_PER_HOST_CONNECTIONS=200` to eliminate SQLite-on-NFS contention, and processed files are kept archived in UTC daily folders (`processed/YYYY-MM-DD/`).

@@ -112,7 +112,7 @@ class RuntimePipelineSftpIT {
                 new SftpRemoteFileTemplate(runtimeFactory),
                 new be.pxl.services.runtime.config.RuntimeSftpProperties(
                         "127.0.0.1", runtimeSshServer.getPort(), RUNTIME_USER, runtimePass,
-                        null, null, null, "/Clients", true, 5_000L, 5_000, 1_048_576L),
+                        null, null, null, "/", true, 5_000L, 5_000, 1_048_576L),
                 clock
         );
         SftpMappingPackageStorage packageStorage = new SftpMappingPackageStorage(
@@ -205,7 +205,7 @@ class RuntimePipelineSftpIT {
                 """);
 
         // Seed sftp-runtime with 5 XMLs for nouryon/inbound + 1 XML for an unknown customer
-        Path nouryonIncoming = Files.createDirectories(runtimeHome.resolve("Clients/nouryon/inbound/incoming"));
+        Path nouryonIncoming = Files.createDirectories(runtimeHome.resolve("incoming/nouryon/inbound"));
         Instant oldTime = Instant.now().minus(Duration.ofSeconds(30));
         for (int i = 1; i <= 5; i++) {
             Path xml = nouryonIncoming.resolve("order_" + i + ".xml");
@@ -213,7 +213,7 @@ class RuntimePipelineSftpIT {
             Files.setLastModifiedTime(xml, FileTime.from(oldTime));
         }
 
-        Path unknownIncoming = Files.createDirectories(runtimeHome.resolve("Clients/unknown-client/inbound/incoming"));
+        Path unknownIncoming = Files.createDirectories(runtimeHome.resolve("incoming/unknown-client/inbound"));
         Path orphanXml = unknownIncoming.resolve("orphan.xml");
         Files.writeString(orphanXml, "<order id=\"99\"/>");
         Files.setLastModifiedTime(orphanXml, FileTime.from(oldTime));
@@ -232,12 +232,12 @@ class RuntimePipelineSftpIT {
         assertEquals(2, sharedSftpExecutions.get(),
                 "Expected 1 cached sftp-shared lookup for the 5 nouryon XMLs + 1 for unknown-client");
 
-        Path nouryonProcessed = runtimeHome.resolve("Clients/nouryon/inbound/processed");
+        Path nouryonProcessed = runtimeHome.resolve("processed/nouryon/inbound");
         try (var processedFiles = Files.list(nouryonProcessed)) {
             assertEquals(5L, processedFiles.count());
         }
 
-        Path unknownError = runtimeHome.resolve("Clients/unknown-client/inbound/error");
+        Path unknownError = runtimeHome.resolve("error/unknown-client/inbound/orphan");
         assertTrue(Files.exists(unknownError.resolve("orphan.xml")));
         String errorNote = Files.readString(unknownError.resolve("orphan.xml.error.txt"), StandardCharsets.UTF_8);
         assertTrue(errorNote.contains("reason=Geen actief mapping package voor deze klant en dit type"));
@@ -271,7 +271,7 @@ class RuntimePipelineSftpIT {
                     }
                     """.formatted(customer));
 
-            Path incomingDir = Files.createDirectories(runtimeHome.resolve("Clients/" + customer + "/inbound/incoming"));
+            Path incomingDir = Files.createDirectories(runtimeHome.resolve("incoming/" + customer + "/inbound"));
             for (int i = 1; i <= filesPerCustomer; i++) {
                 Path xml = incomingDir.resolve(String.format("order_%03d.xml", i));
                 Files.writeString(xml, "<order customer=\"" + customer + "\" id=\"" + i + "\"/>");
@@ -317,7 +317,7 @@ class RuntimePipelineSftpIT {
                         new SftpRemoteFileTemplate(podFactory),
                         new be.pxl.services.runtime.config.RuntimeSftpProperties(
                                 "127.0.0.1", runtimeSshServer.getPort(), RUNTIME_USER, "",
-                                null, null, null, "/Clients", true, 5_000L, 5_000, 1_048_576L,
+                                null, null, null, "/", true, 5_000L, 5_000, 1_048_576L,
                                 true, be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode.DATE_PARTITIONED),
                         new RuntimePollerProperties(true, 100L, 25L, 0L, 8, 300_000L, 60_000L, 10, "pod-" + p, 60, 16, 15_000L),
                         clock
@@ -382,7 +382,7 @@ class RuntimePipelineSftpIT {
 
         String today = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(clock.instant());
         for (String customer : customers) {
-            Path dateProcessedDir = runtimeHome.resolve("Clients/" + customer + "/inbound/processed/" + today);
+            Path dateProcessedDir = runtimeHome.resolve("processed/" + customer + "/inbound/" + today);
             try (var files = Files.list(dateProcessedDir)) {
                 assertEquals(filesPerCustomer, files.count(),
                         "All 40 processed files for " + customer + " must be archived in processed/" + today);

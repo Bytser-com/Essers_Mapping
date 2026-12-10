@@ -11,7 +11,6 @@ public record IncomingInterface(
         String customer,
         String messageType,
         String filename,
-        String baseDir,
         String remotePath,
         Instant lastModified
 ) {
@@ -19,7 +18,6 @@ public record IncomingInterface(
         customer = requireExactNonBlank(customer, "customer");
         messageType = requireExactNonBlank(messageType, "messageType");
         filename = requireExactNonBlank(filename, "filename");
-        baseDir = requireExactNonBlank(baseDir, "baseDir");
         remotePath = requireExactNonBlank(remotePath, "remotePath");
         Objects.requireNonNull(lastModified, "lastModified must not be null");
     }
