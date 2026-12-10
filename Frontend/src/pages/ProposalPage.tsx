@@ -7,6 +7,7 @@ import iconSuccess from "../assets/home/icon-success.svg";
 import ApproveProposalDialog from "../components/ApproveProposalDialog";
 import { STEP_STATUS_LABELS } from "../services/stepStatus";
 import { POLL_INTERVAL_MS } from "../services/proposalOverviewService";
+import { EXCEL_ONLY_MESSAGE, isExcelFile } from "../services/proposalService";
 import type { StepStatus } from "../types/proposal";
 
 // One line of the REVIEW card; a failed step is red so it stands out (story IT2627T06-63)
@@ -152,6 +153,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showUploadDialog, setShowUploadDialog] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
@@ -275,16 +277,28 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   function closeUploadDialog() {
     setShowUploadDialog(false);
     setSelectedFile(null);
+    setFileError(null);
+  }
+
+  // Only .xlsx files can be selected; anything else is refused before it is sent.
+  function chooseFile(file: File | null) {
+    if (file && !isExcelFile(file)) {
+      setSelectedFile(null);
+      setFileError(EXCEL_ONLY_MESSAGE);
+      return;
+    }
+    setFileError(null);
+    setSelectedFile(file);
   }
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    setSelectedFile(e.target.files?.[0] ?? null);
+    chooseFile(e.target.files?.[0] ?? null);
     e.target.value = "";
   }
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
-    setSelectedFile(e.dataTransfer.files[0] ?? null);
+    chooseFile(e.dataTransfer.files[0] ?? null);
   }
 
   async function handleUpload() {
@@ -604,9 +618,15 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
               <button type="button" className="btn" onClick={() => fileInputRef.current?.click()}>
                 Bestanden kiezen
               </button>
-              <span className="text-xs text-grey">
-                {selectedFile ? selectedFile.name : "Alleen Excel-bestanden (.xlsx)"}
-              </span>
+              {fileError ? (
+                <span role="alert" className="text-xs font-semibold text-red">
+                  {fileError}
+                </span>
+              ) : (
+                <span className="text-xs text-grey">
+                  {selectedFile ? selectedFile.name : "Alleen Excel-bestanden (.xlsx)"}
+                </span>
+              )}
               <input
                 ref={fileInputRef}
                 type="file"
