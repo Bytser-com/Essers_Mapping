@@ -1,22 +1,31 @@
 // One version of a mapping package – functional tests for src/pages/PackageVersionDetail.tsx (user story 62):
 // title, breadcrumb, approval, description, the changes compared to the previous version with the
 // differences highlighted, no changes, first version, loading, error + retry.
-// The backend is replaced by a mock of fetchVersionChanges; the version lives in stores/mappingPackageStore.ts.
-import { render, screen, within } from '@testing-library/react'
+// User story 317: the "Activeren" button with its confirmation dialog.
+// The backend is replaced by mocks of fetchVersionChanges and setActivePackage; the version lives in
+// stores/mappingPackageStore.ts.
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import PackageVersionDetail from '../../pages/PackageVersionDetail'
-import { fetchVersionChanges, type PackageVersionDetail as VersionDetail } from '../../services/mappingPackageOverviewService'
+import {
+  fetchVersionChanges,
+  setActivePackage,
+  type MappingPackageOverview,
+  type PackageVersionDetail as VersionDetail,
+} from '../../services/mappingPackageOverviewService'
 import { useMappingPackageStore } from '../../stores/mappingPackageStore'
 
 // Keep the real types and helpers but replace the API call
 vi.mock('../../services/mappingPackageOverviewService', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../services/mappingPackageOverviewService')>()),
   fetchVersionChanges: vi.fn(),
+  setActivePackage: vi.fn(),
 }))
 
 const fetchMock = vi.mocked(fetchVersionChanges)
+const activateMock = vi.mocked(setActivePackage)
 
 // createdAt without timezone: shown as is, whatever the timezone of the test machine
 const v3: VersionDetail = {
@@ -68,6 +77,30 @@ function answers(...responses: Array<VersionDetail | Error>) {
   })
 }
 
+// The package as the backend returns it after v3 became the active version
+const ACTIVATED: MappingPackageOverview = {
+  company: 'brevalis',
+  latestVersion: 'v3',
+  createdAt: '2026-11-12T10:00:00',
+  createdBy: 'Analist A',
+  customerName: 'Brevalis',
+  packageType: 'inbound',
+  activeVersion: 'v3',
+  activeUpdatedAt: '2026-12-01T09:15:00',
+  activeUpdatedBy: 'analist',
+}
+
+// The "Activeren" button next to the title (not the one in the dialog)
+function activateButton() {
+  return screen.getAllByRole('button', { name: 'Activeren' }).find((button) => !button.closest('dialog'))!
+}
+
+// Opens the confirmation dialog of the version that is shown
+async function openActivateDialog() {
+  await userEvent.click(activateButton())
+  return screen.getByRole('dialog')
+}
+
 // The data rows of the table, without the header row
 function bodyRows() {
   return screen.getAllByRole('row').slice(1)
@@ -87,8 +120,14 @@ function marks(cell: HTMLElement) {
 describe('PackageVersionDetail', () => {
   beforeEach(() => {
     fetchMock.mockReset()
+    activateMock.mockReset()
     // Every test starts with an empty store
-    useMappingPackageStore.setState({ versionDetail: null, versionDetailLoading: false, versionDetailError: null })
+    useMappingPackageStore.setState({
+      versionDetail: null,
+      versionDetailLoading: false,
+      versionDetailError: null,
+      activateError: null,
+    })
   })
 
   it('shows the version number as title', () => {
@@ -392,5 +431,210 @@ describe('PackageVersionDetail', () => {
     await userEvent.click(await screen.findByRole('link', { name: 'Version Control' }))
 
     expect(screen.getByText('Overzicht')).toBeInTheDocument()
+  })
+
+  // ---- User story 317: activate a version ----
+
+  it('the "Activeren" button is disabled for the active version', async () => {
+    answers({ ...v3, isActive: true })
+    renderPage()
+
+    await screen.findByText('Actief')
+
+    expect(activateButton()).toBeDisabled()
+  })
+
+  it('the "Activeren" button is enabled for a version that is not active', async () => {
+    answers(v3)
+    renderPage()
+
+    await screen.findByText('Omschrijving van de wijziging')
+
+    expect(activateButton()).toBeEnabled()
+  })
+
+  it('the "Activeren" button is disabled while the version is loading', () => {
+    fetchMock.mockImplementation(() => new Promise<VersionDetail>(() => { }))
+    renderPage()
+
+    expect(activateButton()).toBeDisabled()
+  })
+
+  it('shows no confirmation dialog before "Activeren" is clicked', async () => {
+    answers(v3)
+    renderPage()
+
+    await screen.findByText('Omschrijving van de wijziging')
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('"Activeren" opens the dialog "Versie 3 activeren" with the question "Ben je zeker…"', async () => {
+    answers(v3)
+    renderPage()
+    await screen.findByText('Omschrijving van de wijziging')
+
+    const dialog = await openActivateDialog()
+
+    expect(dialog).toHaveAccessibleName('Versie 3 activeren')
+    expect(within(dialog).getByRole('heading', { name: 'Versie 3 activeren' })).toBeInTheDocument()
+    expect(within(dialog).getByText(/^Ben je zeker dat je versie 3 de actieve versie wil maken\?/)).toHaveTextContent(
+      'De huidige actieve versie wordt vervangen.',
+    )
+    expect(within(dialog).getByRole('button', { name: 'Annuleren' })).toBeEnabled()
+    expect(within(dialog).getByRole('button', { name: 'Activeren' })).toBeEnabled()
+    expect(activateMock).not.toHaveBeenCalled()
+  })
+
+  it('"Annuleren" closes the dialog without activating anything', async () => {
+    answers(v3)
+    renderPage()
+    await screen.findByText('Omschrijving van de wijziging')
+
+    const dialog = await openActivateDialog()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Annuleren' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(activateMock).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/is nu de actieve versie/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Actief')).not.toBeInTheDocument()
+    expect(activateButton()).toBeEnabled()
+  })
+
+  it('"Activeren" in the dialog activates the company, type and version, closes the dialog and shows the success message', async () => {
+    answers(v3, { ...v3, isActive: true })
+    activateMock.mockResolvedValue(ACTIVATED)
+    renderPage()
+    await screen.findByText('Omschrijving van de wijziging')
+
+    const dialog = await openActivateDialog()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Activeren' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Versie 3 is nu de actieve versie.')
+    expect(activateMock).toHaveBeenCalledTimes(1)
+    expect(activateMock).toHaveBeenCalledWith('brevalis', 'inbound', 'v3', undefined)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('after activating, the version is loaded again: the "Actief" label is shown and the button is disabled', async () => {
+    answers(v3, { ...v3, isActive: true })
+    activateMock.mockResolvedValue(ACTIVATED)
+    renderPage()
+    await screen.findByText('Omschrijving van de wijziging')
+
+    const dialog = await openActivateDialog()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Activeren' }))
+
+    expect(await screen.findByText('Actief')).toBeInTheDocument()
+    expect(activateButton()).toBeDisabled()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenLastCalledWith('brevalis', 'inbound', 'v3')
+    // The changes are shown again, the page is not reloaded
+    expect(screen.getByRole('table')).toBeInTheDocument()
+  })
+
+  it('shows "De versie kon niet geactiveerd worden." when activating fails, and the version stays not active', async () => {
+    answers(v3)
+    activateMock.mockRejectedValue(new Error('Setting active package failed (HTTP 502)'))
+    renderPage()
+    await screen.findByText('Omschrijving van de wijziging')
+
+    const dialog = await openActivateDialog()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Activeren' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('De versie kon niet geactiveerd worden.')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByText(/is nu de actieve versie/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Actief')).not.toBeInTheDocument()
+    expect(activateButton()).toBeEnabled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    // The version itself is still shown
+    expect(screen.getByRole('table')).toBeInTheDocument()
+  })
+
+  it('trying again after a failure clears the error message and activates the version', async () => {
+    answers(v3, { ...v3, isActive: true })
+    activateMock.mockRejectedValueOnce(new Error('Setting active package failed (HTTP 502)')).mockResolvedValueOnce(ACTIVATED)
+    renderPage()
+    await screen.findByText('Omschrijving van de wijziging')
+
+    await userEvent.click(within(await openActivateDialog()).getByRole('button', { name: 'Activeren' }))
+    await screen.findByRole('alert')
+    await userEvent.click(within(await openActivateDialog()).getByRole('button', { name: 'Activeren' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Versie 3 is nu de actieve versie.')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(activateMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('while activating, the buttons are disabled and the dialog says "Activeren…"', async () => {
+    answers(v3, { ...v3, isActive: true })
+    let answer: (pkg: MappingPackageOverview) => void = () => { }
+    activateMock.mockImplementation(() => new Promise<MappingPackageOverview>((resolve) => { answer = resolve }))
+    renderPage()
+    await screen.findByText('Omschrijving van de wijziging')
+
+    const dialog = await openActivateDialog()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Activeren' }))
+
+    expect(within(dialog).getByRole('button', { name: 'Activeren…' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Annuleren' })).toBeDisabled()
+    expect(within(dialog).queryByRole('button', { name: 'Activeren' })).not.toBeInTheDocument()
+    expect(activateButton()).toBeDisabled()
+
+    answer(ACTIVATED)
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Versie 3 is nu de actieve versie.')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('the success message is not shown anymore after opening another version', async () => {
+    answers(v3, { ...v3, isActive: true }, { ...v3, version: 'v2', previousVersion: 'v1' })
+    activateMock.mockResolvedValue(ACTIVATED)
+    render(
+      <MemoryRouter initialEntries={['/package-versions/brevalis/inbound/v3']}>
+        <Link to="/package-versions/brevalis/inbound/v2">Versie 2 openen</Link>
+        <Routes>
+          <Route path="/package-versions/:company/:packageType/:version" element={<PackageVersionDetail />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByText('Omschrijving van de wijziging')
+    await userEvent.click(within(await openActivateDialog()).getByRole('button', { name: 'Activeren' }))
+    await screen.findByText('Versie 3 is nu de actieve versie.')
+
+    await userEvent.click(screen.getByRole('link', { name: 'Versie 2 openen' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Versie 2' })).toBeInTheDocument()
+    await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith('brevalis', 'inbound', 'v2'))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByText(/is nu de actieve versie/)).not.toBeInTheDocument()
+  })
+
+  it('the error message is not shown anymore after opening another version', async () => {
+    const v2: VersionDetail = { ...v3, version: 'v2', previousVersion: 'v1' }
+    answers(v2, v3)
+    activateMock.mockRejectedValue(new Error('Setting active package failed (HTTP 502)'))
+    render(
+      <MemoryRouter initialEntries={['/package-versions/brevalis/inbound/v2']}>
+        <Link to="/package-versions/brevalis/inbound/v3">Versie 3 openen</Link>
+        <Routes>
+          <Route path="/package-versions/:company/:packageType/:version" element={<PackageVersionDetail />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByText('Omschrijving van de wijziging')
+    await userEvent.click(within(await openActivateDialog()).getByRole('button', { name: 'Activeren' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('De versie kon niet geactiveerd worden.')
+
+    await userEvent.click(screen.getByRole('link', { name: 'Versie 3 openen' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Versie 3' })).toBeInTheDocument()
+    await screen.findByText('Omschrijving van de wijziging')
+    expect(fetchMock).toHaveBeenLastCalledWith('brevalis', 'inbound', 'v3')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('De versie kon niet geactiveerd worden.')).not.toBeInTheDocument()
   })
 })

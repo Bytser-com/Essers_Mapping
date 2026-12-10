@@ -960,7 +960,7 @@ class SftpProposalStorageServiceTest {
             return true;
         }).when(template).get(eq("/Proposals/vanroey/v3/proposal.json"), any(InputStreamCallback.class));
 
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);
@@ -1039,7 +1039,7 @@ class SftpProposalStorageServiceTest {
             return true;
         }).when(template).get(eq("/Proposals/vanroey/v3/proposal.json"), any(InputStreamCallback.class));
 
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);
@@ -1104,7 +1104,7 @@ class SftpProposalStorageServiceTest {
         SftpClient.DirEntry dotDir = createEntry(".", true);
         when(template.list("/Proposals/vanroey/v2")).thenReturn(new SftpClient.DirEntry[]{excelFile, metaFile, dotDir});
 
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);
@@ -1400,7 +1400,7 @@ class SftpProposalStorageServiceTest {
             return true;
         }).when(template).get(eq(inboundPath + "/proposal.json"), any(InputStreamCallback.class));
 
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);
@@ -1454,12 +1454,11 @@ class SftpProposalStorageServiceTest {
         SftpClient.DirEntry metaFile = createEntry("proposal.json", false);
         when(template.list(inboundPath)).thenReturn(new SftpClient.DirEntry[]{excelFile, metaFile});
 
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         // Remaining in v2 is empty after inbound removal
-        when(template.list("/Proposals/vanroey/v2")).thenReturn(new SftpClient.DirEntry[0]);
+        when(session.list("/Proposals/vanroey/v2")).thenReturn(new SftpClient.DirEntry[0]);
         // Remaining in company is empty after v2 removal
-        when(template.list("/Proposals/vanroey")).thenReturn(new SftpClient.DirEntry[0]);
-
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        when(session.list("/Proposals/vanroey")).thenReturn(new SftpClient.DirEntry[0]);
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);
@@ -1683,7 +1682,7 @@ class SftpProposalStorageServiceTest {
             return true;
         }).when(template).get(eq(inboundPath + "/proposal.json"), any(InputStreamCallback.class));
 
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);

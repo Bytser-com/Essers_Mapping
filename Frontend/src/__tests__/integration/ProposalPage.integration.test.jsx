@@ -125,7 +125,7 @@ describe('ProposalPage integration', () => {
 
     // Click delete button to open modal
     await userEvent.click(screen.getByRole('button', { name: 'Verwijderen' }))
-    expect(screen.getByText(/Are you sure you want to delete this/i)).toBeInTheDocument()
+    expect(screen.getByText(/Ben je zeker dat je dit wilt verwijderen/i)).toBeInTheDocument()
 
     // Type company name in input
     const input = screen.getByPlaceholderText('brunos')
