@@ -393,6 +393,59 @@ final class SftpDirectoryOperations {
         }
     }
 
+    /** Result of {@link #renameToExactName}. */
+    enum ExactRename { MOVED, TARGET_EXISTS, SOURCE_MISSING }
+
+    /**
+     * Renames {@code sourcePath} to exactly {@code <targetDir>/<filename>}, without picking another name.
+     * Only for names that identify the content (see {@code SftpInterfacePathSupport.deliveryName}): if the
+     * server replaces an existing file with that name, it is replaced by identical content, and if it refuses,
+     * {@link ExactRename#TARGET_EXISTS} tells the caller it was already delivered.
+     */
+    ExactRename renameToExactName(
+            Session<SftpClient.DirEntry> session,
+            String sourcePath,
+            String parentDir,
+            String targetDir,
+            String filename
+    ) throws IOException {
+        boolean usedParentCache = parentDir != null && ensureDirectoryExists(session, parentDir);
+        boolean usedCache = ensureDirectoryExists(session, targetDir);
+        String target = joinPath(targetDir, filename);
+        ExactRename outcome = tryExactRename(session, sourcePath, target);
+        if (outcome == ExactRename.SOURCE_MISSING && (usedCache || usedParentCache)) {
+            // "No such file" can also mean the cached target folder was removed: recreate it and retry once
+            if (parentDir != null) {
+                verifiedDirectories.remove(parentDir);
+                ensureDirectoryExists(session, parentDir);
+            }
+            verifiedDirectories.remove(targetDir);
+            ensureDirectoryExists(session, targetDir);
+            outcome = tryExactRename(session, sourcePath, target);
+        }
+        return outcome;
+    }
+
+    private static ExactRename tryExactRename(Session<SftpClient.DirEntry> session, String sourcePath, String target)
+            throws IOException {
+        try {
+            if (session.getClientInstance() instanceof SftpClient sftpClient) {
+                sftpClient.rename(sourcePath, target);
+            } else {
+                session.rename(sourcePath, target);
+            }
+            return ExactRename.MOVED;
+        } catch (IOException ex) {
+            if (isAlreadyExistsError(ex)) {
+                return ExactRename.TARGET_EXISTS;
+            }
+            if (isMissingFileError(ex)) {
+                return ExactRename.SOURCE_MISSING;
+            }
+            throw ex;
+        }
+    }
+
     // The file name itself when it is free, otherwise name_2, name_3, ... (extension kept last)
     private static String firstFreeTarget(Session<SftpClient.DirEntry> session, String targetDir, String filename)
             throws IOException {

@@ -259,20 +259,53 @@ class SftpRuntimeInterfaceStorageTest {
     }
 
     @Test
-    @DisplayName("deliverConvertedToProcessed never relies on the server refusing an overwrite (SFTPGo overwrites)")
-    void deliverChecksExistingTargetBeforeDirectRename() throws Exception {
+    @DisplayName("deliverConvertedToProcessed skips a second delivery of the same upload (e.g. after a crash) and only removes the claim")
+    void deliverSkipsUploadThatWasAlreadyDelivered() throws Exception {
         ClaimedInterface claimed = sampleClaimed();
-        SftpClient sftpClient = mock(SftpClient.class);
-        when(session.getClientInstance()).thenReturn(sftpClient);
+        byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
+        String target = "/processed/nouryon/outbound/" + delivered("order_1.xml", converted);
         when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
         when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
-        when(session.exists("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml")).thenReturn(true);
+        when(session.exists(target)).thenReturn(true);
 
-        String delivered = storage.deliverConvertedToProcessed(claimed, "<SHP/>".getBytes(StandardCharsets.UTF_8));
+        String delivered = storage.deliverConvertedToProcessed(claimed, converted);
 
-        assertEquals("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00_2.xml", delivered);
-        verify(sftpClient).rename(anyString(), eq("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00_2.xml"));
-        verify(sftpClient, never()).rename(anyString(), eq("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml"));
+        assertEquals(target, delivered);
+        verify(session, never()).write(any(InputStream.class), anyString());
+        verify(session, never()).rename(anyString(), anyString());
+        verify(session).remove(claimed.claimedPath());
+    }
+
+    @Test
+    @DisplayName("deliverConvertedToProcessed treats a refused rename onto its own name as already delivered and removes its temp file")
+    void deliverTreatsRefusedRenameAsAlreadyDelivered() throws Exception {
+        ClaimedInterface claimed = sampleClaimed();
+        byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
+        String target = "/processed/nouryon/outbound/" + delivered("order_1.xml", converted);
+        when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
+        when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
+        when(session.exists(target)).thenReturn(false);
+        doThrow(new SftpException(SftpConstants.SSH_FX_FILE_ALREADY_EXISTS, "File already exists"))
+                .when(session).rename(anyString(), eq(target));
+
+        String delivered = storage.deliverConvertedToProcessed(claimed, converted);
+
+        assertEquals(target, delivered);
+        verify(session).remove(org.mockito.ArgumentMatchers.argThat(path -> path.endsWith(".converted.tmp")));
+        verify(session).remove(claimed.claimedPath());
+    }
+
+    @Test
+    @DisplayName("deliveryName depends only on the upload: same file and content give the same name, other content another")
+    void deliveryNameIdentifiesTheUpload() {
+        byte[] first = "<SHP id=\"1\"/>".getBytes(StandardCharsets.UTF_8);
+        byte[] second = "<SHP id=\"2\"/>".getBytes(StandardCharsets.UTF_8);
+
+        String name = SftpInterfacePathSupport.deliveryName("interface.xml", FIXED_NOW, first);
+
+        assertTrue(name.matches("interface_2026-11-27_13-00-00_[0-9a-f]{6}\\.xml"), name);
+        assertEquals(name, SftpInterfacePathSupport.deliveryName("interface.xml", FIXED_NOW, first.clone()));
+        assertFalse(name.equals(SftpInterfacePathSupport.deliveryName("interface.xml", FIXED_NOW, second)));
     }
 
     @Test
@@ -565,17 +598,17 @@ class SftpRuntimeInterfaceStorageTest {
         byte[] converted = "<SHP_OBDLV_SAVE_REPLICA05/>".getBytes(StandardCharsets.UTF_8);
         when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
         when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
-        when(session.exists("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml")).thenReturn(false);
+        when(session.exists("/processed/nouryon/outbound/" + delivered("order_1.xml", converted))).thenReturn(false);
 
         String delivered = storage.deliverConvertedToProcessed(claimed, converted);
 
-        assertEquals("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml", delivered);
+        assertEquals("/processed/nouryon/outbound/" + delivered("order_1.xml", converted), delivered);
         verify(session).write(any(), org.mockito.ArgumentMatchers.argThat(
                 path -> path.startsWith("/processing/nouryon/outbound/order_1.xml.")
                         && path.endsWith(".converted.tmp")));
         verify(session).rename(
                 org.mockito.ArgumentMatchers.argThat(path -> path.endsWith(".converted.tmp")),
-                eq("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml"));
+                eq("/processed/nouryon/outbound/" + delivered("order_1.xml", converted)));
         verify(session).remove(claimed.claimedPath());
     }
 
@@ -589,11 +622,11 @@ class SftpRuntimeInterfaceStorageTest {
         when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
         when(session.exists("/processed/nouryon/outbound")).thenReturn(false);
         when(session.exists("/processed/nouryon/outbound/2026-11-27")).thenReturn(false);
-        when(session.exists("/processed/nouryon/outbound/2026-11-27/order_1_2026-11-27_13-00-00.xml")).thenReturn(false);
+        when(session.exists("/processed/nouryon/outbound/2026-11-27/" + delivered("order_1.xml", converted))).thenReturn(false);
 
         String partitionedPath = partitionedStorage.deliverConvertedToProcessed(claimed, converted);
 
-        assertEquals("/processed/nouryon/outbound/2026-11-27/order_1_2026-11-27_13-00-00.xml", partitionedPath);
+        assertEquals("/processed/nouryon/outbound/2026-11-27/" + delivered("order_1.xml", converted), partitionedPath);
         verify(session).mkdir("/processed/nouryon/outbound/2026-11-27");
         verify(session).remove(claimed.claimedPath());
 
@@ -602,11 +635,11 @@ class SftpRuntimeInterfaceStorageTest {
                 be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode.DELETE,
                 Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
         when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
-        when(session.exists("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml")).thenReturn(false);
+        when(session.exists("/processed/nouryon/outbound/" + delivered("order_1.xml", converted))).thenReturn(false);
 
         String fallbackPath = deleteStorage.deliverConvertedToProcessed(claimed, converted);
 
-        assertEquals("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml", fallbackPath);
+        assertEquals("/processed/nouryon/outbound/" + delivered("order_1.xml", converted), fallbackPath);
     }
 
     @Test
@@ -624,7 +657,7 @@ class SftpRuntimeInterfaceStorageTest {
 
         when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
         when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
-        when(session.exists("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml")).thenReturn(false);
+        when(session.exists("/processed/nouryon/outbound/" + delivered("order_1.xml", converted))).thenReturn(false);
         doThrow(new IOException("rename failed")).when(session).rename(anyString(), anyString());
 
         assertThrows(RuntimeStorageException.class, () -> storage.deliverConvertedToProcessed(claimed, converted));
@@ -654,21 +687,21 @@ class SftpRuntimeInterfaceStorageTest {
         byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
         when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
         when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
-        when(session.exists("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml")).thenReturn(false);
+        when(session.exists("/processed/nouryon/outbound/" + delivered("order_1.xml", converted))).thenReturn(false);
 
         // First attempt: rename fails with recoverable transport error and cleanup throws RuntimeException.
         // Second attempt (on fresh session): succeeds cleanly.
         doThrow(new SshException("SSH channel died mid-rename"))
                 .doNothing()
-                .when(session).rename(anyString(), eq("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml"));
+                .when(session).rename(anyString(), eq("/processed/nouryon/outbound/" + delivered("order_1.xml", converted)));
         doThrow(new IllegalStateException("Session already closed"))
                 .when(session).remove(org.mockito.ArgumentMatchers.argThat(path -> path.endsWith(".converted.tmp")));
 
         String delivered = storage.deliverConvertedToProcessed(claimed, converted);
 
-        assertEquals("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml", delivered);
+        assertEquals("/processed/nouryon/outbound/" + delivered("order_1.xml", converted), delivered);
         verify(session, times(1)).dirty();
-        verify(session, times(2)).rename(anyString(), eq("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml"));
+        verify(session, times(2)).rename(anyString(), eq("/processed/nouryon/outbound/" + delivered("order_1.xml", converted)));
         verify(session).remove(claimed.claimedPath());
     }
 
@@ -679,15 +712,15 @@ class SftpRuntimeInterfaceStorageTest {
         byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
         when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
         when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
-        when(session.exists("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml")).thenReturn(false);
+        when(session.exists("/processed/nouryon/outbound/" + delivered("order_1.xml", converted))).thenReturn(false);
         doThrow(new IllegalStateException("Unexpected removal wrapper"))
                 .when(session).remove(claimed.claimedPath());
 
         String delivered = storage.deliverConvertedToProcessed(claimed, converted);
 
-        assertEquals("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml", delivered);
+        assertEquals("/processed/nouryon/outbound/" + delivered("order_1.xml", converted), delivered);
         verify(session, times(1)).write(any(InputStream.class), anyString());
-        verify(session, times(1)).rename(anyString(), eq("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml"));
+        verify(session, times(1)).rename(anyString(), eq("/processed/nouryon/outbound/" + delivered("order_1.xml", converted)));
         verify(session, never()).dirty();
     }
 
@@ -698,16 +731,16 @@ class SftpRuntimeInterfaceStorageTest {
         byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
         when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
         when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
-        when(session.exists("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml")).thenReturn(false);
+        when(session.exists("/processed/nouryon/outbound/" + delivered("order_1.xml", converted))).thenReturn(false);
         when(session.remove(claimed.claimedPath()))
                 .thenThrow(new SshException("Connection reset after rename"))
                 .thenReturn(true);
 
         String delivered = storage.deliverConvertedToProcessed(claimed, converted);
 
-        assertEquals("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml", delivered);
+        assertEquals("/processed/nouryon/outbound/" + delivered("order_1.xml", converted), delivered);
         verify(session, times(1)).write(any(InputStream.class), anyString());
-        verify(session, times(1)).rename(anyString(), eq("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml"));
+        verify(session, times(1)).rename(anyString(), eq("/processed/nouryon/outbound/" + delivered("order_1.xml", converted)));
         verify(session, times(1)).dirty();
         verify(session, times(2)).remove(claimed.claimedPath());
     }
@@ -722,8 +755,8 @@ class SftpRuntimeInterfaceStorageTest {
 
         when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
         when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
-        when(session.exists("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml")).thenReturn(false);
-        when(session.exists("/processed/nouryon/outbound/order_2_2026-11-27_13-00-00.xml")).thenReturn(false);
+        when(session.exists("/processed/nouryon/outbound/" + delivered("order_1.xml", converted))).thenReturn(false);
+        when(session.exists("/processed/nouryon/outbound/" + delivered("order_2.xml", converted))).thenReturn(false);
 
         // First delivery warms processing/ in verifiedDirectories cache
         storage.deliverConvertedToProcessed(claimed1, converted);
@@ -737,7 +770,7 @@ class SftpRuntimeInterfaceStorageTest {
 
         String delivered = storage.deliverConvertedToProcessed(claimed2, converted);
 
-        assertEquals("/processed/nouryon/outbound/order_2_2026-11-27_13-00-00.xml", delivered);
+        assertEquals("/processed/nouryon/outbound/" + delivered("order_2.xml", converted), delivered);
         verify(session).mkdir("/processing/nouryon/outbound");
         verify(session, times(2)).write(any(InputStream.class),
                 org.mockito.ArgumentMatchers.argThat(path -> path.contains("order_2.xml.")));
@@ -877,6 +910,11 @@ class SftpRuntimeInterfaceStorageTest {
                 "/incoming/nouryon/outbound/order_1.xml",
                 FIXED_NOW.minusSeconds(30)
         );
+    }
+
+    // Name in processed/ of a converted delivery of a claim without upload time (the fixed clock is used)
+    private static String delivered(String filename, byte[] content) {
+        return SftpInterfacePathSupport.deliveryName(filename, FIXED_NOW, content);
     }
 
     private ClaimedInterface sampleClaimed() {

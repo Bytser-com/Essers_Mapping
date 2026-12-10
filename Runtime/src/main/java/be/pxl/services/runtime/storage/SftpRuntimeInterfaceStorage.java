@@ -40,6 +40,7 @@ import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.PROCESSED
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.PROCESSING_DIR;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.stageDir;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.withLocalTime;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.deliveryName;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildClaimedFilename;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildConvertedTempFilename;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.buildErrorNote;
@@ -57,7 +58,8 @@ import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.normalize
  * {@code /{incoming,processing,processed,error}/<customer>/<messageType>/}.
  * A failed file gets its own folder in error/ together with its reason, named after the file and the
  * Belgian time of the failure: {@code /error/<customer>/<messageType>/<name>_<yyyy-MM-dd_HH-mm-ss>/}.
- * Processed files get the delivery time in their name as well: {@code <name>_<yyyy-MM-dd_HH-mm-ss>.xml}.
+ * Converted files in processed/ are named after the upload: {@code <name>_<upload time>_<content hash>.xml},
+ * so delivering the same upload twice (after a crash) gives the same name and is skipped.
  */
 @Service
 public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
@@ -185,7 +187,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                     }));
             return claimed
                     ? Optional.of(new ClaimedInterface(
-                            candidate.customer(), candidate.messageType(), candidate.filename(), claimedPath))
+                            candidate.customer(), candidate.messageType(), candidate.filename(), claimedPath,
+                            candidate.lastModified()))
                     : Optional.empty();
         } catch (Exception ex) {
             throw new RuntimeStorageException("Failed to claim incoming interface " + candidate.remotePath(), ex);
@@ -209,7 +212,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                         return ClaimReadResult.alreadyClaimed();
                     }
                     claimed = new ClaimedInterface(
-                            candidate.customer(), candidate.messageType(), candidate.filename(), claimedPath);
+                            candidate.customer(), candidate.messageType(), candidate.filename(), claimedPath,
+                            candidate.lastModified());
                     claimedRef.set(claimed);
                 }
                 byte[] bytes = readClaimedInSession(session, claimed);
@@ -300,37 +304,30 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         boolean partitioned = (processedMode == ProcessedMode.DATE_PARTITIONED);
         String targetDir = resolveProcessedTargetDir(processedRoot, partitioned);
         String processingDir = stageDir(rootDir, PROCESSING_DIR, claimed.customer(), claimed.messageType());
-        // The delivery time in the name keeps files with the same name apart, e.g. interface.xml sent twice
-        String processedName = withLocalTime(claimed.filename(), clock.instant());
+        // Same upload -> same name, so a second delivery of it (after a crash) is recognised and skipped
+        String processedName = deliveryName(claimed.filename(), uploadTime(claimed), convertedXml);
+        String target = joinPath(targetDir, processedName);
 
         AtomicBoolean retryClaimRemoval = new AtomicBoolean(false);
         String deliveredPath;
         try {
             deliveredPath = SftpSessionRetrySupport.executeWithRetry(sftpTemplate, session -> {
                 retryClaimRemoval.set(false);
-                String tempPath = joinPath(
-                        processingDir, buildConvertedTempFilename(claimed.filename(), clock.instant()));
-                Optional<String> destination;
-                try {
-                    directoryOps.writeIntoEnsuredDirectory(session, processingDir, tempPath, convertedXml);
-                    destination = directoryOps.renameIntoEnsuredDirectory(
-                            session, tempPath, partitioned ? processedRoot : null, targetDir, processedName);
-                } catch (IOException | RuntimeException ex) {
-                    directoryOps.removeBestEffort(session, tempPath, ex);
-                    throw ex;
-                }
-                if (destination.isEmpty()) {
-                    directoryOps.removeBestEffort(session, tempPath, null);
-                    throw new IOException("Converted temp file disappeared before rename into " + targetDir);
+                boolean alreadyDelivered = session.exists(target)
+                        || !writeAndRenameToProcessed(session, claimed, convertedXml, processingDir,
+                                partitioned ? processedRoot : null, targetDir, processedName);
+                if (alreadyDelivered) {
+                    LOGGER.info("event=interface_already_delivered customer={} type={} file={} destination={}",
+                            claimed.customer(), claimed.messageType(), claimed.filename(), target);
                 }
                 boolean needsFreshSessionRetry = directoryOps.removeClaimedBestEffort(
-                        session, claimed.claimedPath(), destination.get());
+                        session, claimed.claimedPath(), target);
                 retryClaimRemoval.set(needsFreshSessionRetry);
                 if (!needsFreshSessionRetry) {
                     // The claim is gone, so the folder may be empty now (if the claim stays, it is not)
                     removeEmptyProcessingFolders(session, claimed);
                 }
-                return destination.get();
+                return target;
             });
         } catch (Exception ex) {
             throw new RuntimeStorageException(
@@ -422,6 +419,45 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             }
         }
         return 8_192;
+    }
+
+    /**
+     * Writes the converted XML to a temp file next to the claim and renames it to its final name in
+     * processed/, so readers never see a half-written file. Returns false when a file with that exact name
+     * appeared in the meantime (another pod delivered the same upload); the temp file is then removed.
+     */
+    private boolean writeAndRenameToProcessed(
+            Session<SftpClient.DirEntry> session,
+            ClaimedInterface claimed,
+            byte[] convertedXml,
+            String processingDir,
+            String parentDir,
+            String targetDir,
+            String processedName
+    ) throws IOException {
+        String tempPath = joinPath(processingDir, buildConvertedTempFilename(claimed.filename(), clock.instant()));
+        SftpDirectoryOperations.ExactRename outcome;
+        try {
+            directoryOps.writeIntoEnsuredDirectory(session, processingDir, tempPath, convertedXml);
+            outcome = directoryOps.renameToExactName(session, tempPath, parentDir, targetDir, processedName);
+        } catch (IOException | RuntimeException ex) {
+            directoryOps.removeBestEffort(session, tempPath, ex);
+            throw ex;
+        }
+        if (outcome == SftpDirectoryOperations.ExactRename.SOURCE_MISSING) {
+            throw new IOException("Converted temp file disappeared before rename into " + targetDir);
+        }
+        if (outcome == SftpDirectoryOperations.ExactRename.TARGET_EXISTS) {
+            directoryOps.removeBestEffort(session, tempPath, null);
+            return false;
+        }
+        return true;
+    }
+
+    // The upload time of the claim; the current time when it is unknown (e.g. no mtime from the server)
+    private Instant uploadTime(ClaimedInterface claimed) {
+        Instant uploadedAt = claimed.uploadedAt();
+        return uploadedAt == null || Instant.EPOCH.equals(uploadedAt) ? clock.instant() : uploadedAt;
     }
 
     // Removes /processing/<customer>/<type>/ (and the customer folder) once nothing is left in it

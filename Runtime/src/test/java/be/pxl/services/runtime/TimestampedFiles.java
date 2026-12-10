@@ -22,6 +22,8 @@ public final class TimestampedFiles {
     }
 
     private static final String TIME = "_\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}(_\\d+)?";
+    // Converted deliveries also carry a short content hash: name_TIME_3f9a2c.xml
+    private static final String HASH = "(_[0-9a-f]{6})?";
 
     /**
      * Path of the processed version of {@code filename} in {@code processedDir}
@@ -32,7 +34,7 @@ public final class TimestampedFiles {
         int dot = filename.lastIndexOf('.');
         String name = dot > 0 ? filename.substring(0, dot) : filename;
         String extension = dot > 0 ? filename.substring(dot) : "";
-        Pattern file = Pattern.compile(Pattern.quote(name) + TIME + Pattern.quote(extension));
+        Pattern file = Pattern.compile(Pattern.quote(name) + TIME + HASH + Pattern.quote(extension));
         return findFirst(processedDir, file, Files::isRegularFile, filename)
                 .orElse(processedDir.resolve("missing").resolve(filename));
     }

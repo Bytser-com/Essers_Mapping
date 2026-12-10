@@ -205,7 +205,10 @@ public class InterfacePoller implements SmartLifecycle {
             nextDelay = nextDelayMs(outcome);
         } catch (Exception ex) {
             metrics.recordPollError();
-            LOGGER.warn("event=poll_cycle_failed reason=\"{}\"", FailureReasons.sanitizeLogValue(ex.getMessage()));
+            // The cause says what really failed on SFTP (the message only says which scan failed)
+            LOGGER.warn("event=poll_cycle_failed reason=\"{}\" cause=\"{}\"",
+                    FailureReasons.sanitizeLogValue(ex.getMessage()),
+                    FailureReasons.sanitizeLogValue(deepestCause(ex)));
             nextDelay = computeIdleDelayMs();
         }
 
@@ -586,5 +589,14 @@ public class InterfacePoller implements SmartLifecycle {
         if (future != null) {
             future.cancel(false);
         }
+    }
+
+    // "SftpException: Failure" for the innermost cause of a failure
+    private static String deepestCause(Throwable failure) {
+        Throwable current = failure;
+        for (int depth = 0; current.getCause() != null && depth < 10; depth++) {
+            current = current.getCause();
+        }
+        return current.getClass().getSimpleName() + ": " + current.getMessage();
     }
 }

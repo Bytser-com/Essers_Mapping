@@ -287,9 +287,11 @@ class RuntimeConversionPipelineIT {
         assertThat(singleChildText(singleChild(replica, "E1BPOBDLVHDR"), "DELIV_NUMB")).isEqualTo("0080077777");
         assertDirectoryEmpty(runtimeServer.home.resolve("processing/nouryon/inbound"));
 
-        // Drop a second order with the exact same filename and verify collision-free preservation
+        // Drop a second order with the exact same filename and verify collision-free preservation.
+        // It is a new upload (other upload time), so it is kept next to the first one; only a second
+        // delivery of the same upload (same name, upload time and content) is skipped as a duplicate.
         Files.writeString(incomingOrder, validMultiLineDelvry03Xml(), StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(incomingOrder, FileTime.from(readyTimestamp));
+        Files.setLastModifiedTime(incomingOrder, FileTime.from(readyTimestamp.minusSeconds(1)));
 
         awaitCondition(Duration.ofSeconds(15), () ->
                 harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count() >= 2.0);

@@ -55,6 +55,7 @@ import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -411,7 +412,8 @@ class SftpRuntimeInterfaceStorageIT {
                 .orElseThrow();
         String delivered1 = storage.deliverConvertedToProcessed(
                 claim1, "<CONVERTED>first</CONVERTED>".getBytes(StandardCharsets.UTF_8));
-        String firstName = SftpInterfacePathSupport.withLocalTime("order_dup.xml", testClock.instant());
+        String firstName = SftpInterfacePathSupport.deliveryName("order_dup.xml", claim1.uploadedAt(),
+                "<CONVERTED>first</CONVERTED>".getBytes(StandardCharsets.UTF_8));
         assertEquals("/processed/nouryon/inbound/" + firstName, delivered1);
 
         // Second delivery with exact same filename -> must NOT overwrite first file
@@ -425,12 +427,21 @@ class SftpRuntimeInterfaceStorageIT {
                 claim2, "<CONVERTED>second</CONVERTED>".getBytes(StandardCharsets.UTF_8));
         assertTrue(delivered2.startsWith("/processed/nouryon/inbound/order_dup_"));
         assertTrue(delivered2.endsWith(".xml"));
+        assertNotEquals(delivered1, delivered2, "Another upload with the same name must get its own file");
+
+        // Delivering the first upload again (as after a crash before the claim was removed) is skipped
+        String redelivered = storage.deliverConvertedToProcessed(
+                claim1, "<CONVERTED>first</CONVERTED>".getBytes(StandardCharsets.UTF_8));
+        assertEquals(delivered1, redelivered);
 
         Path processedDir = sftpHome.resolve("processed/nouryon/inbound");
         assertEquals("<CONVERTED>first</CONVERTED>",
                 Files.readString(processedDir.resolve(firstName), StandardCharsets.UTF_8));
         assertEquals("<CONVERTED>second</CONVERTED>",
                 Files.readString(sftpHome.resolve(delivered2.substring(1)), StandardCharsets.UTF_8));
+        try (var files = Files.list(processedDir)) {
+            assertEquals(2, files.count(), "Two uploads give exactly two results, also after a re-delivery");
+        }
         assertFalse(Files.exists(sftpHome.resolve("processing/nouryon/inbound")),
                 "Claims and temp files are removed, and then the empty processing folder itself");
     }
@@ -453,7 +464,8 @@ class SftpRuntimeInterfaceStorageIT {
                 claimed, "<SHP_DATED/>".getBytes(StandardCharsets.UTF_8));
 
         String today = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(testClock.instant());
-        String datedName = SftpInterfacePathSupport.withLocalTime("dated.xml", testClock.instant());
+        String datedName = SftpInterfacePathSupport.deliveryName(
+                "dated.xml", claimed.uploadedAt(), "<SHP_DATED/>".getBytes(StandardCharsets.UTF_8));
         assertEquals("/processed/nouryon/outbound/" + today + "/" + datedName, delivered);
         assertEquals("<SHP_DATED/>", Files.readString(
                 sftpHome.resolve("processed/nouryon/outbound/" + today + "/" + datedName), StandardCharsets.UTF_8));
@@ -588,7 +600,9 @@ class SftpRuntimeInterfaceStorageIT {
         String delivered = storage.deliverConvertedToProcessed(
                 claim2, "<CONVERTED>healed</CONVERTED>".getBytes(StandardCharsets.UTF_8));
 
-        String healedName = SftpInterfacePathSupport.withLocalTime("healed.xml", testClock.instant());
+        // No upload time on this claim, so the current (test) time is used
+        String healedName = SftpInterfacePathSupport.deliveryName(
+                "healed.xml", testClock.instant(), "<CONVERTED>healed</CONVERTED>".getBytes(StandardCharsets.UTF_8));
         assertEquals("/processed/nouryon/inbound/" + healedName, delivered);
         assertFalse(Files.exists(processingDir), "processing/ is recreated for the delivery and removed again once empty");
         assertEquals("<CONVERTED>healed</CONVERTED>", Files.readString(
