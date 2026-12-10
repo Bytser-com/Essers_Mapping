@@ -30,6 +30,14 @@ const VERSION_DETAIL = {
     ],
 }
 
+// The package as the backend returns it after v1 became the active version (user story 317)
+const ACTIVATED_PACKAGE = {
+    ...PACKAGES[1],
+    activeVersion: 'v1',
+    activeUpdatedAt: '2026-11-20T22:00:00',
+    activeUpdatedBy: 'analist_test',
+}
+
 describe('mappingPackageStore', () => {
     beforeEach(() => {
         useMappingPackageStore.setState({
@@ -39,6 +47,7 @@ describe('mappingPackageStore', () => {
             versionDetail: null,
             versionDetailLoading: false,
             versionDetailError: null,
+            activateError: null,
         })
         vi.clearAllMocks()
     })
@@ -283,23 +292,150 @@ describe('mappingPackageStore', () => {
     it('setActivePackage calls service and updates active package in memory', async () => {
         // Arrange
         useMappingPackageStore.setState({ packages: [...PACKAGES] })
-        const updatedPackage = {
-            ...PACKAGES[1],
-            activeVersion: 'v1',
-            activeUpdatedAt: '2026-11-20T22:00:00Z',
-            activeUpdatedBy: 'analist_test',
-        }
-        setActivePackage.mockResolvedValue(updatedPackage)
+        setActivePackage.mockResolvedValue(ACTIVATED_PACKAGE)
 
         // Act
-        await useMappingPackageStore.getState().setActivePackage('nouryon', 'inbound', 'v1', 'analist_test')
+        const result = await useMappingPackageStore.getState().setActivePackage('nouryon', 'inbound', 'v1', 'analist_test')
 
         // Assert
+        expect(result).toBe(true)
+        expect(setActivePackage).toHaveBeenCalledTimes(1)
         expect(setActivePackage).toHaveBeenCalledWith('nouryon', 'inbound', 'v1', 'analist_test')
         const state = useMappingPackageStore.getState()
         const updated = state.packages.find((p) => p.company === 'nouryon' && p.packageType === 'inbound')
         expect(updated.activeVersion).toBe('v1')
         expect(updated.activeUpdatedBy).toBe('analist_test')
+        expect(state.activateError).toBeNull()
+    })
+
+    it('setActivePackage only replaces the package of the same company and package type', async () => {
+        // Arrange
+        useMappingPackageStore.setState({ packages: [...PACKAGES] })
+        setActivePackage.mockResolvedValue(ACTIVATED_PACKAGE)
+
+        // Act
+        await useMappingPackageStore.getState().setActivePackage('NOURYON', 'Inbound', 'v1', 'analist_test')
+
+        // Assert
+        const packages = useMappingPackageStore.getState().packages
+        expect(packages).toEqual([PACKAGES[0], ACTIVATED_PACKAGE, PACKAGES[2]])
+    })
+
+    it('setActivePackage returns true and leaves packages empty when the overview was not loaded', async () => {
+        // Arrange
+        setActivePackage.mockResolvedValue(ACTIVATED_PACKAGE)
+
+        // Act
+        const result = await useMappingPackageStore.getState().setActivePackage('nouryon', 'inbound', 'v1', 'analist_test')
+
+        // Assert
+        expect(result).toBe(true)
+        expect(useMappingPackageStore.getState().packages).toBeNull()
+    })
+
+    it('setActivePackage loads the open version again when that version is activated', async () => {
+        // Arrange
+        useMappingPackageStore.setState({ versionDetail: VERSION_DETAIL })
+        setActivePackage.mockResolvedValue({ ...ACTIVATED_PACKAGE, activeVersion: 'v3' })
+        fetchVersionChanges.mockResolvedValue({ ...VERSION_DETAIL, isActive: true })
+
+        // Act
+        const result = await useMappingPackageStore.getState().setActivePackage('nouryon', 'inbound', 'v3')
+
+        // Assert
+        expect(result).toBe(true)
+        expect(fetchVersionChanges).toHaveBeenCalledTimes(1)
+        expect(fetchVersionChanges).toHaveBeenCalledWith('nouryon', 'inbound', 'v3')
+        const state = useMappingPackageStore.getState()
+        expect(state.versionDetail).toEqual({ ...VERSION_DETAIL, isActive: true })
+        expect(state.versionDetailLoading).toBe(false)
+    })
+
+    it('setActivePackage does not load the open version again when another version is open', async () => {
+        // Arrange
+        const v2 = { ...VERSION_DETAIL, version: 'v2', previousVersion: 'v1' }
+        useMappingPackageStore.setState({ versionDetail: v2 })
+        setActivePackage.mockResolvedValue({ ...ACTIVATED_PACKAGE, activeVersion: 'v3' })
+
+        // Act
+        const result = await useMappingPackageStore.getState().setActivePackage('nouryon', 'inbound', 'v3')
+
+        // Assert
+        expect(result).toBe(true)
+        expect(fetchVersionChanges).not.toHaveBeenCalled()
+        expect(useMappingPackageStore.getState().versionDetail).toEqual(v2)
+    })
+
+    it('setActivePackage does not load a version when no version is open', async () => {
+        // Arrange
+        setActivePackage.mockResolvedValue({ ...ACTIVATED_PACKAGE, activeVersion: 'v3' })
+
+        // Act
+        await useMappingPackageStore.getState().setActivePackage('nouryon', 'inbound', 'v3')
+
+        // Assert
+        expect(fetchVersionChanges).not.toHaveBeenCalled()
+        expect(useMappingPackageStore.getState().versionDetail).toBeNull()
+    })
+
+    it('setActivePackage returns false, stores activateError and leaves packages unchanged when it fails', async () => {
+        // Arrange
+        useMappingPackageStore.setState({ packages: [...PACKAGES], versionDetail: VERSION_DETAIL })
+        setActivePackage.mockRejectedValue(new Error('Setting active package failed (HTTP 502)'))
+
+        // Act
+        const result = await useMappingPackageStore.getState().setActivePackage('nouryon', 'inbound', 'v3')
+
+        // Assert
+        expect(result).toBe(false)
+        const state = useMappingPackageStore.getState()
+        expect(state.activateError).toBe('Setting active package failed (HTTP 502)')
+        expect(state.packages).toEqual(PACKAGES)
+        expect(state.versionDetail).toEqual(VERSION_DETAIL)
+        expect(fetchVersionChanges).not.toHaveBeenCalled()
+    })
+
+    it('setActivePackage shows a general activateError when the failure is not an Error', async () => {
+        // Arrange
+        setActivePackage.mockRejectedValue('broken')
+
+        // Act
+        const result = await useMappingPackageStore.getState().setActivePackage('nouryon', 'inbound', 'v3')
+
+        // Assert
+        expect(result).toBe(false)
+        expect(useMappingPackageStore.getState().activateError).toBe('Onbekende fout')
+    })
+
+    it('setActivePackage clears the previous activateError when trying again', async () => {
+        // Arrange
+        useMappingPackageStore.setState({ activateError: 'down' })
+        setActivePackage.mockResolvedValue(ACTIVATED_PACKAGE)
+
+        // Act
+        const promise = useMappingPackageStore.getState().setActivePackage('nouryon', 'inbound', 'v1')
+
+        // Assert
+        expect(useMappingPackageStore.getState().activateError).toBeNull()
+
+        expect(await promise).toBe(true)
+        expect(useMappingPackageStore.getState().activateError).toBeNull()
+    })
+
+    it('setActivePackage does not touch the loading state or errors of the overview and the version history', async () => {
+        // Arrange
+        useMappingPackageStore.setState({ packages: PACKAGES, versions: VERSIONS, error: null, versionsError: null })
+        setActivePackage.mockRejectedValue(new Error('down'))
+
+        // Act
+        await useMappingPackageStore.getState().setActivePackage('nouryon', 'inbound', 'v1')
+
+        // Assert
+        const state = useMappingPackageStore.getState()
+        expect(state.versions).toEqual(VERSIONS)
+        expect(state.loading).toBe(false)
+        expect(state.error).toBeNull()
+        expect(state.versionsError).toBeNull()
     })
 
     //----
@@ -356,6 +492,21 @@ describe('mappingPackageStore', () => {
         expect(useMappingPackageStore.getState().versionDetailError).toBeNull()
 
         await promise
+    })
+
+    it('clears a previous activateError', async () => {
+        // Arrange
+        useMappingPackageStore.setState({ activateError: 'HTTP 502' })
+        fetchVersionChanges.mockResolvedValue(VERSION_DETAIL)
+
+        // Act
+        const promise = useMappingPackageStore.getState().fetchVersionDetail('brevalis', 'inbound', 'v3')
+
+        // Assert
+        expect(useMappingPackageStore.getState().activateError).toBeNull()
+
+        await promise
+        expect(useMappingPackageStore.getState().activateError).toBeNull()
     })
 
     it('clears the previous version as soon as another version starts loading', async () => {

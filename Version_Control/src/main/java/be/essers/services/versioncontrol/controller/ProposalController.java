@@ -8,6 +8,7 @@ import be.essers.services.versioncontrol.service.ProposalStorageService;
 import jakarta.validation.Valid;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,12 +22,16 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Locale;
 
 @RestController
-@RequestMapping({"/proposals", "/Proposals"})
+@RequestMapping("/proposals")
 public class ProposalController {
 
     private static final int MAX_LENGTH = 20;
+    private static final String XLSX_MEDIA_TYPE =
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    private static final byte[] XLSX_ZIP_MAGIC = {0x50, 0x4B, 0x03, 0x04};
     private final ProposalStorageService proposalStorageService;
 
     public ProposalController(ProposalStorageService proposalStorageService) {
@@ -126,15 +131,17 @@ public class ProposalController {
             @RequestParam(name = "proposalType", required = false) String proposalType,
             @RequestParam(name = "proposal_type", required = false) String proposalTypeSnake,
             @RequestPart("file") MultipartFile file
-    ) throws IOException, MissingServletRequestParameterException {
+    ) throws IOException, MissingServletRequestParameterException, HttpMediaTypeNotSupportedException {
         validateCompany(company);
         validateVersion(version);
         String effectiveProposalType = resolveProposalType(proposalType, proposalTypeSnake);
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("Uploaded file cannot be empty");
         }
+        byte[] fileBytes = file.getBytes();
+        validateXlsxUpload(fileBytes, file.getOriginalFilename());
         ProposalFileDetailsDto details = proposalStorageService.overwriteProposalFile(
-                company, version, effectiveProposalType, file.getBytes(), file.getOriginalFilename());
+                company, version, effectiveProposalType, fileBytes, file.getOriginalFilename());
         return ResponseEntity.ok(details);
     }
 
@@ -143,12 +150,11 @@ public class ProposalController {
      * PUT /Proposals/file?company=vanroey&version=v3&proposal_type=inbound
      *
      * Overwrites the current Excel proposal on SFTP, updates updated_time / updated_date,
-     * and sets status to "In review" in the metadata file. Supports raw octet-stream / excel binary body.
+     * and sets status to "In review" in the metadata file. Supports raw octet-stream / xlsx binary body.
      */
     @PutMapping(value = "/file", consumes = {
             MediaType.APPLICATION_OCTET_STREAM_VALUE,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "application/vnd.ms-excel"
+            XLSX_MEDIA_TYPE
     })
     public ResponseEntity<ProposalFileDetailsDto> overwriteProposalFileBinary(
             @RequestParam String company,
@@ -156,13 +162,14 @@ public class ProposalController {
             @RequestParam(name = "proposalType", required = false) String proposalType,
             @RequestParam(name = "proposal_type", required = false) String proposalTypeSnake,
             @RequestBody byte[] fileBytes
-    ) throws MissingServletRequestParameterException {
+    ) throws MissingServletRequestParameterException, HttpMediaTypeNotSupportedException {
         validateCompany(company);
         validateVersion(version);
         String effectiveProposalType = resolveProposalType(proposalType, proposalTypeSnake);
         if (fileBytes == null || fileBytes.length == 0) {
             throw new IllegalArgumentException("Uploaded file content cannot be empty");
         }
+        validateXlsxUpload(fileBytes, null);
         ProposalFileDetailsDto details = proposalStorageService.overwriteProposalFile(
                 company, version, effectiveProposalType, fileBytes, null);
         return ResponseEntity.ok(details);
@@ -199,6 +206,29 @@ public class ProposalController {
 
         proposalStorageService.deleteProposal(company, version, effectiveProposalType);
         return ResponseEntity.noContent().build();
+    }
+
+    private void validateXlsxUpload(byte[] fileBytes, String originalFilename)
+            throws HttpMediaTypeNotSupportedException {
+        if (originalFilename != null && !originalFilename.isBlank()
+                && !originalFilename.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
+            throw new HttpMediaTypeNotSupportedException("Only .xlsx files are supported");
+        }
+        if (!hasXlsxZipHeader(fileBytes)) {
+            throw new HttpMediaTypeNotSupportedException("Only .xlsx files are supported");
+        }
+    }
+
+    private boolean hasXlsxZipHeader(byte[] fileBytes) {
+        if (fileBytes == null || fileBytes.length < XLSX_ZIP_MAGIC.length) {
+            return false;
+        }
+        for (int i = 0; i < XLSX_ZIP_MAGIC.length; i++) {
+            if (fileBytes[i] != XLSX_ZIP_MAGIC[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void validateCompany(String company) {

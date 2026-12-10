@@ -557,7 +557,7 @@ describe('ProposalPage actions', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Verwijderen' }))
 
     // Assert
-    expect(screen.getByText(/Are you sure you want to delete this/i)).toBeInTheDocument()
+    expect(screen.getByText(/Ben je zeker dat je dit wilt verwijderen/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Proceed' })).toBeDisabled()
   })
 
@@ -612,12 +612,12 @@ describe('ProposalPage actions', () => {
 
     // Act
     await userEvent.click(screen.getByRole('button', { name: 'Verwijderen' }))
-    expect(screen.getByText(/Are you sure you want to delete this/i)).toBeInTheDocument()
+    expect(screen.getByText(/Ben je zeker dat je dit wilt verwijderen/i)).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Annuleren' }))
 
     // Assert
-    expect(screen.queryByText(/Are you sure you want to delete this/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Ben je zeker dat je dit wilt verwijderen/i)).not.toBeInTheDocument()
   })
 
   it('shows a dash for an invalid upload date', () => {
