@@ -272,6 +272,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 directoryOps.renameIntoEnsuredDirectory(
                         session, claimed.claimedPath(), partitioned ? processedRoot : null,
                         targetDir, processedName);
+                removeEmptyProcessingFolders(session, claimed);
                 return null;
             });
         } catch (Exception ex) {
@@ -325,6 +326,10 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 boolean needsFreshSessionRetry = directoryOps.removeClaimedBestEffort(
                         session, claimed.claimedPath(), destination.get());
                 retryClaimRemoval.set(needsFreshSessionRetry);
+                if (!needsFreshSessionRetry) {
+                    // The claim is gone, so the folder may be empty now (if the claim stays, it is not)
+                    removeEmptyProcessingFolders(session, claimed);
+                }
                 return destination.get();
             });
         } catch (Exception ex) {
@@ -354,6 +359,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 Optional<String> destination = directoryOps.renameIntoEnsuredDirectory(
                         session, claimed.claimedPath(), null, failureDirRef.get(), claimed.filename());
                 destination.ifPresent(dest -> writeErrorNoteBestEffort(session, claimed, reason, dest));
+                removeEmptyProcessingFolders(session, claimed);
                 return null;
             });
         } catch (Exception ex) {
@@ -393,6 +399,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                     }
                     LOGGER.debug("Claimed file {} was already removed", claimed.claimedPath());
                 }
+                removeEmptyProcessingFolders(session, claimed);
                 return null;
             });
         } catch (Exception ex) {
@@ -415,6 +422,13 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             }
         }
         return 8_192;
+    }
+
+    // Removes /processing/<customer>/<type>/ (and the customer folder) once nothing is left in it
+    private void removeEmptyProcessingFolders(Session<SftpClient.DirEntry> session, ClaimedInterface claimed) {
+        directoryOps.removeEmptyFoldersBestEffort(session,
+                stageDir(rootDir, PROCESSING_DIR, claimed.customer(), claimed.messageType()),
+                joinPath(rootDir, PROCESSING_DIR));
     }
 
     private void removeClaimedOnFreshSessionBestEffort(String claimedPath, String deliveredPath) {

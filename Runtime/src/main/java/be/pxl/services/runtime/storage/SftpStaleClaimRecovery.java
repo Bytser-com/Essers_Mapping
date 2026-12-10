@@ -87,18 +87,23 @@ final class SftpStaleClaimRecovery {
             Instant staleCutoff,
             int maxRecoveries
     ) {
+        int recovered;
         try {
             if (session.getClientInstance() instanceof SftpClient sftpClient) {
-                return recoverStaleViaStreamingReadDir(
+                recovered = recoverStaleViaStreamingReadDir(
                         session, sftpClient, processingDir, incomingDir, staleCutoff, maxRecoveries);
+            } else {
+                recovered = recoverStaleFromEntries(
+                        session, directoryOps.listDirectoryEntries(session, processingDir),
+                        processingDir, incomingDir, staleCutoff, maxRecoveries);
             }
-            return recoverStaleFromEntries(
-                    session, directoryOps.listDirectoryEntries(session, processingDir),
-                    processingDir, incomingDir, staleCutoff, maxRecoveries);
         } catch (IOException ex) {
             LOGGER.warn("Skipping stale-claim scan for {} due to SFTP error: {}", processingDir, ex.getMessage());
             return 0;
         }
+        // Also clears empty folders left behind by a crash
+        directoryOps.removeEmptyFoldersBestEffort(session, processingDir, joinPath(rootDir, PROCESSING_DIR));
+        return recovered;
     }
 
     private int recoverStaleViaStreamingReadDir(

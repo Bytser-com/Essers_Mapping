@@ -361,6 +361,38 @@ final class SftpDirectoryOperations {
         }
     }
 
+    /**
+     * Removes {@code dirPath} and then its parents while they are empty, up to (not including)
+     * {@code stageRoot}, e.g. {@code /processing/nouryon/inbound} and {@code /processing/nouryon} but never
+     * {@code /processing}. Stops at the first folder that still has content. Best effort: a pod that claims a
+     * new file into a folder at the same moment simply recreates it (see renameClaimIntoEnsuredDirectory).
+     */
+    void removeEmptyFoldersBestEffort(Session<SftpClient.DirEntry> session, String dirPath, String stageRoot) {
+        String current = dirPath;
+        while (current != null && current.startsWith(stageRoot + "/") && removeIfEmpty(session, current)) {
+            current = parentOf(current);
+        }
+    }
+
+    // Lists first so a folder that still has files is never touched, then removes it
+    private boolean removeIfEmpty(Session<SftpClient.DirEntry> session, String dirPath) {
+        try {
+            for (SftpClient.DirEntry entry : listDirectoryEntries(session, dirPath)) {
+                if (!".".equals(entry.getFilename()) && !"..".equals(entry.getFilename())) {
+                    return false;
+                }
+            }
+            boolean removed = session.rmdir(dirPath);
+            if (removed) {
+                verifiedDirectories.remove(dirPath);
+            }
+            return removed;
+        } catch (IOException | RuntimeException ex) {
+            LOGGER.debug("Kept folder {}: {}", dirPath, ex.getMessage());
+            return false;
+        }
+    }
+
     // The file name itself when it is free, otherwise name_2, name_3, ... (extension kept last)
     private static String firstFreeTarget(Session<SftpClient.DirEntry> session, String targetDir, String filename)
             throws IOException {

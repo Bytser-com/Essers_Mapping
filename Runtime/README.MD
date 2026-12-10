@@ -39,7 +39,7 @@ same `<customer>/<message-type>/` structure underneath:
 ```text
 /
 ├── incoming/<customer>/<message-type>/     # customer drops .xml files here (ignores .tmp/.part/dotfiles)
-├── processing/<customer>/<message-type>/   # atomically claimed: <file>.<epochMs>.<token>.processing
+├── processing/<customer>/<message-type>/   # atomically claimed: <file>.<epochMs>.<token>.processing (removed when empty)
 ├── processed/<customer>/<message-type>/    # converted H. Essers XML as <name>_<date>_<time>.xml
 └── error/<customer>/<message-type>/<name>_<date>_<time>/  # one folder per failed file + its .error.txt
 ```
@@ -56,7 +56,8 @@ on rename instead of refusing it.
 Keeping the stages apart allows SFTP permissions per stage: customers only need write access to
 `incoming/` (and read access to their own `processed/` and `error/`), while `processing/` stays
 internal to the Runtime. The Runtime creates missing `processing/`, `processed/` and `error/` folders
-on first use; `incoming/<customer>/<message-type>/` is created when the customer is onboarded.
+on first use, and removes `processing/<customer>/<message-type>/` (and `processing/<customer>/`) again as
+soon as they are empty, so no empty folders pile up; `incoming/<customer>/<message-type>/` is created when the customer is onboarded.
 
 **Requirement:** claiming relies on an atomic, exclusive SFTP `rename` (as SFTPGo on Linux provides).
 On a Windows/NTFS-backed SFTP server two replicas can claim the same file, which is why the

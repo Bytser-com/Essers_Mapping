@@ -370,9 +370,8 @@ class SftpRuntimeInterfaceStorageIT {
         deleteStorage.moveToProcessed(claimed);
 
         assertFalse(Files.exists(sftpHome.resolve("processed/nouryon/inbound")));
-        try (var procFiles = Files.list(sftpHome.resolve("processing/nouryon/inbound"))) {
-            assertEquals(0L, procFiles.count());
-        }
+        assertFalse(Files.exists(sftpHome.resolve("processing/nouryon")),
+                "Empty processing/<customer>/<type>/ and processing/<customer>/ folders are removed");
     }
 
     @Test
@@ -432,9 +431,8 @@ class SftpRuntimeInterfaceStorageIT {
                 Files.readString(processedDir.resolve(firstName), StandardCharsets.UTF_8));
         assertEquals("<CONVERTED>second</CONVERTED>",
                 Files.readString(sftpHome.resolve(delivered2.substring(1)), StandardCharsets.UTF_8));
-        try (var procFiles = Files.list(sftpHome.resolve("processing/nouryon/inbound"))) {
-            assertEquals(0L, procFiles.count(), "Original claimed files and temp files must all be removed");
-        }
+        assertFalse(Files.exists(sftpHome.resolve("processing/nouryon/inbound")),
+                "Claims and temp files are removed, and then the empty processing folder itself");
     }
 
     @Test
@@ -461,7 +459,8 @@ class SftpRuntimeInterfaceStorageIT {
                 sftpHome.resolve("processed/nouryon/outbound/" + today + "/" + datedName), StandardCharsets.UTF_8));
 
         // Seed stale and fresh .converted.tmp files in processing/ and verify stale recovery cleans only stale temp
-        Path processingDir = sftpHome.resolve("processing/nouryon/outbound");
+        // The delivery above removed the then empty processing/ folder, so create it again for the seed files
+        Path processingDir = Files.createDirectories(sftpHome.resolve("processing/nouryon/outbound"));
         long staleEpoch = testClock.instant().minus(Duration.ofMinutes(10)).toEpochMilli();
         long freshEpoch = testClock.instant().minus(Duration.ofSeconds(10)).toEpochMilli();
         Path staleTemp = processingDir.resolve("crashed.xml." + staleEpoch + ".aaaaaa.converted.tmp");
@@ -484,13 +483,13 @@ class SftpRuntimeInterfaceStorageIT {
         Files.writeString(first, "<order id=\"1\"/>");
         Files.setLastModifiedTime(first, FileTime.from(oldTime));
 
-        // Claim + move first file so processing/ is warmed in verifiedDirectories cache
+        // Claim the first file so processing/ is warmed in verifiedDirectories cache
         IncomingInterface c1 = storage.listReadyIncoming(Duration.ofSeconds(3)).get(0);
         ClaimedInterface claimed1 = storage.tryClaim(c1, "pod-1").orElseThrow();
-        storage.moveToProcessed(claimed1);
 
-        // Externally delete processing/ while verifiedDirectories cache is still warm
+        // Externally delete processing/ (with that claim) while verifiedDirectories cache is still warm
         Path processingDir = sftpHome.resolve("processing/nouryon/outbound");
+        Files.delete(sftpHome.resolve(claimed1.claimedPath().substring(1)));
         Files.delete(processingDir);
         assertFalse(Files.exists(processingDir));
 
@@ -560,9 +559,8 @@ class SftpRuntimeInterfaceStorageIT {
         }
         assertEquals(expectedPayloads, actualPayloads,
                 "All concurrent converted XML payloads must be preserved without overwriting");
-        try (var remainingProcessing = Files.list(processingDir)) {
-            assertEquals(0L, remainingProcessing.count(), "All original claims and temp files must be cleaned up");
-        }
+        assertFalse(Files.exists(processingDir),
+                "All original claims and temp files are cleaned up, and then the empty processing folder itself");
     }
 
     @Test
@@ -575,12 +573,13 @@ class SftpRuntimeInterfaceStorageIT {
         Files.writeString(first, "<RAW>warm</RAW>", StandardCharsets.UTF_8);
         Files.setLastModifiedTime(first, FileTime.from(oldTime));
 
+        // Claiming warms processing/ in the verifiedDirectories cache
         ClaimedInterface claim1 = storage.tryClaim(storage.listReadyIncoming(Duration.ofSeconds(3)).get(0), "pod-1")
                 .orElseThrow();
-        storage.deliverConvertedToProcessed(claim1, "<CONVERTED>warm</CONVERTED>".getBytes(StandardCharsets.UTF_8));
 
-        // Externally remove processing/ while verifiedDirectories cache is warm
+        // Externally remove processing/ (with that claim) while verifiedDirectories cache is warm
         Path processingDir = sftpHome.resolve("processing/nouryon/inbound");
+        Files.delete(sftpHome.resolve(claim1.claimedPath().substring(1)));
         Files.delete(processingDir);
         assertFalse(Files.exists(processingDir));
 
@@ -591,7 +590,7 @@ class SftpRuntimeInterfaceStorageIT {
 
         String healedName = SftpInterfacePathSupport.withLocalTime("healed.xml", testClock.instant());
         assertEquals("/processed/nouryon/inbound/" + healedName, delivered);
-        assertTrue(Files.exists(processingDir));
+        assertFalse(Files.exists(processingDir), "processing/ is recreated for the delivery and removed again once empty");
         assertEquals("<CONVERTED>healed</CONVERTED>", Files.readString(
                 sftpHome.resolve("processed/nouryon/inbound/" + healedName), StandardCharsets.UTF_8));
     }
