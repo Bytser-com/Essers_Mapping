@@ -23,7 +23,7 @@ import java.io.IOException;
 import java.util.List;
 
 @RestController
-@RequestMapping({"/proposals", "/Proposals"})
+@RequestMapping("/proposals")
 public class ProposalController {
 
     private static final int MAX_LENGTH = 20;
