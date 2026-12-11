@@ -125,11 +125,37 @@ def test_a_path_with_backslashes_cannot_leave_the_upload_folder(client, incoming
     assert not (incoming.parent / 'evil.xml').exists()
 
 
-def test_a_file_that_is_not_xml_is_refused(client, incoming, store):
-    response = upload(client, ('files', ('order.json', b'{"a": 1}', 'application/json')))
+def test_a_file_of_another_type_is_refused(client, incoming, store):
+    response = upload(client, ('files', ('order.pdf', b'%PDF-1.7', 'application/pdf')))
 
     assert response.status_code == 400
-    assert response.json()['detail'] == 'Upload mislukt: dit is geen XML-bestand.'
+    assert response.json()['detail'] == 'Upload mislukt: dit is geen XML-, JSON- of EDI-bestand.'
+    assert_nothing_stored(incoming, store)
+
+
+@pytest.mark.parametrize(('name', 'content'), [
+    ('order.json', b'{"order": {"id": 1, "lines": [{"sku": "A"}]}}'),
+    ('order_edifact.edi', b"UNA:+.? 'UNB+UNOC:3+SENDER+ESSERS+261211:1200+1'UNH+1+ORDERS:D:96A:UN'"),
+    ('order_x12.EDI', b'ISA*00*          *00*          *ZZ*SENDER         *ZZ*ESSERS         *261211*1200*U*00401*000000001*0*P*>~'),
+])
+def test_json_and_edi_files_are_accepted(client, incoming, name, content):
+    response = upload(client, ('files', (name, content, 'application/octet-stream')))
+
+    assert response.status_code == 201
+    [folder] = list(incoming.iterdir())
+    assert (folder / name).read_bytes() == content
+
+
+@pytest.mark.parametrize(('name', 'content', 'message'), [
+    ('order.json', b'{"order": ', 'geen geldig JSON-bestand'),
+    ('order.edi', b'<root>not edi</root>', 'geen geldig EDI-bestand (EDIFACT of X12)'),
+    ('order.edi', b'UNB\x00\x01binary', 'geen geldig EDI-bestand (EDIFACT of X12)'),
+])
+def test_json_and_edi_files_with_wrong_content_are_refused(client, incoming, store, name, content, message):
+    response = upload(client, ('files', (name, content, 'application/octet-stream')))
+
+    assert response.status_code == 400
+    assert response.json()['detail'] == f'Upload mislukt: "{name}" is {message}.'
     assert_nothing_stored(incoming, store)
 
 

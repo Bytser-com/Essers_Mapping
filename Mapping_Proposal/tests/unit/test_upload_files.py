@@ -67,12 +67,23 @@ def test_empty_reserved_and_control_character_names_are_invalid(name):
         checked_file_names([name], XML_ONLY)
 
 
-def test_other_file_types_can_be_allowed_later_without_changing_the_checks():
+def test_several_file_types_give_one_clear_message():
     limits = UploadLimits(5, 1024, 4096, ('.xml', '.json', '.edi'))
 
     assert checked_file_names(['a.xml', 'b.json', 'c.EDI'], limits) == ['a.xml', 'b.json', 'c.EDI']
-    with pytest.raises(UploadRejected, match='geen XML/JSON/EDI-bestand'):
+    with pytest.raises(UploadRejected, match='geen XML-, JSON- of EDI-bestand'):
         checked_file_names(['d.pdf'], limits)
+
+
+def test_xml_json_and_edi_are_allowed_by_default(monkeypatch):
+    monkeypatch.delenv('UPLOAD_ALLOWED_EXTENSIONS', raising=False)
+
+    assert config.upload_allowed_extensions() == ('.xml', '.json', '.edi')
+
+
+def test_a_single_allowed_type_gives_a_short_message():
+    with pytest.raises(UploadRejected, match='^Upload mislukt: dit is geen XML-bestand.$'):
+        checked_file_names(['a.json'], XML_ONLY)
 
 
 def test_limits_come_from_the_environment(monkeypatch):
@@ -93,4 +104,4 @@ def test_invalid_or_missing_settings_fall_back_to_the_defaults(monkeypatch):
     assert config.upload_max_files() == 50
     assert config.upload_max_file_bytes() == 25 * 1024 * 1024
     assert config.upload_max_total_bytes() == 45 * 1024 * 1024
-    assert config.upload_allowed_extensions() == ('.xml',)
+    assert config.upload_allowed_extensions() == ('.xml', '.json', '.edi')
