@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 from scripts.config import incoming_dir
-from services.incoming_watcher import FAILED_DIR, PROCESSING_SUFFIX, PROPOSAL_REF, RETRY_STATE
+from services.incoming_watcher import FAILED_DIR, PROPOSAL_REF, RETRY_STATE, RETRY_SUFFIX, upload_base_name
 from services.proposals import AiStatus, ProposalRef, ProposalStatus, ProposalStore
 
 logger = logging.getLogger(__name__)
@@ -63,7 +63,7 @@ def retry_failed_proposals(
             (folder / RETRY_STATE).unlink(missing_ok=True)
 
             # Move folder back to incoming
-            target_name = folder.name.removesuffix(PROCESSING_SUFFIX)
+            target_name = upload_base_name(folder.name)
             target = incoming / target_name
             counter = 1
             while target.exists():
@@ -92,9 +92,10 @@ def retry_failed_proposals(
                 'status': 're-queued',
             })
 
-    # 2. Check incoming directory for *.processing folders with expired/exhausted retry state
+    # 2. Uploads waiting for a retry (*.retry): make them due now. Folders that a worker is handling
+    #    (*.processing) are left alone; when their worker stopped, another worker takes them over.
     if incoming.is_dir():
-        for folder in sorted(incoming.glob('*' + PROCESSING_SUFFIX)):
+        for folder in sorted(incoming.glob('*' + RETRY_SUFFIX)):
             if not folder.is_dir():
                 continue
 

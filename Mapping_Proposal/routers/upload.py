@@ -36,6 +36,7 @@ from scripts.config import incoming_dir
 from services.incoming_watcher import PROPOSAL_REF, UPLOAD_MARKER
 from services.metrics import metrics
 from services.proposals import AiStatus, ProposalStatus, ProposalStore, customer_folder_name
+from services.reuse_claims import claim_failed_version
 from services.storage import proposal_storage
 
 logger = logging.getLogger(__name__)
@@ -97,7 +98,9 @@ async def upload_xml(
     # First create the proposal metadata document on the SFTP storage.
     # If the SFTP server is unreachable or fails, return an error code instead of 200/201.
     try:
-        ref = store.create_proposal(customer, proposal_type=prop_type)
+        # Only one upload may reuse the version of a failed proposal, also across replicas
+        ref = store.create_proposal(customer, proposal_type=prop_type,
+                                    reuse_guard=lambda key: claim_failed_version(key, incoming_dir()))
     except Exception as error:
         metrics.record_upload('error')
         logger.error('Failed to create proposal metadata on SFTP for %r: %s', customer, error)
