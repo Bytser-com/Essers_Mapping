@@ -400,6 +400,14 @@ The frontend refreshes the list every 2 seconds while a proposal is "Bezig" and 
 
 The Home page sends the customer name, proposal type and all chosen XML files in one request (`customer_name` + `proposal_type` + `files`, multipart). `routers/upload.py` stores them together in a new folder in the source folder (`data/source/<YYYYMMDD-HHMMSS>_<customer>_<random>/`) and writes `upload.json` last, so the watcher below starts the AI. The `proposal_type` parameter is case-insensitive, normalized to lowercase, and stored on the SFTP server in lowercase (e.g. `/Proposals/<customer>/<version>/<proposal_type>/`).
 
+Checks before anything is stored (`services/upload_files.py`, user story 292):
+
+- Only the allowed file types are accepted (`UPLOAD_ALLOWED_EXTENSIONS`, now `.xml`; JSON and EDI follow with user story 278), and an XML file must be well-formed.
+- Limits per upload: `UPLOAD_MAX_FILES` (default 50), `UPLOAD_MAX_FILE_BYTES` (default 25 MiB) and `UPLOAD_MAX_TOTAL_BYTES` (default 45 MiB, below the 50 MB of the frontend proxy and the ingress). A file that is too large gives HTTP 413.
+- File names: only the last part of the name is kept; empty, hidden, reserved or too long names, names with characters such as `<>:"|?*`, and the same name twice (upper or lower case) are refused.
+- The files are copied to disk in chunks of 64 KiB, first into a hidden folder in the source folder (the watcher skips it). Only when all checks pass and the proposal exists on SFTP is that folder renamed to the upload folder. A rejected or half-failed upload leaves nothing behind.
+- Every refusal gives HTTP 400 or 413 with a message that starts with `Upload mislukt:`; the frontend shows it on the Home page.
+
 ### Automatic AI start for uploads
 
 While the API runs (`uvicorn api:app`), a watcher checks the source folder (`data/source/`) every second and starts the AI for every complete upload, without any command. Agreement with the upload story:
