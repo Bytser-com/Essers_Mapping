@@ -304,10 +304,11 @@ def test_tc_288_12_uploads_left_after_an_unexpected_error_get_a_retry(tmp_path, 
     except RuntimeError:
         pass
 
-    # Nothing stays claimed by a worker that is not working on it
+    # Nothing stays claimed by a worker that is not working on it: the upload it started gets a
+    # retry, the other one was never claimed and is still free
     assert watcher.heartbeats.owned() == []
     assert _running(incoming) == []
-    assert sorted(p.name for p in incoming.glob('*.retry')) == ['upload-1.retry', 'upload-2.retry']
+    assert sorted(p.name for p in incoming.iterdir()) == ['upload-1.retry', 'upload-2']
     monkeypatch.undo()
     assert IncomingWatcher(incoming, store, run=ai).run_once() == 2
     assert ai.calls == Counter({'upload-1': 1, 'upload-2': 1})
@@ -484,3 +485,60 @@ def test_tc_288_18_a_handled_upload_is_removed_also_when_windows_holds_a_file_fo
     assert list(incoming.iterdir()) == []
     # Even while the files could not be deleted yet, they never looked like an upload to handle
     assert all(Path(path).name.startswith('.done-') for path in attempts)
+
+
+def test_tc_288_19_a_worker_whose_ai_hangs_keeps_no_other_upload_waiting(tmp_path):
+    incoming = tmp_path / 'incoming'
+    store = ProposalStore(tmp_path / 'storage')
+    for n in range(1, 4):
+        _upload(incoming, f'upload-{n}', f'Klant {n}')
+    hanging_ai = FakeAi(tmp_path)
+    release = threading.Event()
+    hanging_ai.during_run = lambda source_dir: release.wait(10)  # e.g. a Gemini call that does not return
+    hanging = IncomingWatcher(incoming, store, run=hanging_ai)
+    thread = threading.Thread(target=hanging.run_once)
+    thread.start()
+    while not hanging_ai.calls:
+        time.sleep(0.01)
+
+    # The hanging worker holds only the upload it is working on, so another replica takes the rest
+    assert len(hanging.heartbeats.owned()) == 1
+    other_ai = FakeAi(tmp_path)
+    assert IncomingWatcher(incoming, store, run=other_ai).run_once() == 2
+
+    release.set()
+    thread.join(timeout=10)
+    assert hanging_ai.calls + other_ai.calls == Counter({'upload-1': 1, 'upload-2': 1, 'upload-3': 1})
+    assert {p.status for p in store.list_proposals()} == {ProposalStatus.READY_FOR_REVIEW}
+    assert list(incoming.iterdir()) == []
+
+
+def test_tc_288_20_renames_are_tried_again_while_windows_holds_a_file(tmp_path, monkeypatch):
+    """Windows refuses a rename for a moment while another worker reads a file in the folder."""
+    import os
+
+    from services import incoming_watcher
+
+    incoming = tmp_path / 'incoming'
+    store = ProposalStore(tmp_path / 'storage')
+    for n in range(1, 3):
+        _upload(incoming, f'upload-{n}', f'Klant {n}')
+    real_rename = os.rename
+    refusals = Counter()
+
+    def rename_while_a_file_is_open(source, target):
+        key = Path(source).name
+        if refusals[key] < 2:  # every rename is refused twice first
+            refusals[key] += 1
+            raise PermissionError(13, 'The process cannot access the file', str(source))
+        real_rename(source, target)
+
+    monkeypatch.setattr(incoming_watcher.os, 'rename', rename_while_a_file_is_open)
+    monkeypatch.setattr(incoming_watcher, '_LOCK_WAIT_SECONDS', 0)
+    ai = FakeAi(tmp_path)
+
+    assert IncomingWatcher(incoming, store, run=ai).run_once() == 2
+
+    assert ai.calls == Counter({'upload-1': 1, 'upload-2': 1})
+    assert {p.status for p in store.list_proposals()} == {ProposalStatus.READY_FOR_REVIEW}
+    assert list(incoming.iterdir()) == []

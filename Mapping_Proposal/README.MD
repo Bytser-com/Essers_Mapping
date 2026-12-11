@@ -423,6 +423,7 @@ data/source/<upload-id>/           one new folder per upload (INCOMING_DIR overr
 | `<upload-id>.<token>.processing` | owned by the worker that claimed it (new token per claim) |
 | `<upload-id>.retry` | waiting for a retry; any worker may claim it when it is due |
 
+- A worker claims only the upload it starts now, not the whole queue: replicas share a burst of uploads, and a worker whose AI call hangs keeps no other upload waiting. New uploads still get their row on Home at once.
 - The owner writes `worker_heartbeat.json` into its uploads every `UPLOAD_HEARTBEAT_SECONDS`. Another worker never starts an upload whose heartbeat still changes.
 - A worker that sees the heartbeat of a `.processing` folder unchanged for `UPLOAD_STALE_SECONDS` (measured with its own clock, so the clocks of the pods do not matter) assumes the owner crashed or restarted, takes the upload over and resumes it from its checkpoints. That counts as an attempt (`AI_RETRY_MAX_ATTEMPTS`), so an upload that keeps crashing a worker ends in `failed/`.
 - Checkpoints are found again after a new claim: the pipeline identifies upload files by upload id and file name, not by the folder name.

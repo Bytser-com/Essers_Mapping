@@ -46,8 +46,12 @@ def claim_failed_version(key: str, root: Path | None = None) -> bool:
 def _prune(claims: Path) -> None:
     cutoff = time.time() - KEEP_SECONDS
     try:
-        for entry in claims.iterdir():
+        entries = list(claims.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        try:
             if entry.stat().st_mtime < cutoff:
                 os.rmdir(entry)
-    except OSError:
-        pass
+        except OSError:
+            continue  # e.g. removed by another replica at the same moment

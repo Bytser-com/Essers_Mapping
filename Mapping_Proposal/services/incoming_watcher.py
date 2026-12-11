@@ -127,6 +127,7 @@ class _Heartbeats:
     def release(self, folder: Path) -> None:
         with self._lock:
             self._folders.pop(folder, None)
+            self._lost.discard(folder)
 
     def owns(self, folder: Path) -> bool:
         with self._lock:
@@ -198,35 +199,60 @@ class IncomingWatcher:
     # -- One pass ------------------------------------------------------------------
 
     def run_once(self) -> int:
-        """Handle the queue: register every complete upload, then let the AI handle them one
-        by one (oldest first). Uploads that arrive meanwhile get their row on Home right away
-        and join the end of the queue. Returns the number of uploads handled."""
-        # Check previously interrupted uploads BEFORE claiming new ones, to avoid
-        # enqueueing each newly claimed .processing folder twice.
+        """Handle uploads one by one until none is left: first uploads of a stopped worker, then
+        retries that are due, then new uploads (oldest first). Returns the number handled.
+
+        A worker claims only the upload it starts right now, not the whole queue: with several
+        replicas they share a burst of uploads, and a worker whose AI call hangs keeps no other
+        upload waiting (story IT2627T06-288). The row on Home already exists: POST /upload
+        creates the proposal before the files are stored."""
+        started = time.time()
         try:
-            queue = self.take_over_stale()
-            queue.extend(self.ready_retries())
-            queue.extend(self.register_new_uploads())
             handled = 0
-            while queue:
-                self.process(queue.pop(0))
+            while True:
+                upload = self._next_upload(started)
+                if upload is None:
+                    return handled
+                self.process(upload)
                 handled += 1
-                queue.extend(self.register_new_uploads())
-            return handled
         finally:
             # After an unexpected error, uploads that were claimed but not handled would stay ours
             # (with a heartbeat) without anyone working on them: give them back for a retry
             self._release_unhandled()
+
+    def _next_upload(self, started: float) -> ClaimedUpload | None:
+        # New uploads get their row on Home right away, also while this worker is busy
+        self.announce_new_uploads()
+        claimed = (self.take_over_stale(limit=1)
+                   # a retry planned during this pass waits for the next pass, as before
+                   or self.ready_retries(limit=1, due_before=started)
+                   or self.register_new_uploads(limit=1))
+        return claimed[0] if claimed else None
+
+    def announce_new_uploads(self) -> None:
+        """Register a proposal for every complete upload that has none yet, without keeping it.
+
+        Uploads through POST /upload already have their proposal. Uploads that were put in the
+        folder directly are claimed for a moment, registered and released again, so their row
+        appears at once while only the upload that is started now stays claimed."""
+        for folder in self._ready_upload_folders():
+            if (folder / PROPOSAL_REF).is_file():
+                continue
+            item = self._claim_upload(folder)
+            if item is not None:
+                self._release_to(item.folder, upload_base_name(item.folder.name))
 
     def _release_unhandled(self) -> None:
         for folder in self.heartbeats.owned():
             logger.warning('Upload %s was not handled; it gets a retry.', folder.name)
             self._release_to(folder, upload_base_name(folder.name) + RETRY_SUFFIX)
 
-    def register_new_uploads(self) -> list[ClaimedUpload]:
-        """Claim complete uploads, oldest first, and register proposals."""
+    def register_new_uploads(self, limit: int | None = None) -> list[ClaimedUpload]:
+        """Claim complete uploads, oldest first (at most ``limit``), and register proposals."""
         claimed = []
         for folder in self._ready_upload_folders():
+            if limit is not None and len(claimed) >= limit:
+                break
             item = self._claim_upload(folder)
             if item is not None:
                 claimed.append(item)
@@ -271,7 +297,7 @@ class IncomingWatcher:
         """Atomically take ``folder`` (free upload, or retry that is due); None when another worker was faster."""
         claimed_folder = folder.with_name(_claimed_name(upload_base_name(folder.name)))
         try:
-            os.rename(folder, claimed_folder)
+            _rename(folder, claimed_folder)
         except OSError:
             return None
         self.heartbeats.own(claimed_folder)
@@ -287,8 +313,9 @@ class IncomingWatcher:
         self.heartbeats.release(folder)
         target = folder.with_name(name)
         try:
-            os.rename(folder, target)
+            _rename(folder, target)
         except OSError as error:
+            # Left as .processing without heartbeat: another worker takes it over later
             logger.warning('Cannot release upload %s: %s', folder.name, error)
             return None
         return target
@@ -335,11 +362,13 @@ class IncomingWatcher:
             generate_proposal(upload.ref, settings, upload.folder, self.store,
                               self.run, retry_temporary=True)
         except Exception as error:
-            return self._handle_upload_error(upload, error)
+            self._handle_upload_error(upload, error)
+            return False
         if self.heartbeats.lost(upload.folder):
             # Only when this worker stood still longer than UPLOAD_STALE_SECONDS: the new owner finishes it
             logger.warning('Upload %s was taken over while the AI ran; the new owner finishes it.',
                            upload.folder.name)
+            self.heartbeats.release(upload.folder)
             return True
         self.heartbeats.release(upload.folder)
         _remove_folder(upload.folder)
@@ -409,15 +438,19 @@ class IncomingWatcher:
         temp.write_text(json.dumps(data, indent=2), encoding='utf-8')
         os.replace(temp, file)
 
-    def ready_retries(self) -> list[ClaimedUpload]:
-        """Claim the uploads whose retry is due; another worker may claim them first."""
+    def ready_retries(self, limit: int | None = None, due_before: float | None = None) -> list[ClaimedUpload]:
+        """Claim the uploads whose retry is due (at most ``limit``); another worker may claim them first.
+        With ``due_before`` only retries that were due at that time."""
         if not self.incoming.is_dir():
             return []
         ready = []
         for folder in sorted(self.incoming.glob('*' + RETRY_SUFFIX)):
+            if limit is not None and len(ready) >= limit:
+                break
             try:
                 state = self._read_retry_state(folder)
-                if float(state.get('next_retry_at', 0)) > time.time():
+                due_at = float(state.get('next_retry_at', 0))
+                if due_at > time.time() or (due_before is not None and due_at >= due_before):
                     continue
             except FileNotFoundError:
                 continue  # another worker claimed it just now
@@ -454,8 +487,9 @@ class IncomingWatcher:
             return None
         return ClaimedUpload(folder, ref)
 
-    def take_over_stale(self) -> list[ClaimedUpload]:
-        """Take over the uploads of a worker that stopped (crash, restart), and count it as an attempt."""
+    def take_over_stale(self, limit: int | None = None) -> list[ClaimedUpload]:
+        """Take over the uploads of a worker that stopped (crash, restart), at most ``limit``, and count
+        it as an attempt. Every .processing folder is still observed, also when the limit is reached."""
         if not self.incoming.is_dir():
             return []
         now = self.clock()
@@ -472,6 +506,8 @@ class IncomingWatcher:
                 self._observed[folder.name] = (beat, now)
                 continue
             if now - seen[1] < stale_after or _read_heartbeat(folder) != beat:
+                continue
+            if limit is not None and len(taken) >= limit:
                 continue
             legacy = not beat and folder.name == upload_base_name(folder.name) + PROCESSING_SUFFIX
             claimed = self._claim(folder)
@@ -597,14 +633,22 @@ def _remove_folder(folder: Path) -> None:
     logger.warning('Could not delete upload folder %s yet; it is removed at the next start.', target.name)
 
 
-def _move_folder(folder: Path, destination: Path) -> None:
+def _rename(source: Path, target: Path) -> None:
+    """os.rename, tried again while Windows reports a file in the folder as in use."""
     for _ in range(_LOCK_RETRIES - 1):
         try:
-            os.rename(folder, destination)
+            os.rename(source, target)
             return
         except PermissionError:
             time.sleep(_LOCK_WAIT_SECONDS)
-    shutil.move(str(folder), str(destination))
+    os.rename(source, target)
+
+
+def _move_folder(folder: Path, destination: Path) -> None:
+    try:
+        _rename(folder, destination)
+    except PermissionError:
+        shutil.move(str(folder), str(destination))
 
 
 def _read_heartbeat(folder: Path) -> str:

@@ -87,7 +87,8 @@ def main() -> None:
             if name == names[-1] and not crashed.is_set():
                 crashed.set()
                 say(f'worker {name}: *** CRASH *** (hangs, no heartbeat any more)')
-                watchers[name].heartbeats.release(settings.source_dir)  # its heartbeat stops
+                for owned in watchers[name].heartbeats.owned():           # a crashed pod: all its
+                    watchers[name].heartbeats.release(owned)               # heartbeats stop
                 threading.Event().wait()                                  # and it never comes back
             time.sleep(AI_SECONDS)
             workbook = root / f'{upload}.xlsx'
