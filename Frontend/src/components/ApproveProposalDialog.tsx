@@ -47,7 +47,7 @@ export default function ApproveProposalDialog({
         </h2>
 
         {override ? (
-          <div className="flex flex-col gap-1 rounded-small border border-red/40 bg-[#fee2e2] px-3.5 py-2.5 text-[13px] text-anthracite">
+          <div className="flex flex-col gap-1 rounded-small border border-red/40 bg-red-light px-3.5 py-2.5 text-[13px] text-anthracite">
             <span className="font-semibold text-red">De AI-controle heeft dit voorstel afgekeurd.</span>
             <span>
               Ben je zeker dat je het na eigen controle toch wil goedkeuren? Het voorstel wordt zonder nieuwe

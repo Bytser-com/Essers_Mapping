@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useProposalStore } from "../stores/proposalStore";
+import { buildApprovalMessage, useProposalStore } from "../stores/proposalStore";
 import iconUpload from "../assets/home/icon-upload.svg";
 import iconError from "../assets/home/icon-error.svg";
 import iconSuccess from "../assets/home/icon-success.svg";
@@ -154,6 +154,8 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const uploadProposal = useProposalStore((state) => state.uploadProposal);
   const deleteProposal = useProposalStore((state) => state.deleteProposal);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const approveMenuRef = useRef<HTMLDivElement>(null);
+  const [isApproveMenuOpen, setIsApproveMenuOpen] = useState(false);
   const [showUploadDialog, setShowUploadDialog] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -165,32 +167,12 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
     proposal?.versie,
     onApprove,
     (success, override) => {
-      if (success) {
-        void navigate("/", {
-          state: {
-            approvalMessage: {
-              type: "success",
-              title: override ? "Voorstel goedgekeurd na overschrijving." : "Voorstel goedgekeurd.",
-              message: override
-                ? "De AI-controle is overschreven en het voorstel is geconverteerd naar een Mapping Package."
-                : "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
-            },
-          },
-        });
-      } else {
-        const errorMsg =
-          useProposalStore.getState().actionError ||
-          "Er is een probleem opgetreden bij het goedkeuren van het voorstel.";
-        void navigate("/", {
-          state: {
-            approvalMessage: {
-              type: "error",
-              title: override ? "Overschrijven mislukt." : "Goedkeuren mislukt.",
-              message: errorMsg,
-            },
-          },
-        });
-      }
+      const approvalMessage = buildApprovalMessage(
+        success,
+        override,
+        success ? null : useProposalStore.getState().actionError,
+      );
+      void navigate("/", { state: { approvalMessage } });
     }
   );
   const actionError = useProposalStore((state) => state.actionError);
@@ -198,6 +180,26 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const [searchTerm, setSearchTerm] = useState("");
   const [filterMissingOnly, setFilterMissingOnly] = useState(false);
   const [uploadSucceeded, setUploadSucceeded] = useState(false);
+
+  useEffect(() => {
+    if (!isApproveMenuOpen) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setIsApproveMenuOpen(false);
+      }
+    }
+    function handlePointerDown(e: MouseEvent) {
+      if (approveMenuRef.current && !approveMenuRef.current.contains(e.target as Node)) {
+        setIsApproveMenuOpen(false);
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handlePointerDown);
+    };
+  }, [isApproveMenuOpen]);
 
   useEffect(() => {
     if (company) {
@@ -388,7 +390,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
           <button type="button" className="btn" onClick={() => { onUpload?.(); setShowUploadDialog(true); }}>
             Aangepaste Excel uploaden
           </button>
-          <div className="flex">
+          <div ref={approveMenuRef} className="relative flex">
             <button
               type="button"
               className={`btn btn--primary ${isContentRejected ? "rounded-r-none" : ""}`}
@@ -402,27 +404,32 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
               <>
                 <button
                   type="button"
-                  className="btn btn--primary rounded-l-none border-l border-white/30 px-2"
-                  popoverTarget="approve-menu"
+                  className="btn rounded-l-none border-l-0 px-2.5 text-anthracite"
                   aria-label="Meer opties voor goedkeuren"
+                  aria-expanded={isApproveMenuOpen}
+                  aria-haspopup="menu"
+                  aria-controls="approve-menu"
+                  onClick={() => setIsApproveMenuOpen((prev) => !prev)}
                 >
                   ▾
                 </button>
-                <div
-                  id="approve-menu"
-                  popover="auto"
-                  className="m-0 rounded-medium border border-line-grey bg-white p-1 shadow-lg"
-                >
-                  <button
-                    type="button"
-                    className="w-full rounded-small px-3 py-2 text-left text-sm hover:bg-background"
-                    popoverTarget="approve-menu"
-                    popoverTargetAction="hide"
-                    onClick={() => approveDialog.open(true)}
+                {isApproveMenuOpen && (
+                  <div
+                    id="approve-menu"
+                    className="absolute right-0 top-full z-30 mt-1 min-w-40 rounded-medium border border-line-grey bg-white p-1 shadow-lg"
                   >
-                    Overschrijven
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      className="w-full cursor-pointer rounded-small px-3 py-2 text-left text-sm font-medium text-red hover:bg-red-light/60"
+                      onClick={() => {
+                        setIsApproveMenuOpen(false);
+                        approveDialog.open(true);
+                      }}
+                    >
+                      Overschrijven
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>

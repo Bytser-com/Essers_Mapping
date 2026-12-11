@@ -15,6 +15,27 @@ export type ApprovalMessage = {
   message: string;
 };
 
+export function buildApprovalMessage(
+  success: boolean,
+  override: boolean,
+  errorMsg?: string | null,
+): ApprovalMessage {
+  if (success) {
+    return {
+      type: "success",
+      title: override ? "Voorstel goedgekeurd na overschrijving." : "Voorstel goedgekeurd.",
+      message: override
+        ? "De AI-controle is overschreven en het voorstel is geconverteerd naar een Mapping Package."
+        : "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
+    };
+  }
+  return {
+    type: "error",
+    title: override ? "Overschrijven mislukt." : "Goedkeuren mislukt.",
+    message: errorMsg || "Er is een probleem opgetreden bij het goedkeuren van het voorstel.",
+  };
+}
+
 type ProposalState = {
   proposal: Proposal | null;
   loading: boolean;
@@ -101,31 +122,21 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
     }
   },
 
-    approveProposal: async (company, version, description, override = false) => {
+  approveProposal: async (company, version, description, override = false) => {
     set({ actionError: null });
     try {
       const proposalType = get().proposal?.proposalType ?? "";
       await approveProposal(company, version, proposalType, description, override);
       set({
         proposal: null,
-        approvalMessage: {
-          type: "success",
-          title: override ? "Voorstel goedgekeurd na overschrijving." : "Voorstel goedgekeurd.",
-          message: override
-            ? "De AI-controle is overschreven en het voorstel is geconverteerd naar een Mapping Package."
-            : "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
-        },
+        approvalMessage: buildApprovalMessage(true, override),
       });
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Onbekende fout";
       set({
         actionError: msg,
-        approvalMessage: {
-          type: "error",
-          title: override ? "Overschrijven mislukt." : "Goedkeuren mislukt.",
-          message: msg,
-        },
+        approvalMessage: buildApprovalMessage(false, override, msg),
       });
       return false;
     }

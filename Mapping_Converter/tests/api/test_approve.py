@@ -677,7 +677,7 @@ def test_override_twice_returns_409(client, proposals_root, no_review, monkeypat
 
 
 def test_failed_conversion_on_override_returns_502(client, proposals_root, no_review, monkeypatch):
-    """A technical error is never skipped by an override."""
+    """A technical error is never skipped by an override; status stays RETURNED so retry still requires override."""
     meta_file = make_returned_proposal(proposals_root)
 
     def broken(*args, **kwargs):
@@ -688,12 +688,60 @@ def test_failed_conversion_on_override_returns_502(client, proposals_root, no_re
     response = client.post(URL, json={'description': 'Ok', 'override': True})
 
     assert response.status_code == 502
-    assert 'omzetting naar een mapping package is mislukt' in response.json()['detail']
+    detail = response.json()['detail']
+    assert 'AI-controle is overschreven' in detail
+    assert 'omzetting naar een mapping package is mislukt' in detail
+    assert 'geslaagd' not in detail
     meta = json.loads(meta_file.read_text(encoding='utf-8'))
-    assert meta['status'] == 'IN_REVIEW'
+    assert meta['status'] == 'RETURNED'
+    assert meta['review_status'] == 'FAILED'
     assert meta['conversion_status'] == 'FAILED'
     assert meta['ai_review'] == AI_FINDINGS  # original findings stay recognisable
     assert meta['ai_review_overridden'] is True  # and so does the manual override
+
+
+def test_retry_after_failed_override_conversion_requires_override_and_logs_warning(
+    client, proposals_root, no_review, monkeypatch, caplog
+):
+    meta_file = make_returned_proposal(proposals_root)
+
+    def broken(*args, **kwargs):
+        raise OSError('Packages storage not reachable')
+
+    monkeypatch.setattr('services.packages.convert_excel_to_package', broken)
+    assert client.post(URL, json={'description': 'Ok', 'override': True}).status_code == 502
+
+    # Normal approval is still rejected because the proposal stayed RETURNED
+    assert client.post(URL, json={'description': 'Ok'}).status_code == 409
+
+    # Retrying with override succeeds, skips AI review, and logs WARNING
+    monkeypatch.setattr(
+        'services.packages.convert_excel_to_package',
+        lambda *args, **kwargs: (None, 'nouryon/v1/inbound/MPackage.json'),
+    )
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger='routers.approve')
+    retry = client.post(URL, json={'description': 'Tweede poging', 'override': True})
+
+    assert retry.status_code == 200
+    assert retry.json()['overridden'] is True
+    assert not meta_file.exists()
+    assert no_review == []
+    assert any(
+        r.name == 'routers.approve' and r.levelno == logging.WARNING and 'override' in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_unexpected_error_on_override_returns_502_and_keeps_returned(client, proposals_root, no_review, monkeypatch):
+    meta_file = make_returned_proposal(proposals_root)
+    monkeypatch.setattr(approve_router, 'trigger_ai_review', lambda *args, **kwargs: None)
+
+    response = client.post(URL, json={'description': 'Ok', 'override': True})
+
+    assert response.status_code == 502
+    assert 'omzetting na overschrijving kon niet worden voltooid' in response.json()['detail']
+    assert meta_file.exists()
 
 
 def test_override_is_logged_as_warning_without_sensitive_content(client, proposals_root, no_review,
