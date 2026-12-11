@@ -23,7 +23,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from scripts.errors import ProposalConflictError, ProposalNotFoundError, StorageError
+from scripts.errors import MappingConversionError, ProposalConflictError, ProposalNotFoundError, StorageError
 from services.approval import approve_proposal
 from services.metrics import metrics
 from services.proposal_files import (
@@ -105,12 +105,11 @@ def _convert_and_remove_proposal(
     company: str,
     version: str,
     proposal_type: str,
-) -> bool:
+) -> tuple[bool, str | None, bool]:
     """Convert an accepted proposal to a mapping package and remove the proposal.
 
-    Returns False when the conversion fails: the proposal then goes back to the analyst
-    (IN_REVIEW) with conversion_status FAILED, so they see which step went wrong and can
-    approve it again.
+    Returns ``(succeeded, error_message, is_validation_error)``. When conversion fails,
+    the proposal returns to ``IN_REVIEW`` with ``conversion_status`` ``FAILED``.
     """
     from services.packages import DEFAULT_USER, convert_excel_to_package, format_semver, set_active_version
     from services.proposal_files import delete_proposal_after_conversion, find_proposal
@@ -139,6 +138,7 @@ def _convert_and_remove_proposal(
         # The new version becomes the active version of the customer for this type
         set_active_version(pkg_storage, company, version, proposal_type, updated_by=user_created)
     except Exception as exc:
+        is_validation_error = isinstance(exc, MappingConversionError)
         logger.warning(
             "Conversion of %s/%s/%s failed: %s", company, version, proposal_type, exc
         )
@@ -154,7 +154,7 @@ def _convert_and_remove_proposal(
                 CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
             },
         )
-        return False
+        return False, str(exc), is_validation_error
 
     logger.info(
         "Proposal %s/%s/%s converted and saved to package: %s",
@@ -187,7 +187,7 @@ def _convert_and_remove_proposal(
                 CONVERSION_STATUS_FIELD: StepStatus.SUCCEEDED.value,
             },
         )
-    return True
+    return True, None, False
 
 
 def trigger_ai_review(
@@ -275,12 +275,15 @@ def trigger_ai_review(
                     CONVERSION_STATUS_FIELD: StepStatus.RUNNING.value,
                 },
             )
-            if not _convert_and_remove_proposal(
+            converted, conv_error, is_validation_error = _convert_and_remove_proposal(
                 storage, pkg_storage, contents, company, version, proposal_type
-            ):
+            )
+            if not converted:
                 review_result = {
                     **review_result,
                     CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
+                    "conversion_error": conv_error,
+                    "conversion_validation_error": is_validation_error,
                 }
             else:
                 review_result = {
@@ -536,6 +539,11 @@ def approve(
         )
 
     if review_result.get(CONVERSION_STATUS_FIELD) == StepStatus.FAILED:
+        if review_result.get("conversion_validation_error"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Ongeldige mappingregels in het Excel-voorstel: {review_result.get('conversion_error', '')}",
+            )
         raise HTTPException(
             status_code=502,
             detail="De AI-controle is geslaagd, maar de omzetting naar een mapping package is mislukt. "

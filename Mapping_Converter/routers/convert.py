@@ -13,7 +13,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
-from scripts.errors import StorageError
+from scripts.errors import MappingConversionError, StorageError
 from scripts.models import MappingPackage, SavePackageResponse
 from services.excel_converter import parse_mapping_excel
 from services.metrics import metrics
@@ -100,6 +100,10 @@ def _parse_upload(filename: str | None, content: bytes) -> MappingPackage:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Uploaded file is empty.')
     try:
         return parse_mapping_excel(content)
+    except MappingConversionError as error:
+        metrics.record_conversion('invalid')
+        logger.warning('Invalid mapping rules in uploaded Excel workbook: %s', error)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
     except Exception as error:  # openpyxl raises many different errors for unreadable files
         metrics.record_conversion('invalid')
         logger.exception('Parsing an uploaded Excel workbook failed')

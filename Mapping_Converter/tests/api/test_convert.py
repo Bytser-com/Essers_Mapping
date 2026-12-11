@@ -105,3 +105,28 @@ def test_convert_routes_are_not_exposed(path):
 def test_packages_storage_dependency(monkeypatch):
     monkeypatch.setenv('SFTP_SHARED_HOST', '')
     assert isinstance(convert_router.get_packages_storage(), LocalStorage)
+
+
+def test_convert_surfaces_mapping_conversion_error_details(storage):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'Mapping Proposal'
+    ws.append(['IDENTIFICATION', 'SOURCE', '', '', 'TARGET', '', '', 'PROPOSED MAPPING LOGIC', ''])
+    ws.append([
+        'Mapping ID',
+        'Source parent path', 'Source segment name', 'Source field name',
+        'Target parent path', 'Target segment name', 'Target field name',
+        'Proposed rule type', 'Transformation logic',
+    ])
+    ws.append([
+        'MP-009', '/DELVRY03/IDOC', 'E1EDL20', 'INCO2_L',
+        '/SHP_OBDLV_SAVE_REPLICA05/IDOC', 'E1BPOBDLVHDR', 'INCOTERMS2',
+        'FALLBACK', 'Use INCO2_L if filled, else INCO2',
+    ])
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    with pytest.raises(HTTPException) as error:
+        convert(storage, content=buf.getvalue())
+    assert error.value.status_code == 400
+    assert 'Row 3 (MP-009)' in error.value.detail
