@@ -13,6 +13,8 @@ configMapGenerator:
       - TZ=Europe/Brussels
       - LOG_LEVEL=INFO
       # AI & LLM Service Configuration (Mapping_Proposal & Mapping_Converter)
+      - AI_PROVIDER=gemini
+      - AI_TIMEOUT_MS=120000
       - GEMINI_MODEL=gemini-3.5-flash-lite
       - GEMINI_REVIEW_MODEL=gemini-3.5-flash-lite
       - GEMINI_TIMEOUT_MS=120000

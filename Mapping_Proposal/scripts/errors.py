@@ -1,42 +1,37 @@
-"""Exceptions for the mapping tool.
-
-The pipeline raises these instead of calling ``SystemExit``, so the same code can be
-used from the command line and (later) from an API without stopping the process.
-"""
+"""User-facing errors shared by Mapping Proposal and all AI providers."""
 from __future__ import annotations
-
-# Hierarchy:
-#   MappingError            -> catch this one to handle every expected tool error
-#   ├── ConfigError         -> fix .env or the command-line options
-#   ├── InputDataError      -> fix the files in data/
-#   ├── StorageError        -> SFTP server unreachable or a file could not be stored
-#   └── GeminiError         -> problem on Gemini's side
-#       └── QuotaExceededError -> wait and rerun the same command (resumes)
 
 
 class MappingError(Exception):
-    """Base class for every expected, user-facing error of the mapping tool."""
+    """Base class for expected pipeline errors."""
 
 
 class ConfigError(MappingError):
-    """Missing or invalid configuration, for example no Gemini API key."""
+    """Invalid settings or missing credentials."""
 
 
 class InputDataError(MappingError):
-    """Problems with the XML input folders or files."""
+    """Invalid or missing input files."""
 
 
 class StorageError(MappingError):
-    """The shared storage (SFTP server) could not be reached or a file could not be stored."""
+    """Shared storage is unreachable or failed."""
 
 
-class GeminiError(MappingError):
-    """Gemini could not produce a response. ``code`` holds the HTTP status if known."""
+class AIProviderError(MappingError):
+    """Normalized provider error; the pipeline never receives SDK exceptions."""
 
-    def __init__(self, message: str, code: int | str | None = None):
+    def __init__(self, message: str, code: int | str | None = None,
+                 retryable: bool | None = None, retry_after: float | None = None):
         super().__init__(message)
         self.code = code
+        self.retryable = retryable
+        self.retry_after = retry_after
 
 
-class QuotaExceededError(GeminiError):
-    """Gemini rate limit (429) or overload (503). Completed batches are kept."""
+class QuotaExceededError(AIProviderError):
+    """An API rate-limit or quota error (per-minute and per-day differ)."""
+
+
+# Backward-compatible import for existing callers/tests; new code uses AIProviderError.
+GeminiError = AIProviderError

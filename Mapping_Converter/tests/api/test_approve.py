@@ -1,5 +1,6 @@
 import io
 import json
+import logging
 
 import openpyxl
 import pytest
@@ -72,6 +73,38 @@ def test_empty_description_is_optional_and_returns_200(client, proposals_root, d
     response = client.post(URL, json={'description': description})
     assert response.status_code == 200
     assert response.json()['status'] == 'ACCEPTED'
+
+
+def test_approval_description_ends_up_in_the_mapping_package(client, proposals_root, tmp_path, monkeypatch):
+    """TC-187-01: after a passed AI review the package keeps the approval description."""
+    monkeypatch.setattr('scripts.pipeline.run_review', lambda contents: {
+        'decision': 'ACCEPTED',
+        'summary': 'All mappings look consistent',
+        'findings': [],
+    })
+    write_metadata(proposals_root)
+
+    response = client.post(URL, json={'description': 'Eerste versie voor Nouryon'})
+
+    assert response.status_code == 200
+    package = json.loads((tmp_path / 'packages' / 'nouryon' / 'v1' / 'inbound' / 'MPackage.json').read_text(encoding='utf-8'))
+    assert package['meta']['description'] == 'Eerste versie voor Nouryon'
+
+
+def test_converted_version_becomes_the_active_version(client, proposals_root, tmp_path, monkeypatch):
+    """TC-187-01: after a passed AI review the new version is the active version of the customer."""
+    monkeypatch.setattr('scripts.pipeline.run_review', lambda contents: {
+        'decision': 'ACCEPTED',
+        'summary': 'All mappings look consistent',
+        'findings': [],
+    })
+    write_metadata(proposals_root)
+
+    response = client.post(URL, json={'description': 'Eerste versie voor Nouryon'})
+
+    assert response.status_code == 200
+    active = json.loads((tmp_path / 'packages' / 'nouryon' / 'active.json').read_text(encoding='utf-8'))
+    assert active['inbound']['version'] == 'v1'
 
 
 def test_approve_rejected_returns_422(client, proposals_root, monkeypatch):
@@ -538,3 +571,162 @@ def test_approving_again_after_a_failed_conversion_skips_the_ai_review(client, p
     assert response.status_code == 200
     assert response.json()['conversion_status'] == 'SUCCEEDED'
     assert not meta_file.exists()
+
+
+# --- Story IT2627T06-318: override an AI rejection ---------------------------
+
+AI_FINDINGS = {'decision': 'REJECTED', 'summary': 'Tegenstrijdige mappings gevonden',
+               'findings': ['INCOTERMS1 twee keer gemapt']}
+SECRET_DESCRIPTION = 'Klant bevestigde dubbele INCOTERMS per mail'
+
+
+def make_returned_proposal(root):
+    """A proposal the AI rejected on content: status RETURNED with the AI findings."""
+    folder = root / 'nouryon' / 'v1' / 'inbound'
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'proposal.xlsx').write_bytes(make_proposal_workbook())
+    meta_file = folder / 'proposal.json'
+    meta_file.write_text(json.dumps({
+        'customer': 'nouryon', 'version': 'v1', 'proposal_type': 'inbound',
+        'status': 'RETURNED', 'filename': 'proposal.xlsx', 'ai_status': 'FAILED',
+        'ai_review': AI_FINDINGS, 'review_status': 'FAILED', 'conversion_status': 'NOT_RUN',
+    }), encoding='utf-8')
+    return meta_file
+
+
+@pytest.fixture
+def no_review(monkeypatch):
+    calls = []
+
+    def review(contents):
+        calls.append(contents)
+        raise AssertionError('the AI review must not run on an override')
+
+    monkeypatch.setattr('scripts.pipeline.run_review', review)
+    return calls
+
+
+@pytest.fixture
+def conversions(monkeypatch):
+    calls = []
+
+    def convert(pkg_storage, contents, company, version, proposal_type, **kwargs):
+        calls.append((company, version, proposal_type))
+        return None, 'nouryon/v1/inbound/MPackage.json'
+
+    monkeypatch.setattr('services.packages.convert_excel_to_package', convert)
+    return calls
+
+
+def test_override_returns_200_and_converts_once(client, proposals_root, no_review, conversions):
+    meta_file = make_returned_proposal(proposals_root)
+
+    response = client.post(URL, json={'description': 'Bewust afgeweken', 'override': True})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body['overridden'] is True
+    assert body['status'] == 'ACCEPTED'
+    assert body['conversion_status'] == 'SUCCEEDED'
+    assert body['approval_description'] == 'Bewust afgeweken'
+    assert no_review == []  # run_review not called
+    assert conversions == [('nouryon', 'v1', 'inbound')]  # converted exactly once
+    assert not meta_file.exists()  # stored as a package, proposal removed
+
+
+def test_normal_approval_is_not_overridden(client, proposals_root, monkeypatch):
+    monkeypatch.setattr('scripts.pipeline.run_review', accepted_review)
+    write_metadata(proposals_root)
+
+    body = client.post(URL, json={'description': 'Ok'}).json()
+
+    assert body['overridden'] is False
+
+
+@pytest.mark.parametrize('status', ['IN_REVIEW', 'READY_FOR_REVIEW'])
+def test_override_on_a_proposal_that_is_not_returned_returns_409(client, proposals_root, no_review,
+                                                                conversions, status):
+    write_metadata(proposals_root, status=status)
+
+    response = client.post(URL, json={'description': 'Ok', 'override': True})
+
+    assert response.status_code == 409
+    assert 'afgekeurd' in response.json()['detail']
+    assert conversions == []
+
+
+def test_returned_proposal_without_override_returns_409(client, proposals_root, no_review, conversions):
+    make_returned_proposal(proposals_root)
+
+    response = client.post(URL, json={'description': 'Ok'})
+
+    assert response.status_code == 409
+    assert conversions == []
+
+
+def test_override_twice_returns_409(client, proposals_root, no_review, monkeypatch):
+    meta_file = make_returned_proposal(proposals_root)
+    meta = json.loads(meta_file.read_text(encoding='utf-8'))
+    meta['status'] = 'AI_CHECKING_REVIEW'
+    meta_file.write_text(json.dumps(meta), encoding='utf-8')
+
+    response = client.post(URL, json={'description': 'Ok', 'override': True})
+
+    assert response.status_code == 409
+    assert 'AI-controle is al bezig' in response.json()['detail']
+
+
+def test_failed_conversion_on_override_returns_502(client, proposals_root, no_review, monkeypatch):
+    """A technical error is never skipped by an override."""
+    meta_file = make_returned_proposal(proposals_root)
+
+    def broken(*args, **kwargs):
+        raise OSError('Packages storage not reachable')
+
+    monkeypatch.setattr('services.packages.convert_excel_to_package', broken)
+
+    response = client.post(URL, json={'description': 'Ok', 'override': True})
+
+    assert response.status_code == 502
+    assert 'omzetting naar een mapping package is mislukt' in response.json()['detail']
+    meta = json.loads(meta_file.read_text(encoding='utf-8'))
+    assert meta['status'] == 'IN_REVIEW'
+    assert meta['conversion_status'] == 'FAILED'
+    assert meta['ai_review'] == AI_FINDINGS  # original findings stay recognisable
+    assert meta['ai_review_overridden'] is True  # and so does the manual override
+
+
+def test_override_is_logged_as_warning_without_sensitive_content(client, proposals_root, no_review,
+                                                                 conversions, caplog):
+    make_returned_proposal(proposals_root)
+    caplog.set_level(logging.INFO, logger='routers.approve')
+
+    client.post(URL, json={'description': SECRET_DESCRIPTION, 'override': True})
+
+    overrides = [r for r in caplog.records
+                 if r.name == 'routers.approve' and r.levelno == logging.WARNING and 'override' in r.getMessage()]
+    assert len(overrides) == 1
+    message = overrides[0].getMessage()
+    for part in ('nouryon', 'v1', 'inbound'):
+        assert part in message
+    for record in caplog.records:
+        text = record.getMessage()
+        assert SECRET_DESCRIPTION not in text
+        assert AI_FINDINGS['summary'] not in text
+        assert AI_FINDINGS['findings'][0] not in text
+
+
+def test_normal_approval_is_logged_as_info_without_warning(client, proposals_root, monkeypatch, caplog):
+    monkeypatch.setattr('scripts.pipeline.run_review', accepted_review)
+    write_metadata(proposals_root)
+    caplog.set_level(logging.INFO, logger='routers.approve')
+
+    client.post(URL, json={'description': SECRET_DESCRIPTION})
+
+    approved = [r for r in caplog.records if r.name == 'routers.approve' and 'approved' in r.getMessage()]
+    assert len(approved) == 1
+    assert approved[0].levelno == logging.INFO
+    for part in ('nouryon', 'v1', 'inbound'):
+        assert part in approved[0].getMessage()
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert all(SECRET_DESCRIPTION not in r.getMessage() for r in caplog.records)
