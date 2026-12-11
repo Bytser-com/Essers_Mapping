@@ -34,6 +34,18 @@ describe('proposalStore', () => {
         expect(getProposal).toHaveBeenCalledWith('brunos')
     })
 
+    it('forgets the error of an earlier action when a proposal is opened (bug IT2627T06-339)', async () => {
+        // Arrange: a rejected approval left its message behind
+        useProposalStore.setState({ actionError: 'Het voorstel is afgekeurd door de AI-controle: 4 problemen gevonden.' })
+        getProposal.mockResolvedValue(PROPOSAL)
+
+        // Act
+        await useProposalStore.getState().fetchProposal('brunos')
+
+        // Assert
+        expect(useProposalStore.getState().actionError).toBe(null)
+    })
+
     it('stores the error when fetching fails', async () => {
         // Arrange
         getProposal.mockRejectedValue(new Error('geen mapping gevonden'))
