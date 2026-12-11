@@ -1,98 +1,52 @@
-import { Link, NavLink, matchPath, useLocation, useSearchParams } from 'react-router-dom'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import logoHEssers from '../assets/sidebar/logo-hessers.png'
 import iconHome from '../assets/sidebar/icon-home.svg'
 import iconHomeActive from '../assets/sidebar/icon-home-active.svg'
 import iconVersionControl from '../assets/sidebar/icon-version-control.svg'
 import iconVersionControlActive from '../assets/sidebar/icon-version-control-active.svg'
 import avatar from '../assets/sidebar/avatar.svg'
+import {
+  HOME_PATH,
+  VERSION_CONTROL_PATH,
+  currentLocation,
+  type NavigationLevel,
+  type NavigationSection,
+} from '../services/navigationTree'
 
 type NavItem = {
   label: string
   to: string
+  section: NavigationSection
   icon: string
   activeIcon: string
 }
 
-type TreeLevel = {
-  label: string
-  to: string
-}
-
-const VERSION_CONTROL_PATH = '/version-control'
-// Tree in the sidebar: the first line starts below the Version Control icon. Each next level starts
+// Tree in the sidebar: the first line starts below the icon of the section. Each next level starts
 // on the arrow line of the level above it, so all arrows form one connected path.
 const TREE_FIRST_LINE_X = 18
 const TREE_INDENT = 12
 const TREE_LINE_WIDTH = 18
 const TREE_TEXT_OFFSET = 26
-const PACKAGE_VERSIONS_PATTERN = '/package-versions/:company/:packageType'
-const PACKAGE_VERSION_DETAIL_PATTERN = '/package-versions/:company/:packageType/:version'
 
-// The pathname keeps URL encoding ("Van%20Roey"); a malformed segment is shown as is
-function decodeSegment(segment: string) {
-  try {
-    return decodeURIComponent(segment)
-  } catch {
-    return segment
-  }
-}
-
-// "v4" → "Versie 4"
-function versionLabel(version: string) {
-  return `Versie ${version.replace(/^v/i, '')}`
-}
-
-// Clickable levels below Version Control for the current route: Bedrijf → Type → Versie
-function versionControlTree(pathname: string, customerFilter: string | null): TreeLevel[] {
-  const match =
-    matchPath(PACKAGE_VERSION_DETAIL_PATTERN, pathname) ?? matchPath(PACKAGE_VERSIONS_PATTERN, pathname)
-
-  if (!match) {
-    if (pathname === VERSION_CONTROL_PATH && customerFilter) {
-      return [{ label: customerFilter, to: customerPath(customerFilter) }]
-    }
-    return []
-  }
-
-  const params = match.params as { company?: string; packageType?: string; version?: string }
-  const company = decodeSegment(params.company ?? '')
-  const packageType = decodeSegment(params.packageType ?? '')
-  const version = params.version ? decodeSegment(params.version) : undefined
-  const typePath = `/package-versions/${encodeURIComponent(company)}/${encodeURIComponent(packageType)}`
-  const levels: TreeLevel[] = [
-    { label: company, to: customerPath(company) },
-    { label: packageType, to: typePath },
-  ]
-  if (version) {
-    levels.push({ label: versionLabel(version), to: `${typePath}/${encodeURIComponent(version)}` })
-  }
-  return levels
-}
-
-// Version Control overview filtered on one customer
-function customerPath(company: string) {
-  return `${VERSION_CONTROL_PATH}?klant=${encodeURIComponent(company)}`
-}
-
-function isVersionControlSection(pathname: string) {
-  return pathname === VERSION_CONTROL_PATH || pathname.startsWith('/package-versions/')
+const TREE_LABELS: Record<NavigationSection, string> = {
+  home: 'Huidige locatie in Home',
+  'version-control': 'Huidige locatie in Version Control',
 }
 
 const navItems: NavItem[] = [
-  { label: 'Home', to: '/', icon: iconHome, activeIcon: iconHomeActive },
+  { label: 'Home', to: HOME_PATH, section: 'home', icon: iconHome, activeIcon: iconHomeActive },
   {
     label: 'Version Control',
-    to: '/version-control',
+    to: VERSION_CONTROL_PATH,
+    section: 'version-control',
     icon: iconVersionControl,
     activeIcon: iconVersionControlActive,
   },
 ]
 
 function Sidebar() {
-  const { pathname } = useLocation()
-  const [searchParams] = useSearchParams()
-  const tree = versionControlTree(pathname, searchParams.get('klant'))
-  const currentLevel = tree.length - 1
+  const { pathname, search } = useLocation()
+  const location = currentLocation(pathname, search)
 
   return (
     <aside className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col gap-[6px] bg-[#a50000] px-4 py-5">
@@ -107,8 +61,9 @@ function Sidebar() {
 
       <nav className="flex flex-col gap-[6px]">
         {navItems.map((item) => {
-          const isVersionControl = item.to === VERSION_CONTROL_PATH
-          const inSection = isVersionControl && isVersionControlSection(pathname)
+          const inSection = location.section === item.section
+          const tree: NavigationLevel[] = inSection ? location.levels : []
+          const currentLevel = tree.length - 1
 
           return (
             <div key={item.to} className="flex flex-col gap-[2px]">
@@ -131,8 +86,8 @@ function Sidebar() {
                 )}
               </NavLink>
 
-              {isVersionControl && tree.length > 0 && (
-                <ul aria-label="Huidige locatie in Version Control" className="m-0 flex list-none flex-col gap-[2px] p-0">
+              {tree.length > 0 && (
+                <ul aria-label={TREE_LABELS[item.section]} className="m-0 flex list-none flex-col gap-[2px] p-0">
                   {tree.map((level, index) => {
                     const isCurrent = index === currentLevel
                     // A line down from the level above (its arrow line, or the Version Control item), then an arrow to the right
