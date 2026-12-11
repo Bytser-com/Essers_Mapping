@@ -11,7 +11,7 @@ on:
         type: string
         default: apply
       skip_addons:
-        description: "Skip cluster addons (MetalLB & Longhorn) installation/reconciliation"
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, KEDA, metrics-server, Argo CD)"
         type: boolean
         default: false
 
@@ -23,7 +23,7 @@ on:
         options: [apply, validate, restart]
         default: validate
       skip_addons:
-        description: "Skip cluster addons (MetalLB & Longhorn) installation/reconciliation"
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, KEDA, metrics-server, Argo CD)"
         type: boolean
         default: false
 
@@ -109,7 +109,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
 
       - name: Check Kubernetes manifests exist
         id: manifests
@@ -321,15 +321,18 @@ jobs:
             exit 0
           fi
 
-          if git diff --name-only "${EVENT_BEFORE}" "${GITHUB_SHA}" | grep -qE '^(Kubernetes/cluster-addons/|Kubernetes/overlays/.*/metallb-ippool\.yaml$|\.github/workflows/kubernetes-deploy\.yml$)'; then
+          if [ -n "$(git diff --name-only "${EVENT_BEFORE}" "${GITHUB_SHA}" -- \
+            ':(top)Kubernetes/cluster-addons' \
+            ':(top)Kubernetes/overlays/*/metallb-ippool.yaml' \
+            ':(top).github/workflows/kubernetes-deploy.yml')" ]; then
             echo "Cluster-addon config or chart versions changed: reconciling cluster addons."
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No cluster-addon config or chart version changes detected: skipping addon reconciliation."
+            echo "No cluster-addon config or chart version changes detected: skipping addon reconciliation (run workflow_dispatch with skip_addons=false to force)."
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Reconcile cluster addons (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, cloudflared)
+      - name: Reconcile cluster addons (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, cloudflared, KEDA, metrics-server, Argo CD)
         if: steps.manifests.outputs.exists == 'true' && env.MODE == 'apply' && steps.addons.outputs.run == 'true'
         shell: bash
         run: |

@@ -88,7 +88,8 @@ class ArgoCdConfigTests(unittest.TestCase):
 
         deploy = (ROOT / ".github/workflows/kubernetes-deploy.yml").read_text(encoding="utf-8")
         self.assertIn("steps.addons.outputs.run == 'true'", deploy)
-        self.assertIn("Kubernetes/cluster-addons/", deploy)
+        self.assertIn(":(top)Kubernetes/cluster-addons", deploy)
+        self.assertNotIn('git diff --name-only "${EVENT_BEFORE}" "${GITHUB_SHA}" | grep -qE', deploy)
 
     def test_service_accounts_use_public_ghcr_pulls(self):
         manifests = [
