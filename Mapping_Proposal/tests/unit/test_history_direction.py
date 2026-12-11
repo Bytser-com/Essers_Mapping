@@ -17,6 +17,7 @@ def _pair(root, direction, company, value):
 
 
 def test_selects_only_matching_historical_pairs(tmp_path, monkeypatch):
+    """TC-276-01: only historical pairs of the chosen direction are used."""
     root = tmp_path / 'historical'
     _pair(root, 'inbound', 'in_company', 'IN')
     _pair(root, 'outbound', 'out_company', 'OUT')
@@ -33,6 +34,7 @@ def test_selects_only_matching_historical_pairs(tmp_path, monkeypatch):
 
 
 def test_missing_direction_never_uses_other_direction(tmp_path, monkeypatch):
+    """TC-276-02: a missing direction folder gives an error, no fallback."""
     root = tmp_path / 'historical'
     _pair(root, 'outbound', 'only_outbound', 'OUT')
     source = tmp_path / 'source'
@@ -44,6 +46,7 @@ def test_missing_direction_never_uses_other_direction(tmp_path, monkeypatch):
 
 
 def test_generation_uses_saved_proposal_direction(tmp_path):
+    """TC-276-01: generation uses the direction saved on the proposal."""
     incoming = tmp_path / 'upload'
     incoming.mkdir()
     (incoming / 'input.xml').write_text('<Source />')
@@ -64,6 +67,7 @@ def test_generation_uses_saved_proposal_direction(tmp_path):
 
 
 def test_proposal_type_variants_and_validation():
+    """TC-276-03: proposal types map to inbound/outbound, unknown is rejected."""
     assert MappingSettings(proposal_type='inbound-accept').history_direction == 'inbound'
     assert MappingSettings(proposal_type='outbound-accept').history_direction == 'outbound'
     with pytest.raises(ValueError):

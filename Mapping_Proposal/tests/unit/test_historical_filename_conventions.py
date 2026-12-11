@@ -38,6 +38,7 @@ def test_both_filename_conventions_pair_correctly(
     converted_name: str,
     expected_id: str,
 ) -> None:
+    """TC-276-04: both filename conventions form the correct pair."""
     company = tmp_path / 'historical' / 'company'
     _write_pair(company, original_name, converted_name)
 
@@ -51,6 +52,7 @@ def test_both_filename_conventions_pair_correctly(
 
 
 def test_multiple_numbered_inbound_pairs_stay_distinct(tmp_path: Path) -> None:
+    """TC-276-04: numbered inbound pairs stay separate."""
     company = tmp_path / 'historical' / 'company'
     for number in ('001', '002'):
         _write_pair(
@@ -69,6 +71,7 @@ def test_multiple_numbered_inbound_pairs_stay_distinct(tmp_path: Path) -> None:
 
 
 def test_incomplete_numbered_pair_is_rejected(tmp_path: Path) -> None:
+    """TC-276-04: an incomplete pair is rejected."""
     company = tmp_path / 'historical' / 'company'
     company.mkdir(parents=True)
     (company / 'Company_Inbound_Original_001.xml').write_text(
@@ -80,6 +83,7 @@ def test_incomplete_numbered_pair_is_rejected(tmp_path: Path) -> None:
 
 
 def test_mismatched_numbers_do_not_form_a_pair(tmp_path: Path) -> None:
+    """TC-276-04: files with different numbers do not form a pair."""
     company = tmp_path / 'historical' / 'company'
     _write_pair(
         company,
