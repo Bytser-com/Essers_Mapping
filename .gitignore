@@ -156,3 +156,6 @@ htmlcov/
 # Testbestanden voor de lokale SFTP
 sftp-data/data/
 data/
+
+# Allow Mapping_Proposal to manage its own data exclusions
+!Mapping_Proposal/data/

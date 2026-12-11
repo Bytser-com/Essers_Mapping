@@ -65,8 +65,8 @@ def wait_for_gate(server, token, task_id, project_key, timeout=300):
 
 
 def analysis_report_url(server, token, project, analysis_id):
-    """Select this analysis in Activity; its exact gate JSON is a safe fallback."""
-    exact_gate = f'{server}/api/qualitygates/project_status?{urlencode({"analysisId": analysis_id})}'
+    """Select this analysis in Activity, or open the project's analysis history."""
+    activity = f'{server}/project/activity?{urlencode({"id": project})}'
     try:
         history = get_json(server, token, '/api/project_analyses/search', {'project': project, 'ps': 100}, 15)
         for analysis in history['analyses']:
@@ -79,23 +79,31 @@ def analysis_report_url(server, token, project, analysis_id):
         if isinstance(error, HTTPError):
             error.close()
         # Report navigation must not change the quality-gate result.
-    return exact_gate
+    return activity
+
+
+def issues_report_url(server, project):
+    """The GUI shows file, line and rule details for the latest new-code issues."""
+    return f'{server}/project/issues?{urlencode({"id": project, "inNewCodePeriod": "true"})}'
 
 
 def publish_report_links(server, project, analysis_id, report_url):
     dashboard = f'{server}/dashboard?{urlencode({"id": project})}'
     exact_gate = f'{server}/api/qualitygates/project_status?{urlencode({"analysisId": analysis_id})}'
-    print(f'SonarQube report for this analysis: {report_url}')
+    issues = issues_report_url(server, project)
+    print(f'SonarQube new-code issues (latest analysis): {issues}')
+    print(f'SonarQube analysis history: {report_url}')
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
         with Path(summary).open('a', encoding='utf-8') as output:
             output.write('\n### SonarQube report\n\n'
-                         f'- [This analysis]({report_url})\n'
+                         f'- [New-code issues and affected code (latest analysis)]({issues})\n'
+                         f'- [Analysis history]({report_url})\n'
                          f'- [Exact quality-gate result (JSON)]({exact_gate})\n'
                          f'- [Project dashboard and issues (latest analysis)]({dashboard})\n')
 
 
-def check_gate(payload, report_url=None):
+def check_gate(payload, report_url=None, issues_url=None):
     gate = payload['projectStatus']
     conditions = gate['conditions']
     if not isinstance(conditions, list) or any(
@@ -113,7 +121,10 @@ def check_gate(payload, report_url=None):
     blocking = False
     for condition in failed:
         metric = condition['metricKey']
-        report = f'See this analysis: {report_url}' if report_url else 'See the SonarQube report.'
+        if metric == 'new_violations' and issues_url:
+            report = f'See new-code issues (latest analysis): {issues_url}'
+        else:
+            report = f'See analysis history: {report_url}' if report_url else 'See the SonarQube report.'
         if metric == 'new_coverage':
             if any(not 0 <= float(condition[key]) <= 100 for key in ('actualValue', 'errorThreshold')):
                 raise ValueError('Sonar returned invalid coverage percentages.')
@@ -154,7 +165,7 @@ def main():
         report = Path('test-results/sonarqube-quality-gate.json')
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(json.dumps(payload, indent=2), encoding='utf-8')
-        return check_gate(payload, report_url)
+        return check_gate(payload, report_url, issues_report_url(server, project))
     except HTTPError as error:
         try:
             payload = json.loads(error.read(8192)) if error.fp is not None else {}

@@ -165,7 +165,14 @@ def _prepare(settings: MappingSettings) -> _Inputs:
     if not source_files:
         raise InputDataError(f'No new-customer XML files in {source_dir}.')
     try:
-        pairs = discover_historical_pairs(HISTORICAL_DIR)
+        history_root = HISTORICAL_DIR / settings.history_direction
+        # Small legacy fixture datasets predate the direction folders. Never
+        # fall back when either direction has been configured.
+        if not history_root.is_dir() and not any(
+            (HISTORICAL_DIR / name).is_dir() for name in ('inbound', 'outbound')
+        ):
+            history_root = HISTORICAL_DIR
+        pairs = discover_historical_pairs(history_root)
         converted_files = [pair['converted_file'] for pair in pairs]
         source_fields = parse_xml_files(source_files)
         all_target_fields = parse_xml_files(converted_files)
@@ -276,7 +283,8 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     # Everything that influences the result. Together with the hashes below it
     # forms the job signature: same signature = same job = checkpoints reusable.
     run_settings = {
-        'provider': provider, 'model': model, 'history_pairs_per_company': settings.history_pairs,
+        'provider': provider, 'model': model, 'history_direction': settings.history_direction,
+        'history_pairs_per_company': settings.history_pairs,
         'source_samples': settings.source_samples,
         'max_source_chars': settings.max_source_chars,
         'target_paths': [f['path'] for f in inputs.target_fields],

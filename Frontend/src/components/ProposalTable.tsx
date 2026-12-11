@@ -1,9 +1,9 @@
 import { useInRouterContext, useNavigate } from 'react-router-dom'
+import { useTranslation } from '../i18n'
 import {
-  AI_STATUS_LABELS,
-  STATUS_LABELS,
   formatUploadedAt,
   proposalPath,
+  retryTarget,
   normalizeStatus,
   type AiStatus,
   type Proposal,
@@ -12,6 +12,8 @@ import {
 
 type ProposalTableProps = {
   proposals: Proposal[]
+  onRetry?: (proposal: Proposal) => void
+  retryingIds?: ReadonlySet<string>
 }
 
 // All sizes and colours below come from the Figma file "IT-Project Essers",
@@ -35,9 +37,15 @@ const STATUS_LABEL_STYLE: Record<ProposalStatus, LabelStyle> = {
   RETURNED: 'dotted',
 }
 
-function getStatusLabel(status: ProposalStatus | string): string {
+function getStatusLabel(
+  status: ProposalStatus | string,
+  t: ReturnType<typeof useTranslation>['t'],
+): string {
   const norm = normalizeStatus(status)
-  return STATUS_LABELS[norm] || (typeof status === 'string' && status.trim() ? status : 'Klaar om na te kijken')
+  if (norm in STATUS_LABEL_STYLE) {
+    return t(`statuses.${norm}`)
+  }
+  return typeof status === 'string' && status.trim() ? status : t('statuses.READY_FOR_REVIEW')
 }
 
 function getStatusStyle(status: ProposalStatus | string): LabelStyle {
@@ -75,8 +83,9 @@ function Label({ style, children }: { style: LabelStyle; children: string }) {
 }
 
 function AiStatusCell({ status }: { status: AiStatus | null }) {
+  const { t } = useTranslation()
   if (!status) return <span className="text-[13px] text-[#6b6b73]">—</span>
-  return <Label style={AI_STATUS_LABEL_STYLE[status]}>{AI_STATUS_LABELS[status]}</Label>
+  return <Label style={AI_STATUS_LABEL_STYLE[status]}>{t(`statuses.ai.${status}`)}</Label>
 }
 
 // Figma "Knop": Secundair when enabled, Uitgeschakeld when disabled.
@@ -86,6 +95,7 @@ const OPEN_BUTTON =
 // "Openen" goes to /proposals/<customer>. Inside the app this uses the router (no page
 // reload); without a router (e.g. a component test of Home) it is a normal page load.
 function OpenButton({ proposal }: { proposal: Proposal }) {
+  const { t } = useTranslation()
   const inRouter = useInRouterContext()
   if (inRouter) return <RouterOpenButton proposal={proposal} />
   return (
@@ -94,12 +104,13 @@ function OpenButton({ proposal }: { proposal: Proposal }) {
       onClick={() => window.location.assign(proposalPath(proposal))}
       className={OPEN_BUTTON}
     >
-      Openen
+      {t('common.open')}
     </button>
   )
 }
 
 function RouterOpenButton({ proposal }: { proposal: Proposal }) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   return (
     <button
@@ -107,25 +118,26 @@ function RouterOpenButton({ proposal }: { proposal: Proposal }) {
       onClick={() => navigate(proposalPath(proposal))}
       className={OPEN_BUTTON}
     >
-      Openen
+      {t('common.open')}
     </button>
   )
 }
 
 // Table of proposals (Home page). Only shows data; ProposalOverview loads it.
-function ProposalTable({ proposals }: ProposalTableProps) {
+function ProposalTable({ proposals, onRetry, retryingIds }: Readonly<ProposalTableProps>) {
+  const { t } = useTranslation()
   return (
     <div className="overflow-hidden rounded-[12px] border border-[#e3e3e8] bg-white">
       <table className="w-full table-fixed border-collapse leading-[normal] font-['Inter',sans-serif] text-[13px] text-[#1c1c1f]">
         <thead className="border-b border-[#e3e3e8] bg-[#f4f4f6]">
           <tr>
-            <th className={`${FIRST_CELL} ${HEADER_TEXT}`}>KLANT</th>
-            <th className={`${VERSION_CELL} ${HEADER_TEXT}`}>VERSIE</th>
-            <th className={`${TYPE_CELL} ${HEADER_TEXT}`}>TYPE</th>
-            <th className={`${DATE_CELL} ${HEADER_TEXT}`}>GEÜPLOAD OP</th>
-            <th className={`${STATUS_CELL} ${HEADER_TEXT}`}>STATUS</th>
-            <th className={`${AI_CELL} ${HEADER_TEXT}`}>AI-STATUS</th>
-            <th className={`${ACTION_CELL} ${HEADER_TEXT} text-right`}>ACTIE</th>
+            <th className={`${FIRST_CELL} ${HEADER_TEXT}`}>{t('proposalOverview.colCustomer')}</th>
+            <th className={`${VERSION_CELL} ${HEADER_TEXT}`}>{t('proposalOverview.colVersion')}</th>
+            <th className={`${TYPE_CELL} ${HEADER_TEXT}`}>{t('proposalOverview.colType')}</th>
+            <th className={`${DATE_CELL} ${HEADER_TEXT}`}>{t('proposalOverview.colUploadedAt')}</th>
+            <th className={`${STATUS_CELL} ${HEADER_TEXT}`}>{t('proposalOverview.colStatus')}</th>
+            <th className={`${AI_CELL} ${HEADER_TEXT}`}>{t('proposalOverview.colAiStatus')}</th>
+            <th className={`${ACTION_CELL} ${HEADER_TEXT} text-right`}>{t('proposalOverview.colAction')}</th>
           </tr>
         </thead>
         <tbody>
@@ -140,13 +152,43 @@ function ProposalTable({ proposals }: ProposalTableProps) {
                 {formatUploadedAt(proposal.uploaded_at)}
               </td>
               <td className={`${STATUS_CELL} ${BODY_CELL}`}>
-                <Label style={getStatusStyle(proposal.status)}>{getStatusLabel(proposal.status)}</Label>
+                <Label style={getStatusStyle(proposal.status)}>{getStatusLabel(proposal.status, t)}</Label>
               </td>
               <td className={`${AI_CELL} ${BODY_CELL}`}>
                 <AiStatusCell status={proposal.ai_status} />
               </td>
               <td className={`${ACTION_CELL} ${BODY_CELL}`}>
-                <OpenButton proposal={proposal} />
+                <div className={`retry-split flex justify-end ${onRetry && retryTarget(proposal.status, proposal.ai_status) ? "[&>button:first-child]:rounded-r-none" : ""}`}>
+                  <OpenButton proposal={proposal} />
+                  {onRetry && retryTarget(proposal.status, proposal.ai_status) && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn--primary rounded-l-none border-l border-white/30 px-2"
+                        popoverTarget={`retry-menu-${proposal.id.replace(/[^a-zA-Z0-9-]/g, "-")}`}
+                        disabled={retryingIds?.has(proposal.id) ?? false}
+                        aria-label="Meer opties voor opnieuw proberen"
+                      >
+                        ▾
+                      </button>
+                      <div
+                        id={`retry-menu-${proposal.id.replace(/[^a-zA-Z0-9-]/g, "-")}`}
+                        popover="auto"
+                        className="m-0 rounded-medium border border-line-grey bg-white p-1 shadow-lg"
+                      >
+                        <button
+                          type="button"
+                          className="w-full rounded-small px-3 py-2 text-left text-sm font-semibold hover:bg-background"
+                          popoverTarget={`retry-menu-${proposal.id.replace(/[^a-zA-Z0-9-]/g, "-")}`}
+                          popoverTargetAction="hide"
+                          onClick={() => onRetry(proposal)}
+                        >
+                          Opnieuw proberen
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
               </td>
             </tr>
           ))}

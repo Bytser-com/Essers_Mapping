@@ -262,6 +262,16 @@ def test_returned_proposal_without_override_is_a_conflict(proposals_root, propos
     assert read(path)['status'] == 'RETURNED'
 
 
+@pytest.mark.parametrize('ai_review', [None, {'decision': 'ACCEPTED', 'summary': 'Ok', 'findings': []}])
+def test_override_on_returned_without_rejected_ai_review_is_a_conflict(proposals_root, proposals_storage, ai_review):
+    extra = {'ai_review': ai_review} if ai_review is not None else {}
+    path = write_metadata(proposals_root, status='RETURNED', **extra)
+    with pytest.raises(ProposalConflictError, match='afgekeurd'):
+        approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound', 'Ok', override=True)
+    assert read(path)['status'] == 'RETURNED'
+    assert 'ai_review_overridden' not in read(path)
+
+
 def test_override_while_ai_check_is_running_is_a_conflict(proposals_root, proposals_storage):
     """Double click: the first override already set AI_CHECKING_REVIEW."""
     path = write_metadata(proposals_root, status='RETURNED', ai_review=AI_FINDINGS)

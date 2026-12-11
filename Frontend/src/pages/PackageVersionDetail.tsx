@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useMappingPackageStore } from '../stores/mappingPackageStore'
 import { formatUploadedAt } from '../services/proposalOverviewService'
+import { useTranslation } from '../i18n'
 
 // Column widths 240 / 423 / 423 px with a 12 px gap; the row has 16 px side padding
 // (Figma "09 · Versie bekijken" → "Lijst – wijzigingen"). Each cell's width includes its padding.
@@ -44,10 +45,18 @@ function versionsPath(company: string, packageType: string) {
 }
 
 // "Goedgekeurd door Analist B op 11/10/2026 om 14:32"; parts without data are left out
-function approvedText(createdBy: string | null, createdAt: string | null) {
-    const by = createdBy ? ` door ${createdBy}` : ''
-    const on = createdAt ? ` op ${formatUploadedAt(createdAt).replace(' ', ' om ')}` : ''
-    return by || on ? `Goedgekeurd${by}${on}` : null
+function approvedText(
+    createdBy: string | null,
+    createdAt: string | null,
+    t: ReturnType<typeof useTranslation>['t'],
+    language: 'nl' | 'en',
+) {
+    const by = createdBy ? t('packageVersionDetail.approvedBy', { user: createdBy }) : ''
+    const formattedDate = createdAt
+        ? formatUploadedAt(createdAt).replace(' ', language === 'nl' ? ' om ' : ' at ')
+        : ''
+    const on = formattedDate ? t('packageVersionDetail.approvedOn', { date: formattedDate }) : ''
+    return by || on ? `${t('packageVersionDetail.approvedPrefix')}${by}${on}` : null
 }
 
 // Number of characters two values share at the start and at the end; what is in between differs
@@ -81,6 +90,7 @@ function HighlightedPath({ path, otherPath, highlight }: Readonly<{ path: string
 
 // One version of a mapping package with its changes compared to the previous version (Figma "09 · Versie bekijken")
 export default function PackageVersionDetail() {
+    const { t, language } = useTranslation()
     const { company = '', packageType = '', version = '' } = useParams()
     const detail = useMappingPackageStore((state) => state.versionDetail)
     const loading = useMappingPackageStore((state) => state.versionDetailLoading)
@@ -98,7 +108,7 @@ export default function PackageVersionDetail() {
         }
     }, [company, packageType, version, fetchVersionDetail])
 
-    const approved = detail ? approvedText(detail.createdBy, detail.createdAt) : null
+    const approved = detail ? approvedText(detail.createdBy, detail.createdAt, t, language) : null
     const previousVersion = detail?.previousVersion ?? null
     const isFirstVersion = detail !== null && previousVersion === null
     const hasChanges = (detail?.changes.length ?? 0) > 0
@@ -129,19 +139,19 @@ export default function PackageVersionDetail() {
                         {company}
                     </Link>
                     <span>/</span>
-                    <span>Versie {versionNumber(version)}</span>
+                    <span>{t('packageVersionDetail.versionTitle', { num: versionNumber(version) })}</span>
                 </nav>
 
                 <div className="flex items-center gap-3">
-                    <h1 className="m-0 font-title text-2xl font-bold">Versie {versionNumber(version)}</h1>
-                    {detail?.isActive && <span className="status status--success">Actief</span>}
+                    <h1 className="m-0 font-title text-2xl font-bold">{t('packageVersionDetail.versionTitle', { num: versionNumber(version) })}</h1>
+                    {detail?.isActive && <span className="status status--success">{t('common.active')}</span>}
                     <button
                         type="button"
                         className="btn btn--primary ml-auto"
                         disabled={!detail || detail.isActive || isActivating}
                         onClick={openActivateDialog}
                     >
-                        Activeren
+                        {t('packageVersionDetail.activate')}
                     </button>
                 </div>
 
@@ -150,30 +160,30 @@ export default function PackageVersionDetail() {
 
             {activatedVersion === version && (
                 <output className="rounded-medium border border-line-grey bg-white px-4 py-3.25 text-[13px]">
-                    Versie {versionNumber(version)} is nu de actieve versie.
+                    {t('packageVersionDetail.activatedNotice', { num: versionNumber(version) })}
                 </output>
             )}
 
             {activateError && (
                 <div role="alert" className="rounded-medium border border-red bg-white px-4 py-3.25 text-[13px] text-red">
-                    De versie kon niet geactiveerd worden.
+                    {t('packageVersionDetail.activateError')}
                 </div>
             )}
 
-            {loading && <div className={MESSAGE_BOX}>Versie laden…</div>}
+            {loading && <div className={MESSAGE_BOX}>{t('packageVersionDetail.loading')}</div>}
 
             {error && (
                 <div
                     role="alert"
                     className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-3.25 text-[13px]"
                 >
-                    <span>De versie kon niet geladen worden.</span>
+                    <span>{t('packageVersionDetail.loadError')}</span>
                     <button
                         type="button"
                         className="btn"
                         onClick={() => company && packageType && version && void fetchVersionDetail(company, packageType, version)}
                     >
-                        Opnieuw proberen
+                        {t('common.retry')}
                     </button>
                 </div>
             )}
@@ -181,23 +191,23 @@ export default function PackageVersionDetail() {
             {!loading && !error && detail && (
                 <>
                     <section className="rounded-medium border border-line-grey bg-white px-4 py-3.5">
-                        <p className="m-0 text-xs text-grey">Omschrijving van de wijziging</p>
+                        <p className="m-0 text-xs text-grey">{t('packageVersionDetail.descriptionHeading')}</p>
                         <p className="m-0 mt-1.5 whitespace-normal wrap-break-word text-[13px] text-anthracite">
                             {detail.description || EMPTY}
                         </p>
                     </section>
 
                     {isFirstVersion && (
-                        <div className={MESSAGE_BOX}>Eerste versie, er is geen vorige versie om mee te vergelijken</div>
+                        <div className={MESSAGE_BOX}>{t('packageVersionDetail.firstVersionEmpty')}</div>
                     )}
 
                     {!isFirstVersion && !hasChanges && (
-                        <div className={MESSAGE_BOX}>Geen wijzigingen tegenover versie {versionNumber(previousVersion ?? '')}</div>
+                        <div className={MESSAGE_BOX}>{t('packageVersionDetail.noChanges', { num: versionNumber(previousVersion ?? '') })}</div>
                     )}
 
                     {!isFirstVersion && hasChanges && (
                         <h2 className="m-0 font-title text-base font-bold">
-                            Wijzigingen tegenover versie {versionNumber(previousVersion ?? '')}
+                            {t('packageVersionDetail.changesHeading', { num: versionNumber(previousVersion ?? '') })}
                         </h2>
                     )}
 
@@ -206,9 +216,9 @@ export default function PackageVersionDetail() {
                             <table className="w-full table-fixed border-collapse text-[13px] text-anthracite">
                                 <thead className="border-b border-line-grey bg-background">
                                     <tr>
-                                        <th className={`${MAPPING_CELL} ${HEADER_TEXT}`}>MAPPING</th>
-                                        <th className={`${OLD_VALUE_CELL} ${HEADER_TEXT}`}>OUDE WAARDE (A)</th>
-                                        <th className={`${NEW_VALUE_CELL} ${HEADER_TEXT}`}>NIEUWE WAARDE (B)</th>
+                                        <th className={`${MAPPING_CELL} ${HEADER_TEXT}`}>{t('packageVersionDetail.colMapping')}</th>
+                                        <th className={`${OLD_VALUE_CELL} ${HEADER_TEXT}`}>{t('packageVersionDetail.colOldValue')}</th>
+                                        <th className={`${NEW_VALUE_CELL} ${HEADER_TEXT}`}>{t('packageVersionDetail.colNewValue')}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -246,12 +256,11 @@ export default function PackageVersionDetail() {
                         className="static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white border border-line-grey shadow-lg"
                     >
                         <h2 id="activate-dialog-title" className="m-0 font-title text-xl font-bold text-anthracite">
-                            Versie {versionNumber(version)} activeren
+                            {t('packageVersionDetail.activateDialogTitle', { num: versionNumber(version) })}
                         </h2>
 
                         <p className="m-0 text-sm text-grey">
-                            Ben je zeker dat je versie {versionNumber(version)} de actieve versie wil maken? De huidige actieve versie
-                            wordt vervangen.
+                            {t('packageVersionDetail.activateDialogBody', { num: versionNumber(version) })}
                         </p>
 
                         <div className="flex justify-end gap-2.5">
@@ -261,7 +270,7 @@ export default function PackageVersionDetail() {
                                 onClick={() => setShowActivateDialog(false)}
                                 disabled={isActivating}
                             >
-                                Annuleren
+                                {t('common.cancel')}
                             </button>
                             <button
                                 type="button"
@@ -269,7 +278,7 @@ export default function PackageVersionDetail() {
                                 onClick={() => void handleConfirmActivate()}
                                 disabled={isActivating}
                             >
-                                {isActivating ? 'Activeren…' : 'Activeren'}
+                                {isActivating ? t('packageVersionDetail.activating') : t('packageVersionDetail.activate')}
                             </button>
                         </div>
                     </dialog>

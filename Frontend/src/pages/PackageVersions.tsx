@@ -5,6 +5,7 @@ import { type PackageVersion } from '../services/mappingPackageOverviewService'
 import { formatUploadedAt } from '../services/proposalOverviewService'
 import { filterBySearchQuery } from '../services/searchFilter'
 import { useMappingPackageStore } from '../stores/mappingPackageStore'
+import { useTranslation } from '../i18n'
 
 // Column widths 150 / rest / 200 / 160 / 140 px with a 12 px gap; the row has 16 px side padding
 // (Figma "08 · Versiegeschiedenis" → "Lijst – versies"). Each cell's width includes its padding.
@@ -20,7 +21,7 @@ const BODY_CELL = 'py-[13px] align-middle'
 function getVersionSearchFields(version: PackageVersion): string[] {
   return [
     version.version || '',
-    version.isActive ? 'Actief' : '',
+    version.isActive ? 'Actief Active' : '',
     version.description || '',
     version.createdAt || '',
     version.createdAt ? formatUploadedAt(version.createdAt) : '',
@@ -37,6 +38,7 @@ function versionDetailPath(company: string, packageType: string, version: string
 
 // Version history of one mapping package (Figma "08 · Versiegeschiedenis")
 export default function PackageVersions() {
+  const { t } = useTranslation()
   const { company, packageType } = useParams()
   const [searchTerm, setSearchTerm] = useState('')
   const versions = useMappingPackageStore((state) => state.versions)
@@ -71,16 +73,16 @@ export default function PackageVersions() {
 
         <div className="flex items-center gap-3">
           <h1 className="m-0 font-title text-2xl font-bold">{company}</h1>
-          {activeVersion && <span className="status status--ready">Actief: {activeVersion.version}</span>}
+          {activeVersion && <span className="status status--ready">{t('packageVersions.activeBadge', { version: activeVersion.version })}</span>}
         </div>
 
         <p className="m-0 text-[13px] text-grey">
-          Mapping package · {packageType}
-          {versions && ` · ${versions.length} versies`}
+          {t('packageVersions.metaSubtitle', { type: packageType ?? '' })}
+          {versions && t('packageVersions.metaCount', { count: versions.length })}
         </p>
       </header>
 
-      <h2 className="m-0 font-title text-base font-bold">Versiegeschiedenis</h2>
+      <h2 className="m-0 font-title text-base font-bold">{t('packageVersions.heading')}</h2>
 
       <div role="search">
         <label className="flex w-120 items-center gap-2.5 rounded-small border border-line-grey bg-white px-3.5 py-[11px] focus-within:ring-2 focus-within:ring-anthracite/30">
@@ -90,8 +92,8 @@ export default function PackageVersions() {
             name="versionSearch"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Waar ben je naar op zoek?..."
-            aria-label="Zoek in versies"
+            placeholder={t('packageVersions.searchPlaceholder')}
+            aria-label={t('packageVersions.searchAria')}
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
@@ -102,7 +104,7 @@ export default function PackageVersions() {
 
       {loading && (
         <div className="rounded-medium border border-line-grey bg-white px-4 py-6 text-[13px] text-grey">
-          Versies laden…
+          {t('packageVersions.loading')}
         </div>
       )}
 
@@ -111,20 +113,20 @@ export default function PackageVersions() {
           role="alert"
           className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-3.25 text-[13px]"
         >
-          <span>De versies konden niet geladen worden.</span>
+          <span>{t('packageVersions.loadError')}</span>
           <button
             type="button"
             className="btn"
             onClick={() => company && packageType && void fetchVersions(company, packageType)}
           >
-            Opnieuw proberen
+            {t('common.retry')}
           </button>
         </div>
       )}
 
       {!loading && !error && versions?.length === 0 && (
         <div className="rounded-medium border border-line-grey bg-white px-4 py-6 text-[13px] text-grey">
-          Er zijn nog geen versies voor dit mapping package.
+          {t('packageVersions.empty')}
         </div>
       )}
 
@@ -133,18 +135,18 @@ export default function PackageVersions() {
           <table className="w-full table-fixed border-collapse text-[13px] text-anthracite">
             <thead className="border-b border-line-grey bg-background">
               <tr>
-                <th className={`${VERSION_CELL} ${HEADER_TEXT}`}>VERSIE</th>
-                <th className={`${DESCRIPTION_CELL} ${HEADER_TEXT}`}>OMSCHRIJVING</th>
-                <th className={`${DATE_CELL} ${HEADER_TEXT}`}>GOEDGEKEURD OP</th>
-                <th className={`${BY_CELL} ${HEADER_TEXT}`}>DOOR</th>
-                <th className={`${ACTION_CELL} ${HEADER_TEXT} text-right`}>ACTIE</th>
+                <th className={`${VERSION_CELL} ${HEADER_TEXT}`}>{t('packageVersions.colVersion')}</th>
+                <th className={`${DESCRIPTION_CELL} ${HEADER_TEXT}`}>{t('packageVersions.colDescription')}</th>
+                <th className={`${DATE_CELL} ${HEADER_TEXT}`}>{t('packageVersions.colApprovedAt')}</th>
+                <th className={`${BY_CELL} ${HEADER_TEXT}`}>{t('packageVersions.colBy')}</th>
+                <th className={`${ACTION_CELL} ${HEADER_TEXT} text-right`}>{t('packageVersions.colAction')}</th>
               </tr>
             </thead>
             <tbody>
               {filteredVersions.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-6 text-center text-[13px] text-grey">
-                    Geen versies gevonden die voldoen aan de zoekcriteria.
+                    {t('packageVersions.noMatches')}
                   </td>
                 </tr>
               ) : (
@@ -154,7 +156,7 @@ export default function PackageVersions() {
                       {version.isActive ? (
                         <div className="flex items-center gap-2">
                           <span className="status status--ready">{version.version}</span>
-                          <span className="status status--success">Actief</span>
+                          <span className="status status--success">{t('common.active')}</span>
                         </div>
                       ) : (
                         <span className="font-semibold">{version.version}</span>
@@ -174,7 +176,7 @@ export default function PackageVersions() {
                       className="btn"
                       onClick={() => void navigate(versionDetailPath(company ?? '', packageType ?? '', version.version))}
                     >
-                        Openen
+                        {t('common.open')}
                       </button>
   
                   </td>

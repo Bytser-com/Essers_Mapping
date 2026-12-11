@@ -1,0 +1,59 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000120</AccountNumber>
+    <JournalID>051732</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Lina Janssens | Janssens Solutions</AccountName>
+    <OrderAccount>ORD000120</OrderAccount>
+    <InvoiceAccount>INV000120</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Lina Janssens</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Molenweg 20, Afdeling 1</AccountStreet>
+    <AccountZip>47814</AccountZip>
+    <AccountCity>Lyon</AccountCity>
+    <AccountCountry>FR</AccountCountry>
+    <DeliveryDate>2027-03-22T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2027-03-22T12:00:00</PublishedByAX>
+    <JournalDescription>Inbound 051732 - 1 lines</JournalDescription>
+    <PurchaserName>Lina Janssens</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>KA613008</ItemID>
+    <TransDate>2027-03-22T00:00:00</TransDate>
+    <Qty>9.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>583446</InventTransRefId>
+    <InventTransId>75601615</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-03-23T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#2AF5E3A9D572ABD4</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>45609959</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B1200015617</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Mobiel Connector V2</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2027-03-12T00:00:00</ProdDate>
+    <BatchExpiryDate>2029-05-04T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>
