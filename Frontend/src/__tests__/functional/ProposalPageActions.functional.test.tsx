@@ -369,16 +369,26 @@ describe('ProposalPage actions', () => {
       expect(screen.queryByRole('button', { name: 'Overschrijven' })).not.toBeInTheDocument()
     })
 
-    it('the arrow controls the menu with "Overschrijven"', () => {
+    it('the arrow controls the menu with "Overschrijven" and closes on Escape', async () => {
       // Act
       renderPage()
 
-      // Assert: the arrow opens the popover menu that holds "Overschrijven"
-      const target = arrow()!.getAttribute('popovertarget')
-      expect(target).toBeTruthy()
-      const menu = document.getElementById(target!)!
-      expect(menu).toHaveAttribute('popover')
+      // Assert: closed initially
+      expect(arrow()).toHaveAttribute('aria-controls', 'approve-menu')
+      expect(arrow()).toHaveAttribute('aria-expanded', 'false')
+      expect(document.getElementById('approve-menu')).not.toBeInTheDocument()
+
+      // Open menu
+      await userEvent.click(arrow()!)
+      expect(arrow()).toHaveAttribute('aria-expanded', 'true')
+      const menu = document.getElementById('approve-menu')!
+      expect(menu).toBeInTheDocument()
       expect(within(menu).getByRole('button', { name: 'Overschrijven' })).toBeInTheDocument()
+
+      // Escape closes the menu
+      await userEvent.keyboard('{Escape}')
+      expect(arrow()).toHaveAttribute('aria-expanded', 'false')
+      expect(document.getElementById('approve-menu')).not.toBeInTheDocument()
     })
 
     it('opens the dialog in override mode with a red warning', async () => {

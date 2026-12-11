@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { Proposal } from "../types/proposal";
 import { toStepStatus } from "./stepStatus";
 
@@ -61,10 +62,10 @@ export async function getProposalFileData(company: string, version: string, prop
   const params = new URLSearchParams({ company, version, proposalType });
   const res = await fetch(`${VERSION_CONTROL_API}/proposals/filedata?${params.toString()}`);
   if (res.status === 502 || res.status === 503) {
-    throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
+    throw new Error(t("errors.filesUnavailable", { status: res.status }));
   }
   if (!res.ok) {
-    throw new Error(`geen mapping gevonden (status ${res.status})`);
+    throw new Error(t("errors.noMappingFound", { status: res.status }));
   }
   return res.json();
 }
@@ -129,7 +130,7 @@ export async function getProposal(company: string, version?: string, proposalTyp
       return proposal;
     } catch (err) {
       // Fallback to overview lookup if filedata specifically fails with non-network error
-      if (err instanceof Error && err.message.includes("De bestanden zijn tijdelijk niet bereikbaar")) {
+      if (err instanceof Error && (err.message.includes("De bestanden zijn tijdelijk niet bereikbaar") || err.message.includes("The files are temporarily unavailable"))) {
         throw err;
       }
     }
@@ -141,10 +142,10 @@ export async function getProposal(company: string, version?: string, proposalTyp
     : `${VERSION_CONTROL_API}/proposals?company=${encodeURIComponent(company)}`;
   const res = await fetch(overviewUrl);
   if (res.status === 502 || res.status === 503) {
-    throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
+    throw new Error(t("errors.filesUnavailable", { status: res.status }));
   }
   if (!res.ok) {
-    throw new Error(`geen mapping gevonden (status ${res.status})`);
+    throw new Error(t("errors.noMappingFound", { status: res.status }));
   }
   const data = await res.json();
 
@@ -165,7 +166,7 @@ export async function getProposal(company: string, version?: string, proposalTyp
         (!proposalType || p.proposalType?.toLowerCase() === proposalType.toLowerCase()),
     ) || items[0];
   if (!item) {
-    throw new Error(`geen mapping gevonden (status 404)`);
+    throw new Error(t("errors.noMappingFound", { status: 404 }));
   }
 
   // If item already has mappings (e.g. from mock/overview test), return directly
@@ -225,7 +226,7 @@ export async function getProposal(company: string, version?: string, proposalTyp
     return proposal;
   } catch (err) {
     // If filedata call fails (e.g. backend error or test mock only mocking /proposals), fall back gracefully
-    if (err instanceof Error && err.message.includes("De bestanden zijn tijdelijk niet bereikbaar")) {
+    if (err instanceof Error && (err.message.includes("De bestanden zijn tijdelijk niet bereikbaar") || err.message.includes("The files are temporarily unavailable"))) {
       throw err;
     }
     const versionNum = parseInt(String(item.latestVersion ?? "1").replace(/^v/i, ""), 10) || 1;
@@ -247,7 +248,7 @@ export async function getProposalFile(company: string, version: string, proposal
   const params = new URLSearchParams({ company, version, proposalType });
   const res = await fetch(`${VERSION_CONTROL_API}/proposals/file?${params.toString()}`);
   if (!res.ok) {
-    throw new Error(`Bestand kon niet worden opgehaald (status ${res.status})`);
+    throw new Error(t("errors.fileFetchFailed", { status: res.status }));
   }
   return res.json();
 }
@@ -270,13 +271,13 @@ export async function uploadProposalFile(company: string, version: string, propo
   });
 
   if (res.status === 415) {
-    throw new Error(EXCEL_ONLY_MESSAGE);
+    throw new Error(t("errors.excelOnly"));
   }
   if (res.status === 502 || res.status === 503) {
-    throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
+    throw new Error(t("errors.filesUnavailable", { status: res.status }));
   }
   if (!res.ok) {
-    throw new Error(`Bestand kon niet worden geüpload (status ${res.status})`);
+    throw new Error(t("errors.fileUploadFailed", { status: res.status }));
   }
 }
 
@@ -306,9 +307,9 @@ export async function approveProposal(
     }
     // A 502 can be a failed conversion (story IT2627T06-63): show the converter's message when there is one
     if ((res.status === 502 || res.status === 503) && !errorDetail) {
-      throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
+      throw new Error(t("errors.filesUnavailable", { status: res.status }));
     }
-    throw new Error(errorDetail || `Voorstel kon niet worden goedgekeurd (status ${res.status})`);
+    throw new Error(errorDetail || t("errors.approveFailed", { status: res.status }));
   }
 }
 
@@ -322,7 +323,7 @@ export async function deleteProposal(company: string, version: string, proposalT
   });
 
   if (res.status === 502 || res.status === 503) {
-    throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
+    throw new Error(t("errors.filesUnavailable", { status: res.status }));
   }
 
   if (!res.ok) {
@@ -336,7 +337,7 @@ export async function deleteProposal(company: string, version: string, proposalT
     if (errorDetail) {
       throw new Error(errorDetail);
     }
-    throw new Error(`Voorstel kon niet worden verwijderd (status ${res.status})`);
+    throw new Error(t("errors.deleteFailed", { status: res.status }));
   }
 }
 
