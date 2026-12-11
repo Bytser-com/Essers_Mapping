@@ -76,7 +76,7 @@ def test_several_file_types_give_one_clear_message():
     """TC-292-01: XML, JSON and EDI are accepted, others refused."""
     limits = UploadLimits(5, 1024, 4096, ('.xml', '.json', '.edi'))
 
-    assert checked_file_names(['a.xml', 'b.json', 'c.EDI'], limits) == ['a.xml', 'b.json', 'c.EDI']
+    assert checked_file_names(['a.xml', 'b.json', 'c.EDI'], limits) == ['a.xml', 'b.json', 'c.edi']
     with pytest.raises(UploadRejected, match='geen XML-, JSON- of EDI-bestand'):
         checked_file_names(['d.pdf'], limits)
 
@@ -115,3 +115,17 @@ def test_invalid_or_missing_settings_fall_back_to_the_defaults(monkeypatch):
     assert config.upload_max_file_bytes() == 25 * 1024 * 1024
     assert config.upload_max_total_bytes() == 45 * 1024 * 1024
     assert config.upload_allowed_extensions() == ('.xml', '.json', '.edi')
+
+
+def test_stale_staging_cleanup_without_a_source_folder_does_nothing(tmp_path):
+    """TC-292-06: no source folder yet is not an error."""
+    upload_files.remove_stale_staging(tmp_path / 'missing')
+
+    assert not (tmp_path / 'missing').exists()
+
+
+def test_a_name_is_measured_in_bytes_not_in_characters():
+    """TC-292-03: a name of 100 characters with accents is too long for the file system."""
+    with pytest.raises(UploadRejected, match='is ongeldig'):
+        checked_file_names(['é' * 100 + '.xml'], XML_ONLY)
+    assert checked_file_names(['e' * 100 + '.xml'], XML_ONLY) == ['e' * 100 + '.xml']

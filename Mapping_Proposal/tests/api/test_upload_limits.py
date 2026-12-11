@@ -5,6 +5,8 @@ SFTP storage and no files or staging folders left in the source folder.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -100,7 +102,7 @@ def test_the_same_file_name_twice_is_refused_also_with_other_case(client, incomi
     response = upload(client, xml('Order.xml'), xml('order.XML'))
 
     assert response.status_code == 400
-    assert response.json()['detail'] == 'Upload mislukt: het bestand "order.XML" is meer dan één keer gekozen.'
+    assert response.json()['detail'] == 'Upload mislukt: het bestand "order.xml" is meer dan één keer gekozen.'
     assert_nothing_stored(incoming, store)
 
 
@@ -152,7 +154,8 @@ def test_json_and_edi_files_are_accepted(client, incoming, name, content):
 
     assert response.status_code == 201
     [folder] = list(incoming.iterdir())
-    assert (folder / name).read_bytes() == content
+    stored = name[:-4] + '.edi' if name.endswith('.EDI') else name
+    assert (folder / stored).read_bytes() == content
 
 
 @pytest.mark.parametrize(('name', 'content', 'message'), [
@@ -234,5 +237,53 @@ def test_a_disk_error_while_receiving_the_files_leaves_nothing_behind(client, in
     response = upload(client, xml('first.xml'), xml('second.xml'))
 
     assert response.status_code == 500
-    assert response.json()['detail'] == 'Upload mislukt: No space left on device'
+    assert response.json()['detail'] == 'Upload mislukt: de bestanden konden niet ontvangen worden. Probeer het opnieuw.'
+    assert 'No space' not in response.json()['detail']
     assert_nothing_stored(incoming, store)
+
+
+def test_upper_case_extensions_are_stored_in_lower_case(client, incoming):
+    """TC-292-03: ORDER.XML is stored as ORDER.xml, so the pipeline finds it."""
+    response = upload(client, xml('ORDER.XML'))
+
+    assert response.status_code == 201
+    assert response.json()['files'] == ['ORDER.xml']
+    [folder] = list(incoming.iterdir())
+    assert (folder / 'ORDER.xml').is_file()
+
+
+def test_a_json_only_upload_is_shown_as_failed_and_does_not_block_the_customer(client, incoming, store):
+    """TC-292-06: until story 278, an upload without XML fails instead of staying busy."""
+    from services.incoming_watcher import IncomingWatcher
+    from services.proposals import AiStatus
+
+    assert upload(client, ('files', ('order.json', b'{"a": 1}', 'application/json'))).status_code == 201
+
+    IncomingWatcher(incoming, store, run=lambda settings: None).run_once()
+
+    [proposal] = store.list_proposals()
+    assert proposal.ai_status is AiStatus.FAILED
+    metadata = json.loads((store.root / 'ostavel' / 'v1' / 'inbound' / 'proposal.json').read_text(encoding='utf-8'))
+    assert 'no XML files' in metadata['error']
+    assert upload(client, xml('order.xml')).status_code == 201
+
+
+def test_a_staging_folder_left_by_a_crash_is_removed(client, incoming):
+    """TC-292-06: an old staging folder from a crashed upload is cleaned up by the next upload."""
+    import os
+    import time
+
+    from services.upload_files import STAGING_PREFIX, STALE_STAGING_SECONDS
+
+    left_over = incoming / f'{STAGING_PREFIX}crashed'
+    left_over.mkdir(parents=True)
+    (left_over / 'half.xml').write_bytes(b'<a')
+    old = time.time() - STALE_STAGING_SECONDS - 10
+    os.utime(left_over, (old, old))
+    recent = incoming / f'{STAGING_PREFIX}busy'
+    recent.mkdir()
+
+    assert upload(client, xml('order.xml')).status_code == 201
+
+    assert not left_over.exists()
+    assert recent.exists()
