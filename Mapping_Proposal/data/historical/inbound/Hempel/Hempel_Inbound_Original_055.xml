@@ -1,0 +1,92 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000055</AccountNumber>
+    <JournalID>051667</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Mats Janssens | Janssens Trading</AccountName>
+    <OrderAccount>ORD000055</OrderAccount>
+    <InvoiceAccount>INV000055</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Mats Janssens</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Havenlaan 57</AccountStreet>
+    <AccountZip>76130</AccountZip>
+    <AccountCity>Valencia</AccountCity>
+    <AccountCountry>ES</AccountCountry>
+    <DeliveryDate>2027-01-16T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2027-01-16T13:35:00</PublishedByAX>
+    <JournalDescription>Inbound 051667 - 2 lines</JournalDescription>
+    <PurchaserName>Mats Janssens</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>TA179917</ItemID>
+    <TransDate>2027-01-16T00:00:00</TransDate>
+    <Qty>222.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>557116</InventTransRefId>
+    <InventTransId>17025030</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-01-24T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#11F06CE5F52CEA9B</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>36423863</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0550019557</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Duurzaam Afdichting Mini</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-12-21T00:00:00</ProdDate>
+    <BatchExpiryDate>2029-12-30T00:00:00</BatchExpiryDate>
+  </Line>
+  <Line>
+    <ItemID>BQ614397</ItemID>
+    <TransDate>2027-01-16T00:00:00</TransDate>
+    <Qty>104.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>704780</InventTransRefId>
+    <InventTransId>24571228</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>2.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-01-24T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#878D2B0F5F7D13CD</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>16632033</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0550021712</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Duurzaam Paneel Pro</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-11-11T00:00:00</ProdDate>
+    <BatchExpiryDate>2030-02-14T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>
