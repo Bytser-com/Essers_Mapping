@@ -799,3 +799,155 @@ def test_invalid_mapping_rule_during_approve_returns_422_with_details(client, pr
     assert meta['status'] == 'IN_REVIEW'
     assert meta['conversion_status'] == 'FAILED'
     assert 'Row 3 (MP-001)' in meta['conversion_error']
+
+
+# --- Story IT2627T06-155: retry a failed AI run from the proposal overview -----
+
+def make_proposal(root, company='nouryon', version='v1', proposal_type='inbound', **meta):
+    """One proposal folder with proposal.json holding the given status fields."""
+    folder = root / company / version / proposal_type
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'proposal.xlsx').write_bytes(make_proposal_workbook())
+    meta_file = folder / 'proposal.json'
+    meta_file.write_text(json.dumps({
+        'customer': company, 'version': version, 'proposal_type': proposal_type,
+        'filename': 'proposal.xlsx', **meta,
+    }), encoding='utf-8')
+    return meta_file
+
+
+def stuck_keys(root, **filters):
+    found = approve_router.find_stuck_proposals(LocalStorage(root), **filters)
+    return [(loc.customer, loc.version, loc.proposal_type) for loc in found]
+
+
+@pytest.fixture
+def no_trigger(monkeypatch):
+    calls = []
+    monkeypatch.setattr(approve_router, 'trigger_ai_review', lambda storage, comp, ver, pt: calls.append((comp, ver, pt)))
+    return calls
+
+
+@pytest.mark.parametrize(('status', 'ai_status'), [
+    ('AI_CHECKING_REVIEW', 'RUNNING'),
+    ('AI_CHECKING_REVIEW', 'FAILED'),
+    ('AI_CHECKING_REVIEW', None),
+    ('RETURNED', 'FAILED'),
+    ('IN_REVIEW', 'FAILED'),
+])
+def test_tc_155_find_stuck_proposals_finds_failed_ai_runs(proposals_root, status, ai_status):
+    make_proposal(proposals_root, status=status, ai_status=ai_status)
+
+    assert stuck_keys(proposals_root) == [('nouryon', 'v1', 'inbound')]
+
+
+@pytest.mark.parametrize(('status', 'ai_status'), [
+    ('RETURNED', None),
+    ('RETURNED', 'RUNNING'),
+    ('IN_REVIEW', None),
+    ('IN_REVIEW', 'RUNNING'),
+    ('READY_FOR_REVIEW', None),
+    ('READY_FOR_REVIEW', 'FAILED'),
+    ('AI_GENERATING', 'FAILED'),
+    ('AI_GENERATING', 'RUNNING'),
+])
+def test_tc_155_find_stuck_proposals_ignores_other_statuses(proposals_root, status, ai_status):
+    make_proposal(proposals_root, status=status, ai_status=ai_status)
+
+    assert stuck_keys(proposals_root) == []
+
+
+def test_tc_155_returned_without_ai_status_is_not_found_next_to_a_failed_one(proposals_root):
+    # Content rejection without ai_status FAILED stays out; the technical failure is found
+    make_proposal(proposals_root, version='v1', status='RETURNED')
+    make_proposal(proposals_root, version='v2', status='RETURNED', ai_status='FAILED')
+
+    assert stuck_keys(proposals_root) == [('nouryon', 'v2', 'inbound')]
+
+
+def test_tc_155_find_stuck_proposals_filters_case_insensitively(proposals_root):
+    for company, version, proposal_type in [
+        ('nouryon', 'v1', 'inbound'), ('nouryon', 'v2', 'inbound'),
+        ('nouryon', 'v1', 'outbound'), ('brunos', 'v1', 'inbound'),
+    ]:
+        make_proposal(proposals_root, company, version, proposal_type, status='IN_REVIEW', ai_status='FAILED')
+
+    assert stuck_keys(proposals_root, company=' Nouryon ', version='V1', proposal_type='INBOUND') == [
+        ('nouryon', 'v1', 'inbound')]
+    assert sorted(stuck_keys(proposals_root, company='NOURYON')) == [
+        ('nouryon', 'v1', 'inbound'), ('nouryon', 'v1', 'outbound'), ('nouryon', 'v2', 'inbound')]
+    assert sorted(stuck_keys(proposals_root, proposal_type='Inbound')) == [
+        ('brunos', 'v1', 'inbound'), ('nouryon', 'v1', 'inbound'), ('nouryon', 'v2', 'inbound')]
+
+
+@pytest.mark.parametrize('status', ['RETURNED', 'IN_REVIEW'])
+def test_tc_155_ai_retry_writes_ai_checking_review_and_running(client, proposals_root, no_trigger, status):
+    meta_file = make_proposal(proposals_root, status=status, ai_status='FAILED',
+                              ai_review_error='Gemini 503', review_status='FAILED', conversion_status='NOT_RUN')
+
+    response = client.post('/ai-retry?company=nouryon&version=v1&proposalType=inbound')
+
+    assert response.status_code == 200
+    assert response.json() == {
+        'status': 'ok',
+        'retried_count': 1,
+        'retried_proposals': [{'company': 'nouryon', 'version': 'v1', 'proposal_type': 'inbound'}],
+    }
+    meta = json.loads(meta_file.read_text(encoding='utf-8'))
+    assert meta['status'] == 'AI_CHECKING_REVIEW'
+    assert meta['ai_status'] == 'RUNNING'
+    assert meta['review_status'] == 'RUNNING'
+    assert meta['conversion_status'] == 'NOT_RUN'
+    assert 'ai_review_error' not in meta
+    assert no_trigger == [('nouryon', 'v1', 'inbound')]
+
+
+def test_tc_155_ai_retry_only_retries_the_requested_proposal(client, proposals_root, no_trigger):
+    target = make_proposal(proposals_root, 'nouryon', 'v1', 'inbound', status='IN_REVIEW', ai_status='FAILED')
+    others = [
+        make_proposal(proposals_root, 'nouryon', 'v2', 'inbound', status='IN_REVIEW', ai_status='FAILED'),
+        make_proposal(proposals_root, 'nouryon', 'v1', 'outbound', status='RETURNED', ai_status='FAILED'),
+        make_proposal(proposals_root, 'brunos', 'v1', 'inbound', status='IN_REVIEW', ai_status='FAILED'),
+    ]
+
+    response = client.post('/ai-retry?company=Nouryon&version=V1&proposalType=Inbound')
+
+    assert response.json()['retried_count'] == 1
+    assert json.loads(target.read_text(encoding='utf-8'))['status'] == 'AI_CHECKING_REVIEW'
+    for meta_file in others:
+        assert json.loads(meta_file.read_text(encoding='utf-8'))['ai_status'] == 'FAILED'
+    assert no_trigger == [('nouryon', 'v1', 'inbound')]
+
+
+def test_tc_155_ai_retry_with_unknown_filter_retries_nothing(client, proposals_root, no_trigger):
+    meta_file = make_proposal(proposals_root, status='IN_REVIEW', ai_status='FAILED')
+
+    response = client.post('/ai-retry?company=brunos&version=v1&proposalType=inbound')
+
+    assert response.status_code == 200
+    assert response.json()['retried_count'] == 0
+    assert json.loads(meta_file.read_text(encoding='utf-8'))['status'] == 'IN_REVIEW'
+    assert no_trigger == []
+
+
+def test_tc_155_ai_retry_does_not_touch_a_content_rejection_without_ai_status(client, proposals_root, no_trigger):
+    meta_file = make_proposal(proposals_root, status='RETURNED', ai_review=AI_FINDINGS)
+
+    response = client.post('/ai-retry?company=nouryon&version=v1&proposalType=inbound')
+
+    assert response.json()['retried_count'] == 0
+    meta = json.loads(meta_file.read_text(encoding='utf-8'))
+    assert meta['status'] == 'RETURNED'
+    assert 'ai_status' not in meta
+    assert no_trigger == []
+
+
+def test_tc_155_ai_retry_skips_a_review_that_is_already_running(client, proposals_root, no_trigger, monkeypatch):
+    meta_file = make_proposal(proposals_root, status='IN_REVIEW', ai_status='FAILED')
+    monkeypatch.setattr(approve_router, '_active_reviews', {('nouryon', 'v1', 'inbound')})
+
+    response = client.post('/ai-retry?company=nouryon&version=v1&proposalType=inbound')
+
+    assert response.json()['retried_count'] == 0
+    assert json.loads(meta_file.read_text(encoding='utf-8'))['ai_status'] == 'FAILED'
+    assert no_trigger == []

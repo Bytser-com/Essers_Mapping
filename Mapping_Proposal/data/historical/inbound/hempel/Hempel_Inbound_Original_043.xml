@@ -1,0 +1,92 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000043</AccountNumber>
+    <JournalID>051655</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Louis Visser | Visser Solutions</AccountName>
+    <OrderAccount>ORD000043</OrderAccount>
+    <InvoiceAccount>INV000043</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Louis Visser</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Ringlaan 273</AccountStreet>
+    <AccountZip>22322</AccountZip>
+    <AccountCity>Lissabon</AccountCity>
+    <AccountCountry>PT</AccountCountry>
+    <DeliveryDate>2027-01-04T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2027-01-04T10:11:00</PublishedByAX>
+    <JournalDescription>Inbound 051655 - 2 lines</JournalDescription>
+    <PurchaserName>Louis Visser</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>XB230784</ItemID>
+    <TransDate>2027-01-04T00:00:00</TransDate>
+    <Qty>444.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>019086</InventTransRefId>
+    <InventTransId>56488828</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-01-08T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#2A0AEAFC3C6A4146</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>17185045</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0430013685</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Ergonomisch Adapter X2</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-10-19T00:00:00</ProdDate>
+    <BatchExpiryDate>2029-05-27T00:00:00</BatchExpiryDate>
+  </Line>
+  <Line>
+    <ItemID>MY489300</ItemID>
+    <TransDate>2027-01-04T00:00:00</TransDate>
+    <Qty>465.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>120026</InventTransRefId>
+    <InventTransId>77936892</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>2.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-01-08T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#900F1EE32C5FE984</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>00892359</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0430024260</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Universeel Ventiel Mini</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-12-28T00:00:00</ProdDate>
+    <BatchExpiryDate>2029-08-30T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>

@@ -1,0 +1,59 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000084</AccountNumber>
+    <JournalID>051696</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Sara Peeters | Peeters Consulting</AccountName>
+    <OrderAccount>ORD000084</OrderAccount>
+    <InvoiceAccount>INV000084</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Sara Peeters</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Bosweg 298, Bus 4</AccountStreet>
+    <AccountZip>56668</AccountZip>
+    <AccountCity>Luxemburg</AccountCity>
+    <AccountCountry>LU</AccountCountry>
+    <DeliveryDate>2027-02-14T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2027-02-14T11:48:00</PublishedByAX>
+    <JournalDescription>Inbound 051696 - 1 lines</JournalDescription>
+    <PurchaserName>Sara Peeters</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>JC723778</ItemID>
+    <TransDate>2027-02-14T00:00:00</TransDate>
+    <Qty>478.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>208408</InventTransRefId>
+    <InventTransId>39771949</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-02-19T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#CCFFDB43C21EA670</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>86414456</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0840011062</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Digitaal Lader Pro</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-12-17T00:00:00</ProdDate>
+    <BatchExpiryDate>2030-07-08T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>

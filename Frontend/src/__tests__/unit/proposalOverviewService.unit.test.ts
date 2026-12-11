@@ -11,6 +11,7 @@ import {
   formatUploadedAt,
   proposalPath,
   normalizeStatus,
+  retryTarget,
   toProposal,
 } from '../../services/proposalOverviewService'
 
@@ -192,5 +193,36 @@ describe('fetchProposalFile', () => {
     const result = await fetchProposalFile('Ostavel', 'v1')
     expect(result).toEqual(fileDetails)
     expect(fetchMock).toHaveBeenCalledWith('/api/version-control/proposals/file?company=Ostavel&version=v1')
+  })
+})
+
+// Story IT2627T06-155: which service retries a failed AI run
+describe('retryTarget', () => {
+  it('TC-155 a failed AI run that makes the proposal is retried by the proposal service', () => {
+    expect(retryTarget('AI_GENERATING', 'FAILED')).toBe('proposal')
+  })
+
+  it.each(['RETURNED', 'IN_REVIEW'] as const)('TC-155 a failed AI review (%s) is retried by the converter', (status) => {
+    expect(retryTarget(status, 'FAILED')).toBe('converter')
+  })
+
+  it('TC-155 also understands the Dutch status labels', () => {
+    expect(retryTarget('In review', 'FAILED')).toBe('converter')
+    expect(retryTarget('AI maakt voorstel', 'FAILED')).toBe('proposal')
+  })
+
+  it.each([
+    ['AI_GENERATING', 'RUNNING'],
+    ['AI_GENERATING', null],
+    ['RETURNED', 'RUNNING'],
+    ['RETURNED', null],
+    ['IN_REVIEW', 'RUNNING'],
+    ['IN_REVIEW', null],
+    ['READY_FOR_REVIEW', 'FAILED'],
+    ['READY_FOR_REVIEW', null],
+    ['AI_CHECKING_REVIEW', 'FAILED'],
+    ['AI_CHECKING_REVIEW', 'RUNNING'],
+  ] as const)('TC-155 status %s with AI status %s cannot be retried', (status, aiStatus) => {
+    expect(retryTarget(status, aiStatus)).toBeNull()
   })
 })
