@@ -44,7 +44,6 @@ function MoonIcon() {
 }
 
 export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDialogProps>) {
-  const preference = useThemeStore((state) => state.preference)
   const resolvedScheme = useThemeStore((state) => state.resolvedScheme)
   const toggleTheme = useThemeStore((state) => state.toggleTheme)
   const isDark = resolvedScheme === 'dark'
@@ -117,14 +116,6 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
               <MoonIcon />
             </span>
           </button>
-        </div>
-
-        <div className="rounded-small border border-line-grey bg-background px-4 py-3 text-xs text-grey">
-          <p className="m-0 font-semibold text-anthracite">Weergave</p>
-          <p className="m-0 mt-1">
-            Actief thema: <strong className="text-anthracite">{isDark ? 'Donker' : 'Licht'}</strong>{' '}
-            ({preference === 'system' ? 'systeemvoorkeur' : 'handmatig ingesteld'})
-          </p>
         </div>
 
         <div className="flex justify-end">

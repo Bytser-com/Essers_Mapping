@@ -45,13 +45,11 @@ describe('Sidebar user settings dialog & dark mode toggle', () => {
 
     const toggle = within(dialog).getByRole('switch', { name: 'Donkere modus' })
     expect(toggle).toHaveAttribute('aria-checked', 'false')
-    expect(within(dialog).getByText(/systeemvoorkeur/)).toBeInTheDocument()
 
     await userEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-checked', 'true')
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
     expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe('dark')
-    expect(within(dialog).getByText(/handmatig ingesteld/)).toBeInTheDocument()
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sluiten' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

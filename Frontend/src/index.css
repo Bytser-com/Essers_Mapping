@@ -147,6 +147,40 @@ main .bg-white\/80 {
   background-color: light-dark(rgb(255 255 255 / 0.8), rgb(27 27 32 / 0.85));
 }
 
+main .bg-\[\#f4f4f6\],
+main .hover\:bg-\[\#f4f4f6\]:hover {
+  background-color: var(--color-background);
+}
+
+main .bg-\[\#1c1c1f\],
+main .bg-anthracite.text-white {
+  background-color: var(--color-anthracite);
+  color: var(--color-on-primary);
+}
+
+main .bg-\[\#a1a1ab\] {
+  background-color: var(--color-mid-grey);
+}
+
+main .disabled\:bg-\[\#e3e3e8\]:disabled {
+  background-color: var(--color-line-grey);
+}
+
+main .text-\[\#1c1c1f\],
+dialog .text-\[\#1c1c1f\],
+main .hover\:text-\[\#1c1c1f\]:hover {
+  color: var(--color-anthracite);
+}
+
+main .text-\[\#6b6b73\],
+dialog .text-\[\#6b6b73\] {
+  color: var(--color-grey);
+}
+
+main .disabled\:text-\[\#a1a1ab\]:disabled {
+  color: var(--color-mid-grey);
+}
+
 main .bg-\[\#fee2e2\],
 dialog.bg-\[\#fef2f2\],
 dialog .bg-\[\#fee2e2\] {
@@ -157,8 +191,17 @@ main .bg-\[\#fee2e2\]\/40 {
   background-color: light-dark(rgb(254 226 226 / 0.4), rgb(59 23 27 / 0.65));
 }
 
-main .border-\[\#1c1c1f\] {
+main .border-\[\#1c1c1f\],
+main .focus\:border-\[\#1c1c1f\]:focus {
   border-color: var(--color-anthracite);
+}
+
+main .border-\[\#6b6b73\] {
+  border-color: var(--color-grey);
+}
+
+main .border-\[\#a1a1ab\] {
+  border-color: var(--color-mid-grey);
 }
 
 main .border-\[\#e3e3e8\] {
