@@ -190,6 +190,26 @@ def _convert_and_remove_proposal(
     return True
 
 
+def rejection_message(review_result: dict) -> str:
+    """Short message for a rejection: how many problems, and where to read them with their solutions.
+
+    The problems themselves are stored in the proposal metadata (ai_review) and shown on the
+    proposal page, so they are not pasted into this one line.
+    """
+    findings = review_result.get("findings") or []
+    count = review_result.get("finding_count")
+    if not isinstance(count, int) or count < len(findings):
+        count = len(findings)
+    if count == 0:
+        summary = review_result.get("summary") or "Het voorstel voldoet niet aan de kwaliteitseisen."
+        return f"Het voorstel is afgekeurd door de AI-controle: {summary}"
+    problems = "1 probleem" if count == 1 else f"{count} problemen"
+    return (
+        f"Het voorstel is afgekeurd door de AI-controle: {problems} gevonden. "
+        "Open het voorstel om de problemen en de oplossingen te bekijken."
+    )
+
+
 def trigger_ai_review(
     storage: Storage,
     company: str,
@@ -525,15 +545,7 @@ def approve(
 
     decision = review_result.get("decision", "ACCEPTED")
     if decision == "REJECTED":
-        summary = review_result.get(
-            "summary", "Het voorstel voldoet niet aan de kwaliteitseisen."
-        )
-        findings = review_result.get("findings", [])
-        findings_str = f" ({'; '.join(findings[:2])})" if findings else ""
-        raise HTTPException(
-            status_code=422,
-            detail=f"Het voorstel is afgekeurd door de AI-controle: {summary}{findings_str}",
-        )
+        raise HTTPException(status_code=422, detail=rejection_message(review_result))
 
     if review_result.get(CONVERSION_STATUS_FIELD) == StepStatus.FAILED:
         raise HTTPException(

@@ -116,7 +116,28 @@ def test_approve_rejected_returns_422(client, proposals_root, monkeypatch):
     write_metadata(proposals_root)
     response = client.post(URL, json={'description': 'Test'})
     assert response.status_code == 422
-    assert 'Tegenstrijdige mappings gevonden' in response.json()['detail']
+    assert response.json()['detail'] == (
+        'Het voorstel is afgekeurd door de AI-controle: 1 probleem gevonden. '
+        'Open het voorstel om de problemen en de oplossingen te bekijken.'
+    )
+
+
+def test_rejection_message_counts_all_problems():
+    findings = [{'field': '/A', 'problem': 'p', 'solution': 's'}] * 10
+    message = approve_router.rejection_message({'summary': 'X', 'findings': findings, 'finding_count': 12})
+    assert message.startswith('Het voorstel is afgekeurd door de AI-controle: 12 problemen gevonden.')
+
+
+def test_rejection_message_does_not_paste_the_findings():
+    findings = [{'field': '/A', 'problem': 'Rij 3: geen bronpad', 'solution': 'Vul het bronpad in'}]
+    message = approve_router.rejection_message({'summary': 'Samenvatting', 'findings': findings})
+    assert 'Rij 3' not in message
+    assert '1 probleem gevonden' in message
+
+
+def test_rejection_message_without_findings_uses_the_summary():
+    message = approve_router.rejection_message({'summary': 'Voldoet niet', 'findings': []})
+    assert message == 'Het voorstel is afgekeurd door de AI-controle: Voldoet niet'
 
 
 def test_approve_ai_failure_returns_502(client, proposals_root, monkeypatch):

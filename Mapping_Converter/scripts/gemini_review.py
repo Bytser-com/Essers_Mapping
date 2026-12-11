@@ -15,12 +15,27 @@ from .excel_review import simple_stats
 
 logger = logging.getLogger(__name__)
 
+# Most findings kept per review; finding_count still tells how many the AI reported
+MAX_FINDINGS = 10
+
+# Every finding says which target field it is about, what is wrong and how the analyst can fix it
+FINDING_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "field": {"type": "string"},
+        "problem": {"type": "string"},
+        "solution": {"type": "string"},
+    },
+    "required": ["field", "problem", "solution"],
+    "additionalProperties": False,
+}
+
 RESPONSE_SCHEMA = {
     "type": "object",
     "properties": {
         "decision": {"type": "string", "enum": ["ACCEPTED", "REJECTED"]},
         "summary": {"type": "string"},
-        "findings": {"type": "array", "items": {"type": "string"}},
+        "findings": {"type": "array", "items": FINDING_SCHEMA},
     },
     "required": ["decision", "summary", "findings"],
     "additionalProperties": False,
@@ -29,6 +44,28 @@ RESPONSE_SCHEMA = {
 
 class ReviewUnavailable(RuntimeError):
     """A trustworthy AI review result could not be obtained."""
+
+
+def _is_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _as_sentence(issue: dict) -> str:
+    """The issue as one sentence, for readers that expect findings to be plain text (older frontends)."""
+    prefix = f"{issue['field']}: " if issue["field"] else ""
+    return f"{prefix}{issue['problem']} Oplossing: {issue['solution']}"
+
+
+def _clean_finding(finding: object) -> dict:
+    """One finding as {"field", "problem", "solution"}; a problem without a solution is not usable."""
+    if not isinstance(finding, dict) or not _is_text(finding.get("problem")) or not _is_text(finding.get("solution")):
+        raise ReviewUnavailable("Gemini returned invalid findings.")
+    field = finding.get("field")
+    return {
+        "field": field.strip()[:200] if isinstance(field, str) else "",
+        "problem": finding["problem"].strip()[:300],
+        "solution": finding["solution"].strip()[:300],
+    }
 
 
 def review_with_gemini(records: list[dict]) -> dict:
@@ -69,14 +106,18 @@ def review_with_gemini(records: list[dict]) -> dict:
                     raise ReviewUnavailable("Gemini returned an invalid decision.")
                 if not isinstance(result.get("summary"), str) or not isinstance(result.get("findings"), list):
                     raise ReviewUnavailable("Gemini returned an invalid review format.")
-                if any(not isinstance(finding, str) for finding in result["findings"]):
-                    raise ReviewUnavailable("Gemini returned invalid findings.")
-                if result["decision"] == "REJECTED" and not result["findings"]:
+                issues = [_clean_finding(finding) for finding in result["findings"]]
+                if result["decision"] == "REJECTED" and not issues:
                     raise ReviewUnavailable("Gemini rejected the workbook without explaining why.")
+                kept = issues[:MAX_FINDINGS]
                 return {
                     "decision": result["decision"],
                     "summary": result["summary"][:600],
-                    "findings": [finding[:300] for finding in result["findings"][:5]],
+                    # Plain sentences, as before: a frontend that does not know "issues" keeps working
+                    "findings": [_as_sentence(issue) for issue in kept],
+                    # Field, problem and solution per finding, for the proposal page
+                    "issues": kept,
+                    "finding_count": len(issues),
                     "checked_mappings": len(records),
                 }
             except errors.ServerError as error:

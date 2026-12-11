@@ -5,6 +5,7 @@ import iconUpload from "../assets/home/icon-upload.svg";
 import iconError from "../assets/home/icon-error.svg";
 import iconSuccess from "../assets/home/icon-success.svg";
 import ApproveProposalDialog from "../components/ApproveProposalDialog";
+import AiRejectionNotice from "../components/AiRejectionNotice";
 import { STEP_STATUS_LABELS } from "../services/stepStatus";
 import { POLL_INTERVAL_MS } from "../services/proposalOverviewService";
 import { EXCEL_ONLY_MESSAGE, isExcelFile } from "../services/proposalService";
@@ -502,43 +503,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
 
       {/* Rejection notice and findings if proposal was returned / rejected by AI */}
       {(proposal.statusCode === "RETURNED" || proposal.status === "Teruggestuurd") && (
-        <div
-          role="alert"
-          className="flex flex-col gap-3 p-4.5 rounded-small border border-red/40 bg-[#fee2e2] text-anthracite shadow-xs"
-        >
-          <div className="flex items-start gap-3">
-            <img src={iconError} alt="" width={22} height={22} className="mt-0.5 shrink-0" />
-            <div className="flex flex-col gap-1 flex-1">
-              <h3 className="m-0 text-sm font-bold text-red">
-                Voorstel afgekeurd door AI-controle
-              </h3>
-              <p className="m-0 text-[13px] text-anthracite leading-relaxed">
-                {proposal.aiReview?.summary || "Dit voorstel is afgekeurd door de AI-kwaliteitscontrole en teruggestuurd voor aanpassingen."}
-              </p>
-            </div>
-          </div>
-
-          {proposal.aiReview?.findings && proposal.aiReview.findings.length > 0 && (
-            <div className="flex flex-col gap-2 pt-1 pl-8.5">
-              <span className="text-xs font-bold uppercase tracking-wider text-red">
-                Gevonden inconsistenties en redenen van afkeuring:
-              </span>
-              <ul className="flex flex-col gap-2 m-0 p-0 list-none">
-                {proposal.aiReview.findings.map((finding, idx) => (
-                  <li
-                    key={idx}
-                    className="flex items-start gap-2.5 p-2.5 rounded bg-white/80 border border-red/25 text-xs text-anthracite leading-relaxed"
-                  >
-                    <span className="inline-flex items-center justify-center size-4 rounded-full bg-red text-white text-[10px] font-bold shrink-0 mt-0.5">
-                      {idx + 1}
-                    </span>
-                    <span className="font-medium">{finding}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
+        <AiRejectionNotice aiReview={proposal.aiReview} />
       )}
 
       {/* Table section header & search filter toolbar */}
