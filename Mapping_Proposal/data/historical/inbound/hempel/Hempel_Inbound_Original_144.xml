@@ -1,0 +1,59 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000144</AccountNumber>
+    <JournalID>051756</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Lina Goossens | Goossens Industries</AccountName>
+    <OrderAccount>ORD000144</OrderAccount>
+    <InvoiceAccount>INV000144</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Lina Goossens</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Kerkstraat 207, Gebouw E</AccountStreet>
+    <AccountZip>88090</AccountZip>
+    <AccountCity>Bonn</AccountCity>
+    <AccountCountry>DE</AccountCountry>
+    <DeliveryDate>2027-04-15T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2027-04-15T08:48:00</PublishedByAX>
+    <JournalDescription>Inbound 051756 - 1 lines</JournalDescription>
+    <PurchaserName>Lina Goossens</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>UE253935</ItemID>
+    <TransDate>2027-04-15T00:00:00</TransDate>
+    <Qty>158.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>236189</InventTransRefId>
+    <InventTransId>93195353</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-04-16T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#83541B32324ABB8E</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>29851334</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B1440014061</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Robuust Module Max</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2027-03-23T00:00:00</ProdDate>
+    <BatchExpiryDate>2028-08-02T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>
