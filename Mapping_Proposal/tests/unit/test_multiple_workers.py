@@ -542,3 +542,45 @@ def test_tc_288_20_renames_are_tried_again_while_windows_holds_a_file(tmp_path, 
     assert ai.calls == Counter({'upload-1': 1, 'upload-2': 1})
     assert {p.status for p in store.list_proposals()} == {ProposalStatus.READY_FOR_REVIEW}
     assert list(incoming.iterdir()) == []
+
+
+def test_upload_base_name_keeps_hex_suffix_on_retry_folders():
+    assert upload_base_name('order.a1b2c3d4.retry') == 'order.a1b2c3d4'
+    assert upload_base_name('order.a1b2c3d4.deadbeef.processing') == 'order.a1b2c3d4'
+    assert upload_base_name('upload-1.retry') == 'upload-1'
+
+
+def test_sftp_failure_during_announce_is_not_retried_immediately_in_same_pass(tmp_path):
+    incoming = tmp_path / 'incoming'
+    store = ProposalStore(tmp_path / 'storage')
+    _upload(incoming, 'upload-1', 'Ostavel')
+    attempts = 0
+
+    def failing_create(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        raise OSError('SFTP unreachable')
+
+    store.create_proposal = failing_create
+    watcher = IncomingWatcher(incoming, store, run=FakeAi(tmp_path))
+
+    assert watcher.run_once() == 0
+    assert attempts == 1
+    assert (incoming / 'upload-1').is_dir()
+
+
+def test_heartbeat_thread_stops_promptly_after_last_release(tmp_path):
+    incoming = tmp_path / 'incoming'
+    store = ProposalStore(tmp_path / 'storage')
+    _upload(incoming, 'upload-1', 'Ostavel')
+    watcher = IncomingWatcher(incoming, store, run=FakeAi(tmp_path))
+    watcher.heartbeats.interval = 60.0
+
+    [claimed] = watcher.register_new_uploads()
+    thread = watcher.heartbeats._thread
+    assert thread is not None and thread.is_alive()
+
+    watcher.heartbeats.release(claimed.folder)
+    thread.join(timeout=2.0)
+    assert not thread.is_alive()
+    assert watcher.heartbeats._thread is None

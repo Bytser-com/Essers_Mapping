@@ -115,12 +115,14 @@ class _Heartbeats:
         self._folders: dict[Path, int] = {}
         self._lost: set[Path] = set()
         self._lock = threading.Lock()
+        self._wakeup = threading.Event()
         self._thread: threading.Thread | None = None
 
     def own(self, folder: Path) -> None:
         with self._lock:
             self._folders[folder] = 0
             self._lost.discard(folder)
+            self._wakeup.clear()
         self._beat(folder)
         self._ensure_thread()
 
@@ -128,6 +130,8 @@ class _Heartbeats:
         with self._lock:
             self._folders.pop(folder, None)
             self._lost.discard(folder)
+            if not self._folders:
+                self._wakeup.set()
 
     def owns(self, folder: Path) -> bool:
         with self._lock:
@@ -140,18 +144,20 @@ class _Heartbeats:
 
     def _ensure_thread(self) -> None:
         with self._lock:
-            if self._thread is None:
+            if self._thread is None and self._folders:
+                self._wakeup.clear()
                 self._thread = threading.Thread(target=self._run, name='upload-heartbeat', daemon=True)
                 self._thread.start()
 
     def _run(self) -> None:
         while True:
-            time.sleep(self.interval)
+            self._wakeup.wait(self.interval)
             with self._lock:
                 folders = list(self._folders)
                 if not folders:
                     self._thread = None  # under the lock: the next own() starts a new thread
                     return
+                self._wakeup.clear()
             for folder in folders:
                 try:
                     self._beat(folder)
@@ -174,6 +180,8 @@ class _Heartbeats:
                 logger.warning('Upload %s was taken over by another worker.', folder.name)
                 self._folders.pop(folder, None)
                 self._lost.add(folder)
+                if not self._folders:
+                    self._wakeup.set()
             except OSError as error:
                 logger.warning('Cannot write heartbeat for upload %s: %s', folder.name, error)
 
@@ -222,35 +230,45 @@ class IncomingWatcher:
 
     def _next_upload(self, started: float) -> ClaimedUpload | None:
         # New uploads get their row on Home right away, also while this worker is busy
-        self.announce_new_uploads()
+        skipped = self.announce_new_uploads()
         claimed = (self.take_over_stale(limit=1)
                    # a retry planned during this pass waits for the next pass, as before
                    or self.ready_retries(limit=1, due_before=started)
-                   or self.register_new_uploads(limit=1))
+                   or self.register_new_uploads(limit=1, skip=skipped))
         return claimed[0] if claimed else None
 
-    def announce_new_uploads(self) -> None:
+    def announce_new_uploads(self) -> set[Path]:
         """Register a proposal for every complete upload that has none yet, without keeping it.
 
         Uploads through POST /upload already have their proposal. Uploads that were put in the
         folder directly are claimed for a moment, registered and released again, so their row
-        appears at once while only the upload that is started now stays claimed."""
+        appears at once while only the upload that is started now stays claimed.
+
+        Returns folders that failed registration (e.g. SFTP unavailable) so this pass does not
+        retry them immediately.
+        """
+        failed: set[Path] = set()
         for folder in self._ready_upload_folders():
             if (folder / PROPOSAL_REF).is_file():
                 continue
             item = self._claim_upload(folder)
             if item is not None:
                 self._release_to(item.folder, upload_base_name(item.folder.name))
+            elif folder.is_dir():
+                failed.add(folder)
+        return failed
 
     def _release_unhandled(self) -> None:
         for folder in self.heartbeats.owned():
             logger.warning('Upload %s was not handled; it gets a retry.', folder.name)
             self._release_to(folder, upload_base_name(folder.name) + RETRY_SUFFIX)
 
-    def register_new_uploads(self, limit: int | None = None) -> list[ClaimedUpload]:
+    def register_new_uploads(self, limit: int | None = None, skip: set[Path] | None = None) -> list[ClaimedUpload]:
         """Claim complete uploads, oldest first (at most ``limit``), and register proposals."""
         claimed = []
         for folder in self._ready_upload_folders():
+            if skip and folder in skip:
+                continue
             if limit is not None and len(claimed) >= limit:
                 break
             item = self._claim_upload(folder)
@@ -369,7 +387,7 @@ class IncomingWatcher:
             logger.warning('Upload %s was taken over while the AI ran; the new owner finishes it.',
                            upload.folder.name)
             self.heartbeats.release(upload.folder)
-            return True
+            return False
         self.heartbeats.release(upload.folder)
         _remove_folder(upload.folder)
         return True

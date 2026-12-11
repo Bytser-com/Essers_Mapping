@@ -13,9 +13,10 @@ def upload_base_name(name: str) -> str:
 
     "upload-1.1a2b3c4d.processing", "upload-1.retry", "upload-1.processing" -> "upload-1".
     """
-    for suffix in (PROCESSING_SUFFIX, RETRY_SUFFIX):
-        if name.endswith(suffix):
-            name = name[:-len(suffix)]
-            match = _CLAIM_TOKEN.match(name)
-            return match.group('base') if match else name
+    if name.endswith(PROCESSING_SUFFIX):
+        stem = name[:-len(PROCESSING_SUFFIX)]
+        match = _CLAIM_TOKEN.match(stem)
+        return match.group('base') if match else stem
+    if name.endswith(RETRY_SUFFIX):
+        return name[:-len(RETRY_SUFFIX)]
     return name
