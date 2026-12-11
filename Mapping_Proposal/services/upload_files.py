@@ -38,6 +38,8 @@ MAX_NAME_BYTES = 200
 _INVALID_CHARACTERS = re.compile(r'[<>:"|?*\x00-\x1f\x7f]')
 # Names Windows reserves for devices; a file with such a name cannot be opened there
 _RESERVED_NAMES = {'con', 'prn', 'aux', 'nul', *(f'com{n}' for n in range(1, 10)), *(f'lpt{n}' for n in range(1, 10))}
+# Control files written by routers/upload.py and services/incoming_watcher.py in the upload folder
+_INTERNAL_FILES = {'upload.json', 'proposal_ref.json', 'retry_state.json', 'worker_heartbeat.json'}
 
 
 class UploadRejected(Exception):
@@ -83,6 +85,7 @@ def _is_invalid_name(name: str) -> bool:
         or name.endswith('.')
         or _INVALID_CHARACTERS.search(name) is not None
         or name.split('.')[0].lower() in _RESERVED_NAMES
+        or name.lower() in _INTERNAL_FILES
     )
 
 
@@ -130,9 +133,11 @@ def _check_xml(path: Path, name: str) -> None:
 def _check_json(path: Path, name: str) -> None:
     try:
         with path.open(encoding='utf-8-sig') as file:
-            json.load(file)
+            parsed = json.load(file)
     except (ValueError, RecursionError):
         raise UploadRejected(f'Upload mislukt: "{name}" is geen geldig JSON-bestand.') from None
+    if not isinstance(parsed, (dict, list)):
+        raise UploadRejected(f'Upload mislukt: "{name}" is geen geldig JSON-bestand.')
 
 
 # An EDI interchange starts with UNA or UNB (EDIFACT) or ISA (X12), possibly after a BOM or spaces

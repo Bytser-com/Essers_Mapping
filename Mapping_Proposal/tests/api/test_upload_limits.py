@@ -160,6 +160,8 @@ def test_json_and_edi_files_are_accepted(client, incoming, name, content):
 
 @pytest.mark.parametrize(('name', 'content', 'message'), [
     ('order.json', b'{"order": ', 'geen geldig JSON-bestand'),
+    ('order.json', b'123', 'geen geldig JSON-bestand'),
+    ('order.json', b'"just a string"', 'geen geldig JSON-bestand'),
     ('order.edi', b'<root>not edi</root>', 'geen geldig EDI-bestand (EDIFACT of X12)'),
     ('order.edi', b'UNB\x00\x01binary', 'geen geldig EDI-bestand (EDIFACT of X12)'),
 ])
@@ -287,3 +289,19 @@ def test_a_staging_folder_left_by_a_crash_is_removed(client, incoming):
 
     assert not left_over.exists()
     assert recent.exists()
+
+
+@pytest.mark.parametrize('name', [
+    'upload.json',
+    'UPLOAD.JSON',
+    'proposal_ref.json',
+    'retry_state.json',
+    'worker_heartbeat.json',
+])
+def test_internal_watcher_json_names_are_refused(client, incoming, store, name):
+    """TC-292-03: internal watcher control file names cannot be uploaded."""
+    response = upload(client, ('files', (name, b'{"attempts": 99}', 'application/json')))
+
+    assert response.status_code == 400
+    assert 'is ongeldig' in response.json()['detail']
+    assert_nothing_stored(incoming, store)
