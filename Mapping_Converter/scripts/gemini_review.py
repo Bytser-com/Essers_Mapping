@@ -53,7 +53,10 @@ def _is_text(value: object) -> bool:
 def _as_sentence(issue: dict) -> str:
     """The issue as one sentence, for readers that expect findings to be plain text (older frontends)."""
     prefix = f"{issue['field']}: " if issue["field"] else ""
-    return f"{prefix}{issue['problem']} Oplossing: {issue['solution']}"
+    problem = issue["problem"]
+    if problem[-1] not in ".!?":
+        problem = f"{problem}."
+    return f"{prefix}{problem} Oplossing: {issue['solution']}"
 
 
 def _clean_finding(finding: object) -> dict:

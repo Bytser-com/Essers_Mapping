@@ -337,11 +337,11 @@ def test_rejection_counts_all_findings_but_keeps_at_most_ten(monkeypatch):
 
 
 def test_finding_without_field_gets_an_empty_field(monkeypatch):
-    finding = {"field": "  ", "problem": "Rij 5: twee bronnen.", "solution": "Verwijder rij 5."}
+    finding = {"field": "  ", "problem": "Rij 5: twee bronnen", "solution": "Verwijder rij 5."}
 
     result = _review_returning(monkeypatch, {"decision": "REJECTED", "summary": "X", "findings": [finding]})
 
-    assert result["issues"] == [{"field": "", "problem": "Rij 5: twee bronnen.", "solution": "Verwijder rij 5."}]
+    assert result["issues"] == [{"field": "", "problem": "Rij 5: twee bronnen", "solution": "Verwijder rij 5."}]
     assert result["findings"] == ["Rij 5: twee bronnen. Oplossing: Verwijder rij 5."]
 
 

@@ -197,9 +197,11 @@ def rejection_message(review_result: dict) -> str:
     proposal page, so they are not pasted into this one line.
     """
     findings = review_result.get("findings") or []
+    issues = review_result.get("issues") or []
+    stored_count = max(len(findings), len(issues))
     count = review_result.get("finding_count")
-    if not isinstance(count, int) or count < len(findings):
-        count = len(findings)
+    if isinstance(count, bool) or not isinstance(count, int) or count < stored_count:
+        count = stored_count
     if count == 0:
         summary = review_result.get("summary") or "Het voorstel voldoet niet aan de kwaliteitseisen."
         return f"Het voorstel is afgekeurd door de AI-controle: {summary}"

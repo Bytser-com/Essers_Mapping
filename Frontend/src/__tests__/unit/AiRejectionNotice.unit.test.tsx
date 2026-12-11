@@ -61,7 +61,7 @@ describe('AiRejectionNotice', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(2)
   })
 
-    it('says when not all problems are shown', () => {
+  it('says when not all problems are shown', () => {
     render(<AiRejectionNotice aiReview={{ ...REVIEW, finding_count: 12 }} />)
 
     expect(screen.getByText('12 problemen gevonden')).toBeInTheDocument()

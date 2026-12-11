@@ -123,16 +123,32 @@ def test_approve_rejected_returns_422(client, proposals_root, monkeypatch):
 
 
 def test_rejection_message_counts_all_problems():
-    findings = [{'field': '/A', 'problem': 'p', 'solution': 's'}] * 10
-    message = approve_router.rejection_message({'summary': 'X', 'findings': findings, 'finding_count': 12})
+    findings = ['/A: p. Oplossing: s'] * 10
+    issues = [{'field': '/A', 'problem': 'p', 'solution': 's'}] * 10
+    message = approve_router.rejection_message({
+        'summary': 'X',
+        'findings': findings,
+        'issues': issues,
+        'finding_count': 12,
+    })
     assert message.startswith('Het voorstel is afgekeurd door de AI-controle: 12 problemen gevonden.')
 
 
 def test_rejection_message_does_not_paste_the_findings():
-    findings = [{'field': '/A', 'problem': 'Rij 3: geen bronpad', 'solution': 'Vul het bronpad in'}]
-    message = approve_router.rejection_message({'summary': 'Samenvatting', 'findings': findings})
+    findings = ['/A: Rij 3: geen bronpad. Oplossing: Vul het bronpad in.']
+    issues = [{'field': '/A', 'problem': 'Rij 3: geen bronpad.', 'solution': 'Vul het bronpad in.'}]
+    message = approve_router.rejection_message({'summary': 'Samenvatting', 'findings': findings, 'issues': issues})
     assert 'Rij 3' not in message
     assert '1 probleem gevonden' in message
+
+
+def test_rejection_message_ignores_boolean_count_and_falls_back_to_issues():
+    issues = [
+        {'field': '/A', 'problem': 'p1', 'solution': 's1'},
+        {'field': '/B', 'problem': 'p2', 'solution': 's2'},
+    ]
+    message = approve_router.rejection_message({'summary': 'X', 'findings': [], 'issues': issues, 'finding_count': True})
+    assert message.startswith('Het voorstel is afgekeurd door de AI-controle: 2 problemen gevonden.')
 
 
 def test_rejection_message_without_findings_uses_the_summary():
