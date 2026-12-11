@@ -31,7 +31,7 @@ flowchart TD
 
 1. **Workbook Retrieval**: Retrieves the proposal workbook directly from SFTP (`/Proposals/<company>/<version>/<type>/`).
 2. **Parsing** (`scripts/excel_review.py`): Safely parses mapping rows (`Mapping ID`, `Source full path`, `Target field name`, `Proposed rule type`) without formula execution.
-3. **AI Consistency Gate** (`scripts/gemini_review.py`): Prompts Gemini to evaluate mappings against domain constraints and returns `ACCEPTED` or `REJECTED` with findings.
+3. **AI Consistency Gate** (`scripts/gemini_review.py`): Prompts Gemini to evaluate mappings against domain constraints and returns `ACCEPTED` or `REJECTED` with findings. `issues` holds per problem the target `field`, the `problem` and a `solution` for the analyst (in Dutch); `findings` keeps the same problems as plain sentences, so older frontends keep working; `finding_count` is the number of problems found (at most 10 are kept). On a rejection `POST /approve` answers 422 with only the number of problems; the findings themselves are shown on the proposal page.
 
 ## What happens when you convert a proposal?
 

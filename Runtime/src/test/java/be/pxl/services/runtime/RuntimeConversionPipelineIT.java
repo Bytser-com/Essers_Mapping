@@ -36,6 +36,7 @@ import org.apache.sshd.server.SshServer;
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.server.SftpSubsystemFactory;
+import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -125,8 +126,8 @@ class RuntimeConversionPipelineIT {
 
         // 2. Start embedded sftp-runtime with valid, malformed, and unknown-customer incoming XML files
         EmbeddedSftpServer runtimeServer = startSftpServer("sftp-runtime", RUNTIME_SFTP_USER);
-        Path nouryonIncoming = Files.createDirectories(runtimeServer.home.resolve("Clients/nouryon/inbound/incoming"));
-        Path unknownIncoming = Files.createDirectories(runtimeServer.home.resolve("Clients/unknown_client/inbound/incoming"));
+        Path nouryonIncoming = Files.createDirectories(runtimeServer.home.resolve("incoming/nouryon/inbound"));
+        Path unknownIncoming = Files.createDirectories(runtimeServer.home.resolve("incoming/unknown_client/inbound"));
 
         Instant readyTimestamp = Instant.now().minus(Duration.ofSeconds(30));
 
@@ -149,20 +150,18 @@ class RuntimeConversionPipelineIT {
                 Function.identity(), ignored -> dispatched::add);
 
         // 4. Start poller and wait for all 3 incoming files to complete their lifecycle
-        Path nouryonProcessed = runtimeServer.home.resolve("Clients/nouryon/inbound/processed/order_valid.xml");
-        Path nouryonErrorXml = runtimeServer.home.resolve("Clients/nouryon/inbound/error/order_broken.xml");
-        Path nouryonErrorNote = runtimeServer.home.resolve("Clients/nouryon/inbound/error/order_broken.xml.error.txt");
-        Path unknownErrorXml = runtimeServer.home.resolve("Clients/unknown_client/inbound/error/order_no_pkg.xml");
-        Path unknownErrorNote = runtimeServer.home.resolve("Clients/unknown_client/inbound/error/order_no_pkg.xml.error.txt");
+        Path nouryonProcessedDir = runtimeServer.home.resolve("processed/nouryon/inbound");
+        Path nouryonErrorDir = runtimeServer.home.resolve("error/nouryon/inbound");
+        Path unknownErrorDir = runtimeServer.home.resolve("error/unknown_client/inbound");
 
         harness.poller().start();
 
         awaitCondition(Duration.ofSeconds(15), () ->
-                Files.isRegularFile(nouryonProcessed)
-                        && Files.isRegularFile(nouryonErrorXml)
-                        && Files.isRegularFile(nouryonErrorNote)
-                        && Files.isRegularFile(unknownErrorXml)
-                        && Files.isRegularFile(unknownErrorNote)
+                Files.isRegularFile(TimestampedFiles.processedFile(nouryonProcessedDir, "order_valid.xml"))
+                        && Files.isRegularFile(TimestampedFiles.failedFile(nouryonErrorDir, "order_broken.xml"))
+                        && Files.isRegularFile(TimestampedFiles.failedFile(nouryonErrorDir, "order_broken.xml.error.txt"))
+                        && Files.isRegularFile(TimestampedFiles.failedFile(unknownErrorDir, "order_no_pkg.xml"))
+                        && Files.isRegularFile(TimestampedFiles.failedFile(unknownErrorDir, "order_no_pkg.xml.error.txt"))
                         && harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count() >= 1.0
                         && harness.meterRegistry().counter(RuntimeMetrics.FILES_FAILED_METRIC).count() >= 2.0);
 
@@ -230,17 +229,19 @@ class RuntimeConversionPipelineIT {
         assertThat(Files.exists(validOrderFile)).isFalse();
         assertThat(Files.exists(brokenOrderFile)).isFalse();
         assertThat(Files.exists(unknownClientFile)).isFalse();
-        assertThat(Files.isRegularFile(nouryonProcessed)).isTrue();
+        assertThat(Files.isRegularFile(TimestampedFiles.processedFile(nouryonProcessedDir, "order_valid.xml"))).isTrue();
 
-        assertDirectoryEmpty(runtimeServer.home.resolve("Clients/nouryon/inbound/processing"));
-        assertDirectoryEmpty(runtimeServer.home.resolve("Clients/unknown_client/inbound/processing"));
+        assertDirectoryEmpty(runtimeServer.home.resolve("processing/nouryon/inbound"));
+        assertDirectoryEmpty(runtimeServer.home.resolve("processing/unknown_client/inbound"));
 
-        String brokenNote = Files.readString(nouryonErrorNote, StandardCharsets.UTF_8);
+        String brokenNote = Files.readString(
+                TimestampedFiles.failedFile(nouryonErrorDir, "order_broken.xml.error.txt"), StandardCharsets.UTF_8);
         assertThat(brokenNote)
                 .contains("reason=Interface is geen geldige XML")
                 .doesNotContain("InvalidXmlException");
 
-        String unknownNote = Files.readString(unknownErrorNote, StandardCharsets.UTF_8);
+        String unknownNote = Files.readString(
+                TimestampedFiles.failedFile(unknownErrorDir, "order_no_pkg.xml.error.txt"), StandardCharsets.UTF_8);
         assertThat(unknownNote)
                 .contains("reason=Geen actief mapping package voor deze klant en dit type")
                 .contains("unknown_client");
@@ -258,7 +259,7 @@ class RuntimeConversionPipelineIT {
         seedActiveNouryonV3Package(sharedServer, false);
 
         EmbeddedSftpServer runtimeServer = startSftpServer("sftp-runtime-us55", RUNTIME_SFTP_USER);
-        Path nouryonIncoming = Files.createDirectories(runtimeServer.home.resolve("Clients/nouryon/inbound/incoming"));
+        Path nouryonIncoming = Files.createDirectories(runtimeServer.home.resolve("incoming/nouryon/inbound"));
         Instant readyTimestamp = Instant.now().minus(Duration.ofSeconds(30));
 
         Path incomingOrder = nouryonIncoming.resolve("order_valid.xml");
@@ -270,16 +271,14 @@ class RuntimeConversionPipelineIT {
                 sharedServer, runtimeServer, "it-us55", Clock.systemUTC(),
                 Function.identity(), SftpConvertedInterfaceDispatcher::new);
 
-        Path processedDir = runtimeServer.home.resolve("Clients/nouryon/inbound/processed");
-        Path firstProcessed = processedDir.resolve("order_valid.xml");
-
+        Path processedDir = runtimeServer.home.resolve("processed/nouryon/inbound");
         harness.poller().start();
         awaitCondition(Duration.ofSeconds(15), () ->
-                Files.isRegularFile(firstProcessed)
+                Files.isRegularFile(TimestampedFiles.processedFile(processedDir, "order_valid.xml"))
                         && harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count() >= 1.0);
 
         // Verify processed/order_valid.xml contains the CONVERTED H. Essers XML, not raw DELVRY03
-        byte[] deliveredBytes = Files.readAllBytes(firstProcessed);
+        byte[] deliveredBytes = Files.readAllBytes(TimestampedFiles.processedFile(processedDir, "order_valid.xml"));
         Document deliveredDoc = parseOutputDom(deliveredBytes);
         Element root = deliveredDoc.getDocumentElement();
         assertThat(root.getTagName()).isEqualTo("SHP_OBDLV_SAVE_REPLICA05");
@@ -287,11 +286,13 @@ class RuntimeConversionPipelineIT {
         assertThat(directChildren(replica, "E1BPADR1")).hasSize(2);
         assertThat(directChildren(replica, "E1BPOBDLVITEM")).hasSize(3);
         assertThat(singleChildText(singleChild(replica, "E1BPOBDLVHDR"), "DELIV_NUMB")).isEqualTo("0080077777");
-        assertDirectoryEmpty(runtimeServer.home.resolve("Clients/nouryon/inbound/processing"));
+        assertDirectoryEmpty(runtimeServer.home.resolve("processing/nouryon/inbound"));
 
-        // Drop a second order with the exact same filename and verify collision-free preservation
+        // Drop a second order with the exact same filename and verify collision-free preservation.
+        // It is a new upload (other upload time), so it is kept next to the first one; only a second
+        // delivery of the same upload (same name, upload time and content) is skipped as a duplicate.
         Files.writeString(incomingOrder, validMultiLineDelvry03Xml(), StandardCharsets.UTF_8);
-        Files.setLastModifiedTime(incomingOrder, FileTime.from(readyTimestamp));
+        Files.setLastModifiedTime(incomingOrder, FileTime.from(readyTimestamp.minusSeconds(1)));
 
         awaitCondition(Duration.ofSeconds(15), () ->
                 harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count() >= 2.0);
@@ -305,19 +306,20 @@ class RuntimeConversionPipelineIT {
                 assertThat(doc.getDocumentElement().getTagName()).isEqualTo("SHP_OBDLV_SAVE_REPLICA05");
             }
         }
-        assertDirectoryEmpty(runtimeServer.home.resolve("Clients/nouryon/inbound/processing"));
+        assertDirectoryEmpty(runtimeServer.home.resolve("processing/nouryon/inbound"));
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.FILES_FAILED_METRIC).count()).isZero();
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.STORAGE_ERRORS_METRIC).count()).isZero();
     }
 
     @Test
     @DisplayName("E2E Transient Delivery Failure: retains claim in processing/, increments storage errors, and delivers on recovery")
+    @XrayTest(key = "IT2627T06-353")
     void endToEndPipelineRetainsClaimOnTransientDeliveryFailureAndRecoversAfterStaleRecovery() throws Exception {
         EmbeddedSftpServer sharedServer = startSftpServer("sftp-shared-transient", SHARED_SFTP_USER);
         seedActiveNouryonV3Package(sharedServer, false);
 
         EmbeddedSftpServer runtimeServer = startSftpServer("sftp-runtime-transient", RUNTIME_SFTP_USER);
-        Path nouryonIncoming = Files.createDirectories(runtimeServer.home.resolve("Clients/nouryon/inbound/incoming"));
+        Path nouryonIncoming = Files.createDirectories(runtimeServer.home.resolve("incoming/nouryon/inbound"));
 
         AdjustableClock adjustableClock = new AdjustableClock(Instant.now().minus(Duration.ofMinutes(6)));
         Path incomingOrder = nouryonIncoming.resolve("order_transient.xml");
@@ -330,9 +332,9 @@ class RuntimeConversionPipelineIT {
                 realStorage -> new FailFirstDeliveryStorage(realStorage, failFirstDelivery),
                 SftpConvertedInterfaceDispatcher::new);
 
-        Path processingDir = runtimeServer.home.resolve("Clients/nouryon/inbound/processing");
-        Path processedFile = runtimeServer.home.resolve("Clients/nouryon/inbound/processed/order_transient.xml");
-        Path errorDir = runtimeServer.home.resolve("Clients/nouryon/inbound/error");
+        Path processingDir = runtimeServer.home.resolve("processing/nouryon/inbound");
+        Path processedDir = runtimeServer.home.resolve("processed/nouryon/inbound");
+        Path errorDir = runtimeServer.home.resolve("error/nouryon/inbound");
 
         harness.poller().start();
 
@@ -345,7 +347,7 @@ class RuntimeConversionPipelineIT {
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.FILES_FAILED_METRIC).count()).isZero();
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count()).isZero();
         assertThat(Files.exists(errorDir)).isFalse();
-        assertThat(Files.exists(processedFile)).isFalse();
+        assertThat(Files.exists(TimestampedFiles.processedFile(processedDir, "order_transient.xml"))).isFalse();
         try (var claimedEntries = Files.list(processingDir)) {
             List<Path> claimedFiles = claimedEntries.toList();
             assertThat(claimedFiles).hasSize(1);
@@ -360,11 +362,12 @@ class RuntimeConversionPipelineIT {
         harness.poller().start();
 
         awaitCondition(Duration.ofSeconds(15), () ->
-                Files.isRegularFile(processedFile)
+                Files.isRegularFile(TimestampedFiles.processedFile(processedDir, "order_transient.xml"))
                         && harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count() >= 1.0);
         harness.poller().stop();
 
-        Document deliveredDoc = parseOutputDom(Files.readAllBytes(processedFile));
+        Document deliveredDoc = parseOutputDom(
+                Files.readAllBytes(TimestampedFiles.processedFile(processedDir, "order_transient.xml")));
         assertThat(deliveredDoc.getDocumentElement().getTagName()).isEqualTo("SHP_OBDLV_SAVE_REPLICA05");
         assertDirectoryEmpty(processingDir);
         assertThat(Files.exists(errorDir)).isFalse();
@@ -472,7 +475,7 @@ class RuntimeConversionPipelineIT {
 
         RuntimeSftpProperties runtimeProps = new RuntimeSftpProperties(
                 "127.0.0.1", runtimeServer.port(), RUNTIME_SFTP_USER, runtimeServer.password,
-                null, null, null, "/Clients", true, 5_000L, 5_000, 5 * 1024 * 1024L);
+                null, null, null, "/", true, 5_000L, 5_000, 5 * 1024 * 1024L);
         SftpRuntimeInterfaceStorage realStorage = new SftpRuntimeInterfaceStorage(
                 runtimeServer.template, runtimeProps, clock);
         RuntimeInterfaceStorage storage = storageDecorator.apply(realStorage);
