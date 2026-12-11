@@ -43,17 +43,18 @@ export default function VersionControl() {
   const [searchTerm, setSearchTerm] = useState(customerFilter)
   const [appliedFilter, setAppliedFilter] = useState(customerFilter)
 
-  // Clicking another customer in the sidebar while on this page updates the search
+  // Clicking a customer in the sidebar while on this page updates the search
   if (customerFilter !== appliedFilter) {
     setAppliedFilter(customerFilter)
-    setSearchTerm(customerFilter)
+    if (customerFilter) {
+      setSearchTerm(customerFilter)
+    }
   }
 
   function handleSearchChange(value: string) {
     setSearchTerm(value)
     // Editing or clearing the search box clears ?klant= so the sidebar tree stays in sync
     if (customerFilter) {
-      setAppliedFilter('')
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev)
