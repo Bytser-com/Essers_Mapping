@@ -48,6 +48,7 @@ def parse_mapping_excel(file_source: str | Path | bytes | BinaryIO) -> MappingPa
     workbook = openpyxl.load_workbook(stream, data_only=True, read_only=True)
     try:
         sheet = _select_mapping_sheet(workbook)
+        sheet.reset_dimensions()
         rows = list(sheet.iter_rows(values_only=True))
         header_row = _find_header_row(rows)
         header_values = rows[header_row - 1] if header_row - 1 < len(rows) else ()

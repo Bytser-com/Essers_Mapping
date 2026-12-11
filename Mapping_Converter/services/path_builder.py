@@ -124,10 +124,11 @@ def extract_paths(
 ) -> list[str]:
     """Extract and validate one or more ordered XML paths from Excel path columns."""
     if full and full.strip():
-        return [validate_xml_path(path, label) for path in _parse_cell_lines(full, label)]
+        entries, _ = _parse_cell_lines(full, label)
+        return [validate_xml_path(path, label) for path in entries]
 
     parsed_cols = [_parse_cell_lines(value, label) for value in (parent, segment, field)]
-    max_count = max((len(col) for col in parsed_cols), default=0)
+    max_count = max((len(entries) for entries, _ in parsed_cols), default=0)
     if max_count == 0:
         return []
 
@@ -151,44 +152,44 @@ def _join_and_validate_rows(
 
 
 def _broadcast_columns(
-    parsed_cols: list[list[str]],
+    parsed_cols: list[tuple[list[str], bool]],
     max_count: int,
     label: str,
 ) -> list[list[str | None]]:
     resolved: list[list[str | None]] = []
-    for col in parsed_cols:
-        if len(col) == 0:
+    for entries, is_numbered in parsed_cols:
+        if len(entries) == 0:
             resolved.append([None] * max_count)
-        elif len(col) == 1:
-            resolved.append([col[0]] * max_count)
-        elif len(col) == max_count:
-            resolved.append(list(col))
+        elif len(entries) == max_count:
+            resolved.append(list(entries))
+        elif len(entries) == 1 and not is_numbered:
+            resolved.append([entries[0]] * max_count)
         else:
             raise ValueError(
-                f'Mismatched number of lines in {label} columns ({len(col)} vs {max_count})'
+                f'Mismatched number of lines in {label} columns ({len(entries)} vs {max_count})'
             )
     return resolved
 
 
-def _parse_cell_lines(value: str | None, label: str) -> list[str]:
-    """Split a cell into ordered entries, validating sequential ``1.``, ``2.``, ... prefixes."""
+def _parse_cell_lines(value: str | None, label: str) -> tuple[list[str], bool]:
+    """Split a cell into ``(entries, is_numbered)``, validating sequential ``1.``, ``2.``, ... prefixes."""
     if not value:
-        return []
+        return [], False
     lines = [
         line.strip()
         for line in value.replace('\r\n', '\n').replace('\r', '\n').split('\n')
         if line.strip()
     ]
     if not lines:
-        return []
+        return [], False
 
     parsed = [entry for line in lines if (entry := _parse_numbered_line(line)) is not None]
     if not parsed:
-        return lines
+        return lines, False
     if len(parsed) != len(lines):
         raise ValueError(f'Mixed numbered and unnumbered lines in {label}')
 
-    return _order_numbered_entries(parsed, label)
+    return _order_numbered_entries(parsed, label), True
 
 
 def _parse_numbered_line(line: str) -> tuple[int, str] | None:

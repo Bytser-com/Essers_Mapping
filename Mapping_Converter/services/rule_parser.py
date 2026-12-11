@@ -611,6 +611,9 @@ class _ExpressionParser:
                 state.has_nested = True
                 return var_name, close_idx + 1, False
 
+            if upper in _RULE_ALIASES:
+                raise ValueError(f"Unsupported nested operator '{tok.value}' in FORM expression")
+
             fn_args = split_top_level_args(call_inner)
             rewritten_args = [self._rewrite_formula_tokens(arg, state, depth=depth + 1) for arg in fn_args]
             return f"{tok.value}({', '.join(rewritten_args)})", close_idx + 1, False

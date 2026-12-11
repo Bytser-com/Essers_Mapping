@@ -393,3 +393,25 @@ def test_convert_excel_to_json_file(tmp_path):
 def test_unreadable_workbook_raises():
     with pytest.raises(Exception):  # noqa: B017 - openpyxl raises different error types
         parse_mapping_excel(b'not a zip or excel')
+
+
+def test_parse_mapping_excel_handles_stale_sheet_dimension():
+    import re
+    import zipfile
+
+    raw = v7_workbook_bytes([[
+        'MP-007', '/DELVRY03/IDOC', 'E1EDL20', 'VBELN',
+        '/SHP_OBDLV_SAVE_REPLICA05/IDOC', 'E1BPOBDLVHDR', 'DELIV_NUMB',
+        'DIRECT', None, 95, 'No', '', None,
+    ]])
+    patched = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw), 'r') as zin, zipfile.ZipFile(patched, 'w') as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == 'xl/worksheets/sheet1.xml':
+                data = re.sub(rb'<dimension ref="[^"]*"', b'<dimension ref="A1:A1"', data)
+            zout.writestr(item, data)
+
+    package = parse_mapping_excel(patched.getvalue())
+    assert len(package.mappings) == 1
+    assert package.mappings[0].target_path == '/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1BPOBDLVHDR/DELIV_NUMB'

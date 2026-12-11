@@ -274,3 +274,9 @@ def test_form_enforces_maximum_nesting_depth():
     deeply_nested = '(' * 40 + '$1' + ')' * 40
     with pytest.raises(ValueError, match='maximum nesting depth'):
         parse_mapping_rule('FORM', deeply_nested, [SRC1], [TGT1])
+
+
+@pytest.mark.parametrize('expr', ['DIRECT($1) + 1', 'LOOP($1) + 1', 'MANY($1) + 1', 'BLANK() + 1'])
+def test_form_rejects_non_nestable_mapping_operators(expr):
+    with pytest.raises(ValueError, match='Unsupported nested operator'):
+        parse_mapping_rule('FORM', expr, [SRC1], [TGT1])

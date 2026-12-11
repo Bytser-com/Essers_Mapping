@@ -132,6 +132,9 @@ def test_extract_paths_rejects_gaps_duplicates_mixed_and_mismatched_counts():
     with pytest.raises(ValueError, match='Mismatched'):
         extract_paths(parent='/R', segment='1. S1\n2. S2', field='1. A\n2. B\n3. C')
 
+    with pytest.raises(ValueError, match='Mismatched'):
+        extract_paths(parent='1. /R', segment='1. S1\n2. S2', field='1. A\n2. B')
+
     with pytest.raises(ValueError, match='start at 1'):
         extract_paths(parent='/R', segment='S', field='0. A\n1. B')
 
