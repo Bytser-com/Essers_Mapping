@@ -38,7 +38,7 @@ function getPackageSearchFields(pkg: MappingPackageOverview): string[] {
 export default function VersionControl() {
   const navigate = useNavigate()
   // ?klant=<name> (customer level in the sidebar) opens the overview filtered on that customer
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const customerFilter = searchParams.get('klant') ?? ''
   const [searchTerm, setSearchTerm] = useState(customerFilter)
   const [appliedFilter, setAppliedFilter] = useState(customerFilter)
@@ -47,6 +47,22 @@ export default function VersionControl() {
   if (customerFilter !== appliedFilter) {
     setAppliedFilter(customerFilter)
     setSearchTerm(customerFilter)
+  }
+
+  function handleSearchChange(value: string) {
+    setSearchTerm(value)
+    // Editing or clearing the search box clears ?klant= so the sidebar tree stays in sync
+    if (customerFilter) {
+      setAppliedFilter('')
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete('klant')
+          return next
+        },
+        { replace: true },
+      )
+    }
   }
 
   const fetchPackages = useMappingPackageStore((state) => state.fetchPackages)
@@ -77,7 +93,7 @@ export default function VersionControl() {
         <input
           type="search"
           value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
+          onChange={(e) => handleSearchChange(e.target.value)}
           placeholder="Waar ben je naar op zoek?..."
           aria-label="Zoek een klant op naam"
           className="flex-1 bg-transparent text-[13px] text-anthracite placeholder:text-grey focus:outline-none"

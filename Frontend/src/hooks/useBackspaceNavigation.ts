@@ -19,6 +19,8 @@ export function useBackspaceNavigation() {
       if (event.key !== 'Backspace' || event.defaultPrevented) return
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (isEditable(event.target) || !canGoBack) return
+      // Do not navigate away behind an open modal dialog
+      if (document.querySelector('dialog[open]')) return
 
       event.preventDefault()
       void navigate(-1)

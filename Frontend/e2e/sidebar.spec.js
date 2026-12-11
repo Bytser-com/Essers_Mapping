@@ -44,4 +44,55 @@ test.describe('E2E - Sidebar', () => {
     await expect(versionControl).toHaveAttribute('aria-current', 'page')
     await expect(home).not.toHaveAttribute('aria-current', 'page')
   })
+
+  test('TC-319-02 sidebar tree shows Bedrijf -> Type -> Versie and logo returns Home', xrayTest('IT2627T06-363'), async ({ page }) => {
+    await page.route('**/api/version-control/**', (route) => {
+      if (route.request().url().includes('/changes')) {
+        return route.fulfill({ json: { company: 'nouryon', packageType: 'inbound', version: 'v2', isActive: false, changes: [] } })
+      }
+      return route.fulfill({ json: [] })
+    })
+
+    await page.goto('/package-versions/nouryon/inbound/v2')
+
+    const tree = page.getByRole('list', { name: 'Huidige locatie in Version Control' })
+    await expect(tree.getByRole('link', { name: 'nouryon' })).toBeVisible()
+    await expect(tree.getByRole('link', { name: 'inbound' })).toBeVisible()
+    await expect(tree.getByRole('link', { name: 'Versie 2' })).toHaveAttribute('aria-current', 'page')
+
+    // Clicking customer filters Version Control and keeps customer node active until search is cleared
+    await tree.getByRole('link', { name: 'nouryon' }).click()
+    await expect(page).toHaveURL(/\/version-control\?klant=nouryon$/)
+    const searchBox = page.getByRole('searchbox', { name: 'Zoek een klant op naam' })
+    await expect(searchBox).toHaveValue('nouryon')
+
+    await searchBox.fill('')
+    await expect(page).toHaveURL(/\/version-control$/)
+    await expect(page.getByRole('list', { name: 'Huidige locatie in Version Control' })).toHaveCount(0)
+
+    // Clicking H.Essers logo navigates back to Home
+    await page.getByRole('link', { name: 'Naar de hoofdpagina' }).click()
+    await expect(page).toHaveURL(/\/$/)
+    await expect(page.getByTestId('home-page')).toBeVisible()
+  })
+
+  test('TC-319-03 Backspace navigates back outside inputs and edits text inside inputs', xrayTest('IT2627T06-364'), async ({ page }) => {
+    await page.route('**/api/version-control/**', (route) => route.fulfill({ json: [] }))
+
+    await page.getByRole('navigation').getByRole('link', { name: 'Version Control' }).click()
+    await expect(page).toHaveURL(/\/version-control$/)
+
+    // Inside search box: Backspace edits text instead of navigating back
+    const searchBox = page.getByRole('searchbox', { name: 'Zoek een klant op naam' })
+    await searchBox.fill('abc')
+    await searchBox.press('Backspace')
+    await expect(searchBox).toHaveValue('ab')
+    await expect(page).toHaveURL(/\/version-control$/)
+
+    // Outside inputs: Backspace goes back to Home
+    await page.locator('h1').click()
+    await page.keyboard.press('Backspace')
+    await expect(page).toHaveURL(/\/$/)
+    await expect(page.getByTestId('home-page')).toBeVisible()
+  })
 })

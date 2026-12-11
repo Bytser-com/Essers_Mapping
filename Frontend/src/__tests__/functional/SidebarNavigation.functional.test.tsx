@@ -105,6 +105,22 @@ describe('Version Control filtered from the sidebar (story 319)', () => {
     expect(await screen.findByText('Nouryon')).toBeInTheDocument()
     expect(screen.queryByText('Brevalis')).not.toBeInTheDocument()
   })
+
+  it('TC-319-02 clears the sidebar customer level when the search box is cleared or edited', async () => {
+    render(
+      <MemoryRouter initialEntries={['/version-control?klant=nouryon']}>
+        <Sidebar />
+        <VersionControl />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('list', { name: 'Huidige locatie in Version Control' })).toBeInTheDocument()
+    const searchBox = screen.getByRole('searchbox', { name: 'Zoek een klant op naam' })
+    await userEvent.clear(searchBox)
+
+    expect(screen.queryByRole('list', { name: 'Huidige locatie in Version Control' })).not.toBeInTheDocument()
+    expect(await screen.findByText('Brevalis')).toBeInTheDocument()
+  })
 })
 
 describe('Backspace navigation (story 319)', () => {
@@ -170,5 +186,35 @@ describe('Backspace navigation (story 319)', () => {
     fireEvent.keyDown(document.body, { key: 'Backspace', ctrlKey: true })
 
     expect(screen.getByRole('heading', { name: 'Tweede' })).toBeInTheDocument()
+  })
+
+  it('TC-319-03 ignores Backspace while a modal dialog is open', async () => {
+    function DialogPage() {
+      useBackspaceNavigation()
+      return (
+        <div>
+          <h1>Met dialoog</h1>
+          <dialog open>
+            <button type="button">Annuleren</button>
+          </dialog>
+        </div>
+      )
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route path="/" element={<Link to="/modal">Open</Link>} />
+          <Route path="/modal" element={<DialogPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await userEvent.click(screen.getByRole('link', { name: 'Open' }))
+    expect(screen.getByRole('heading', { name: 'Met dialoog' })).toBeInTheDocument()
+
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Annuleren' }), { key: 'Backspace' })
+
+    expect(screen.getByRole('heading', { name: 'Met dialoog' })).toBeInTheDocument()
   })
 })
