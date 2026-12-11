@@ -1,5 +1,7 @@
 import { useEffect } from 'react'
 import avatar from '../assets/sidebar/avatar.svg'
+import { useTranslation } from '../i18n'
+import type { Language } from '../i18n/language'
 import { useThemeStore } from '../stores/themeStore'
 
 type UserSettingsDialogProps = {
@@ -44,6 +46,7 @@ function MoonIcon() {
 }
 
 export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDialogProps>) {
+  const { t, language, setLanguage } = useTranslation()
   const resolvedScheme = useThemeStore((state) => state.resolvedScheme)
   const toggleTheme = useThemeStore((state) => state.toggleTheme)
   const isDark = resolvedScheme === 'dark'
@@ -85,42 +88,59 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
               <h2 id="user-settings-title" className="m-0 font-title text-lg font-bold text-anthracite">
                 Analist A
               </h2>
-              <p className="m-0 text-xs text-grey">Analist</p>
+              <p className="m-0 text-xs text-grey">{t('sidebar.role')}</p>
             </div>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isDark}
-            aria-label="Donkere modus"
-            title={isDark ? 'Schakel naar lichte modus' : 'Schakel naar donkere modus'}
-            onClick={toggleTheme}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-line-grey bg-background px-2.5 py-1.5 text-xs font-medium text-anthracite transition-colors hover:border-anthracite/40"
-          >
-            <span className={isDark ? 'text-grey' : 'text-anthracite'}>
-              <SunIcon />
-            </span>
-            <span
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                isDark ? 'bg-[#a50000]' : 'bg-mid-grey/60'
-              }`}
+          <div className="flex flex-col items-end gap-2">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isDark}
+              aria-label={t('settings.darkModeAriaLabel')}
+              title={isDark ? t('settings.switchToLight') : t('settings.switchToDark')}
+              onClick={toggleTheme}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-line-grey bg-background px-2.5 py-1.5 text-xs font-medium text-anthracite transition-colors hover:border-anthracite/40"
             >
+              <span className={isDark ? 'text-grey' : 'text-anthracite'}>
+                <SunIcon />
+              </span>
               <span
-                className={`inline-block size-3.5 rounded-full bg-white shadow-xs transition-transform ${
-                  isDark ? 'translate-x-4.5' : 'translate-x-0.5'
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  isDark ? 'bg-[#a50000]' : 'bg-mid-grey/60'
                 }`}
-              />
-            </span>
-            <span className={isDark ? 'text-anthracite' : 'text-grey'}>
-              <MoonIcon />
-            </span>
-          </button>
+              >
+                <span
+                  className={`inline-block size-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                    isDark ? 'translate-x-4.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+              <span className={isDark ? 'text-anthracite' : 'text-grey'}>
+                <MoonIcon />
+              </span>
+            </button>
+
+            <div className="relative">
+              <select
+                aria-label={t('settings.languageAriaLabel')}
+                value={language}
+                onChange={(event) => setLanguage(event.target.value as Language)}
+                className="cursor-pointer appearance-none rounded-small border border-line-grey bg-background py-1.5 pr-7 pl-3 text-xs font-semibold text-anthracite transition-colors hover:border-anthracite/40 focus:border-anthracite focus:outline-none"
+              >
+                <option value="nl">{t('settings.languageOptions.nl')}</option>
+                <option value="en">{t('settings.languageOptions.en')}</option>
+              </select>
+              <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-[10px] text-grey">
+                ▾
+              </span>
+            </div>
+          </div>
         </div>
 
         <div className="flex justify-end">
           <button type="button" className="btn" onClick={onClose}>
-            Sluiten
+            {t('common.close')}
           </button>
         </div>
       </dialog>

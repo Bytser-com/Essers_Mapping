@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "../i18n";
 import type { Proposal } from "../types/proposal";
 import {
   getProposal,
@@ -23,16 +24,14 @@ export function buildApprovalMessage(
   if (success) {
     return {
       type: "success",
-      title: override ? "Voorstel goedgekeurd na overschrijving." : "Voorstel goedgekeurd.",
-      message: override
-        ? "De AI-controle is overschreven en het voorstel is geconverteerd naar een Mapping Package."
-        : "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
+      title: override ? t("approvalMessages.overrideSuccessTitle") : t("approvalMessages.successTitle"),
+      message: override ? t("approvalMessages.overrideSuccessMessage") : t("approvalMessages.successMessage"),
     };
   }
   return {
     type: "error",
-    title: override ? "Overschrijven mislukt." : "Goedkeuren mislukt.",
-    message: errorMsg || "Er is een probleem opgetreden bij het goedkeuren van het voorstel.",
+    title: override ? t("approvalMessages.overrideErrorTitle") : t("approvalMessages.errorTitle"),
+    message: errorMsg || t("approvalMessages.defaultError"),
   };
 }
 
@@ -149,7 +148,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       await deleteProposal(company, version, proposalType, deleteCheck);
       set({
         proposal: null,
-        deleteSuccessMessage: `Voorstel voor ${company} (${version}) is succesvol verwijderd.`,
+        deleteSuccessMessage: t("approvalMessages.deleteSuccess", { company, version }),
       });
       return true;
     } catch (err) {

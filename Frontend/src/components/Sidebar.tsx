@@ -6,6 +6,7 @@ import iconHomeActive from '../assets/sidebar/icon-home-active.svg'
 import iconVersionControl from '../assets/sidebar/icon-version-control.svg'
 import iconVersionControlActive from '../assets/sidebar/icon-version-control-active.svg'
 import avatar from '../assets/sidebar/avatar.svg'
+import { useTranslation } from '../i18n'
 import UserSettingsDialog from './UserSettingsDialog'
 
 type NavItem = {
@@ -26,6 +27,7 @@ const navItems: NavItem[] = [
 ]
 
 function Sidebar() {
+  const { t } = useTranslation()
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
 
   return (
@@ -34,7 +36,7 @@ function Sidebar() {
       <div className="flex flex-col items-start gap-[10px] px-2 pt-1 pb-5">
         <img src={logoHEssers} alt="H.Essers" className="h-[78px] w-[96px]" />
         <p className="font-['Montserrat',sans-serif] text-[15px] font-bold whitespace-nowrap text-white">
-          AI Mapping Engine
+          {t('sidebar.appName')}
         </p>
       </div>
 
@@ -68,13 +70,13 @@ function Sidebar() {
         <button
           type="button"
           onClick={() => setIsSettingsOpen(true)}
-          aria-label="Analist A, instellingen"
+          aria-label={t('sidebar.settingsAriaLabel')}
           className="flex w-full cursor-pointer items-center gap-[10px] rounded-lg px-2 py-[10px] text-left transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white/70"
         >
           <img src={avatar} alt="" width={32} height={32} />
           <div className="flex flex-col whitespace-nowrap">
             <p className="text-[13px] font-semibold text-white">Analist A</p>
-            <p className="text-[12px] text-white/75">Analist</p>
+            <p className="text-[12px] text-white/75">{t('sidebar.role')}</p>
           </div>
         </button>
       </div>

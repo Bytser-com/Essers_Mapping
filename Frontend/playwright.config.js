@@ -18,6 +18,7 @@ export default defineConfig({
   ],
   use: {
     baseURL: BASE_URL,
+    locale: 'nl-BE',
     trace: 'on-first-retry',
   },
   projects: [

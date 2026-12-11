@@ -1,10 +1,18 @@
 import { useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
 import Sidebar from './components/Sidebar'
+import { subscribeToLanguageChanges } from './stores/languageStore'
 import { subscribeToThemeChanges } from './stores/themeStore'
 
 function App() {
-  useEffect(() => subscribeToThemeChanges(), [])
+  useEffect(() => {
+    const unsubscribeTheme = subscribeToThemeChanges()
+    const unsubscribeLanguage = subscribeToLanguageChanges()
+    return () => {
+      unsubscribeTheme()
+      unsubscribeLanguage()
+    }
+  }, [])
 
   return (
     <div className="flex min-h-screen bg-background text-anthracite">
