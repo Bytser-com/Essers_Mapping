@@ -97,11 +97,12 @@ van precies die analyse. Gefaalde voorwaarden (inclusief `new_coverage`), ontbre
 exitcode 1. Een fout tijdens het scannen zelf blijft ook blokkeren.
 Het JSON-gateresultaat staat in het artifact `sonarqube-reports`, onder
 `test-results/sonarqube-quality-gate.json`.
-De waarschuwingen en fouten bevatten een link naar de bijbehorende analyse op
-SonarQube. De samenvatting van de Actions-run toont die link ook, naast het exacte
-gateresultaat en het projectdashboard. Dat dashboard toont altijd de nieuwste
-analyse. Als de analysehistoriek niet beschikbaar is, verwijst de analyselink
-naar het exacte gateresultaat als JSON; de regels voor slagen of falen blijven gelijk.
+Bij `new_violations` verwijst de foutmelding naar de nieuwe issues in de SonarQube-GUI.
+Daar kun je per melding de regel, het bestand en de betrokken code bekijken.
+Deze issuepagina toont de nieuwste analyse. De samenvatting van de Actions-run
+bevat ook de analysehistoriek en het exacte gateresultaat als JSON. Als de juiste
+analyse niet gevonden wordt in de historiek, opent de link het algemene
+historiekoverzicht. Het slagen of falen blijft gebaseerd op de exacte scan van de run.
 
 De scanner controleert bij de installatie een GPG-handtekening. We bewaren de
 geverifieerde scanner in een cache, ook als de analyse vervolgens een rode gate
