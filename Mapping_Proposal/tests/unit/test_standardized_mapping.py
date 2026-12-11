@@ -129,3 +129,47 @@ def test_validator_does_not_restore_removed_v8_fields():
     assert not rejected and not issues
     assert 'risk_category' not in accepted[0]
     assert 'evidence' not in accepted[0]
+
+
+def test_direct_from_repeated_source_requires_specific_occurrence_question():
+    source = '/Source/Partner/CITY1'
+    target = '/Target/Header/CITY'
+    accepted, rejected, issues = validate_mappings(
+        [_mapping(source, target, confidence=95)],
+        [{'path': source, 'repeating_ancestors': ['/Source/Partner']}],
+        [{'path': target, 'repeating_ancestors': []}],
+    )
+    assert not rejected and not issues
+    assert accepted[0]['requires_review'] is True
+    assert 'Which occurrence of repeating source segment /Source/Partner' in accepted[0]['review_question']
+    assert 'qualifier or selection rule' in accepted[0]['review_question']
+
+
+def test_loop_target_not_seen_repeating_is_unverified_not_impossible():
+    source = '/Source/Partner/CITY1'
+    target = '/Target/Address/CITY'
+    loop = json.dumps({'source_segment_path': '/Source/Partner',
+                       'target_segment_path': '/Target/Address'})
+    accepted, rejected, issues = validate_mappings(
+        [_mapping(source, target, loop=loop)],
+        [{'path': source, 'repeating_ancestors': ['/Source/Partner']}],
+        [{'path': target, 'repeating_ancestors': []}],
+    )
+    assert not rejected
+    assert len(issues) == 1
+    assert 'not observed repeating' in issues[0]['issues'][0]
+    assert 'cardinality remains unverified' in issues[0]['issues'][0]
+    assert accepted[0]['loop'] == loop  # Advisory context is not silently discarded.
+    assert accepted[0]['requires_review'] is True
+    assert 'Can target segment /Target/Address repeat' in accepted[0]['review_question']
+    assert 'parent-child' in accepted[0]['review_question']
+
+
+def test_review_question_is_added_when_ai_only_sets_review_flag():
+    accepted, rejected, issues = validate_mappings(
+        [_mapping('/Source/ID', requires_review=True, review_question='')],
+        [{'path': '/Source/ID'}], [{'path': '/Target/Line/Value'}],
+    )
+    assert not rejected and not issues
+    assert accepted[0]['requires_review'] is True
+    assert 'uncertainty must be resolved' in accepted[0]['review_question']

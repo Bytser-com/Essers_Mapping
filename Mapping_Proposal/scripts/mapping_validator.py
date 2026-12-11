@@ -131,53 +131,98 @@ def _normalize_review_priority(mapping: dict, problems: list[str]) -> None:
         )
 
 
+def _add_review_question(mapping: dict, question: str) -> None:
+    """Append a concrete validator concern without replacing Gemini's question."""
+    if not question:
+        return
+    existing = _clean(mapping.get('review_question'))
+    if question not in existing:
+        mapping['review_question'] = f'{existing} {question}'.strip()
+
+
 def _normalize_mapping(mapping: dict, source_paths: set[str],
                        source_fields: list[dict], target_fields: list[dict]) -> list[str]:
-    """Normalize mapping fields and return structural validation issues."""
+    """Normalize field proposals and highlight unverified repetition handling."""
     rule, problems = structural_problems(mapping, source_paths)
+    source_path = _clean(mapping.get('source_path'))
+    target_path = _clean(mapping.get('target_path'))
+    source_field = next((f for f in source_fields if f['path'] == source_path), None)
+    target_field = next((f for f in target_fields if f['path'] == target_path), None)
 
     loop = loop_definition(_clean(mapping.get('loop')))
     if loop:
-        initial_problem_count = len(problems)
         source_segment = loop['source_segment_path']
         target_segment = loop['target_segment_path']
-        source_field = next((f for f in source_fields if f['path'] == _clean(mapping.get('source_path'))), None)
-        target_field = next((f for f in target_fields if f['path'] == _clean(mapping.get('target_path'))), None)
         source_has_segment = any(f['path'].startswith(source_segment + '/') for f in source_fields)
-        if (not source_has_segment or not _clean(mapping.get('target_path')).startswith(target_segment + '/')
-                or (source_field is not None and not source_field['path'].startswith(source_segment + '/'))):
+        boundaries_valid = (
+            source_has_segment
+            and target_path.startswith(target_segment + '/')
+            and (source_field is None or source_path.startswith(source_segment + '/'))
+        )
+        if not boundaries_valid:
             problems.append('LOOP context violates source/target parent-child boundaries')
-        if source_field and source_segment not in source_field.get('repeating_ancestors', []):
-            problems.append('LOOP source segment has no observed repetition')
-        if target_field and target_segment not in target_field.get('repeating_ancestors', []):
-            problems.append('LOOP target segment has no observed repetition')
-        # Invalid contexts must never be exported as real LOOP definitions.
-        if len(problems) > initial_problem_count:
             mapping['loop'] = ''
-        # LOOP execution is a separate converter concern; require expert approval.
+            _add_review_question(mapping, 'Which source and target parent segments should be associated?')
+        elif source_field and source_segment not in source_field.get('repeating_ancestors', []):
+            problems.append('Proposed LOOP source segment has no observed sibling repetition')
+            mapping['loop'] = ''
+            _add_review_question(mapping, f'Does source segment {source_segment} actually repeat?')
+        else:
+            # This is a question about *historical observations*, not proof that
+            # the target schema cannot repeat. Keep the loop as advisory metadata.
+            if target_field and target_segment not in target_field.get('repeating_ancestors', []):
+                problems.append('LOOP target segment not observed repeating in historical converted XML; '
+                                'target cardinality remains unverified')
+                _add_review_question(
+                    mapping,
+                    f'Can target segment {target_segment} repeat once per {source_segment} '
+                    'occurrence? Verify parent-child boundaries and target cardinality.',
+                )
+            else:
+                _add_review_question(
+                    mapping,
+                    f'Is the proposed LOOP {source_segment} -> {target_segment} valid '
+                    'for each corresponding record? Confirm converter support.',
+                )
+        # LOOP is advisory and not yet executable by the converter.
         mapping['requires_review'] = True
     elif _clean(mapping.get('loop')):
         mapping['loop'] = ''
         mapping['requires_review'] = True
+        _add_review_question(mapping, 'What repeating source/target context was intended?')
 
-    target_field = next((f for f in target_fields if f['path'] == _clean(mapping.get('target_path'))), None)
-    if (rule in {'DIRECT', 'FIXED'} and target_field
-            and target_field.get('repeating_ancestors') and not loop_definition(mapping.get('loop', ''))):
-        # A field copy does not itself construct repeated target records.
+    # DIRECT does not select one occurrence from a repeating source on its own.
+    # Even a plausible name match may require a partner qualifier or condition.
+    source_repeats = (source_field or {}).get('repeating_ancestors', [])
+    target_repeats = (target_field or {}).get('repeating_ancestors', [])
+    if rule == 'DIRECT' and source_repeats and not loop_definition(mapping.get('loop', '')):
         mapping['requires_review'] = True
+        _add_review_question(
+            mapping,
+            f'Which occurrence of repeating source segment {source_repeats[-1]} '
+            f'supplies {target_path}? Verify the required qualifier or selection rule.',
+        )
+    if rule in {'DIRECT', 'FIXED'} and target_repeats and not loop_definition(mapping.get('loop', '')):
+        mapping['requires_review'] = True
+        _add_review_question(
+            mapping,
+            f'How should repeating target segment {target_repeats[-1]} be created '
+            'and matched to source records?',
+        )
 
-    mapping['target_path'] = _clean(mapping['target_path'])
-    mapping['source_path'] = _clean(mapping['source_path'])
+    mapping['target_path'] = target_path
+    mapping['source_path'] = source_path
     mapping['rule_type'] = rule
-    mapping['confidence'] = _normalize_confidence(
-        mapping['confidence'], problems
-    )
-    mapping['requires_review'] = _requires_review(
-        mapping['requires_review'], problems, rule
-    )
-
+    mapping['confidence'] = _normalize_confidence(mapping['confidence'], problems)
+    mapping['requires_review'] = _requires_review(mapping['requires_review'], problems, rule)
+    if mapping['requires_review'] and not _clean(mapping.get('review_question')):
+        if rule in {'BLANK', 'NOT_MAPPED', 'REVIEW_REQUIRED'}:
+            _add_review_question(mapping, f'Which source or business rule should populate {target_path}?')
+        elif problems:
+            _add_review_question(mapping, f'How should the validation issue be resolved: {problems[0]}?')
+        else:
+            _add_review_question(mapping, f'What uncertainty must be resolved for {target_path}?')
     _normalize_review_priority(mapping, problems)
-
     mapping['validation_issues'] = problems
     return problems
 
@@ -191,7 +236,7 @@ def _flag_duplicate_targets(accepted: list[dict]) -> None:
             message = 'Multiple proposals for same target; verify conditions/priority'
             mapping['validation_issues'].append(message)
             mapping['requires_review'] = True
-
+            _add_review_question(mapping, 'Which of the duplicate target proposals should be retained?')
 
 
 def validate_mappings(proposals: list, source_fields: list, target_fields: list):

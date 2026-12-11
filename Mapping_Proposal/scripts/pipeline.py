@@ -30,6 +30,7 @@ from .config import (
 )
 from .errors import ConfigError, InputDataError, QuotaExceededError
 from .excel_generator import export_excel
+from .compact_source import build_compact_source
 from .experiment_tracker import ExperimentTracker
 from .historical_evidence import extract_reference_evidence
 from .mapping_validator import find_proposals_needing_retry, validate_mappings
@@ -53,7 +54,7 @@ logger = logging.getLogger(__name__)
 CODE_FILES = [
     ROOT / 'main.py',
     *(ROOT / 'scripts' / name for name in (
-        'config.py', 'errors.py', 'models.py', 'pipeline.py', 'xml_parser.py',
+        'config.py', 'errors.py', 'models.py', 'pipeline.py', 'xml_parser.py', 'compact_source.py',
         'readprompt.py', 'prompt_builder.py', 'mapping_validator.py', 'historical_evidence.py', 'excel_generator.py',
         'experiment_tracker.py', 'safe_files.py',
     )),
@@ -143,6 +144,7 @@ class _Inputs:
     all_target_fields: list[dict]
     target_fields: list[dict]
     source_docs: list[dict]
+    compact_source: dict | None
     historical_docs: list[dict]
     batches: list[list[dict]]
     first_request_chars: int
@@ -192,9 +194,15 @@ def _prepare(settings: MappingSettings) -> _Inputs:
     if settings.limit_targets:
         target_fields = target_fields[:settings.limit_targets]
 
-    # The AI provider receives SELECTED complete raw XML files, not all hundreds by default.
+    # Compact mode replaces BOTH the verbose source inventory sent to the AI
+    # and raw source XML samples with ONE JSON tree assembled from all files.
+    # The source_fields list remains for local validation and is not duplicated
+    # in the compact-mode request. Historical pairs stay untouched.
     try:
-        source_docs = select_raw_examples(source_files, settings.source_samples, settings.max_source_chars)
+        compact_source = (build_compact_source(source_files, source_fields)
+                          if settings.source_format == 'compact-json' else None)
+        source_docs = (select_raw_examples(source_files, settings.source_samples, settings.max_source_chars)
+                       if settings.source_format == 'legacy' and settings.source_samples else [])
         historical_docs = select_historical_examples(pairs, settings.history_pairs)
     except ValueError as error:
         raise InputDataError(str(error)) from error
@@ -203,12 +211,13 @@ def _prepare(settings: MappingSettings) -> _Inputs:
                for i in range(0, len(target_fields), settings.batch_size)]
     # Build the first request only to report its size in the preview.
     first_contents = build_mapping_contents(
-        source_fields, batches[0], all_target_fields, source_docs, historical_docs
+        source_fields, batches[0], all_target_fields, source_docs, historical_docs,
+        compact_source=compact_source,
     )
     return _Inputs(
         source_files=source_files, pairs=pairs, converted_files=converted_files,
         source_fields=source_fields, all_target_fields=all_target_fields,
-        target_fields=target_fields, source_docs=source_docs,
+        target_fields=target_fields, source_docs=source_docs, compact_source=compact_source,
         historical_docs=historical_docs, batches=batches,
         first_request_chars=len(first_contents),
     )
@@ -229,7 +238,11 @@ def _preview(inputs: _Inputs, settings: MappingSettings) -> PreviewResult:
         historical_documents=[f"{p['company']}/{p['pair_id']}" for p in inputs.historical_docs],
         first_request_chars=inputs.first_request_chars,
         batch_count=len(inputs.batches),
-        source_budget_warning=len(inputs.source_docs) < settings.source_samples,
+        source_budget_warning=(settings.source_format == 'legacy' and
+                               len(inputs.source_docs) < settings.source_samples),
+        source_format=settings.source_format,
+        compact_source_chars=(len(json.dumps(inputs.compact_source, ensure_ascii=False,
+                               separators=(',', ':'))) if inputs.compact_source is not None else 0),
     )
 
 
@@ -244,8 +257,12 @@ def log_preview(preview: PreviewResult) -> None:
                 f'{preview.source_field_count} unique source fields.')
     logger.info(f'Target format: {preview.converted_file_count} historical converted XML files; '
                 f'{preview.target_path_count} total paths, {preview.selected_target_count} selected.')
-    logger.info(f'Raw customer XMLs provided to AI: {len(preview.source_documents)}')
-    logger.info('  ' + ', '.join(preview.source_documents))
+    logger.info(f'Source format: {preview.source_format}')
+    if preview.source_format == 'compact-json':
+        logger.info(f'Merged customer JSON payload: {preview.compact_source_chars:,} characters; raw customer XMLs: 0')
+    else:
+        logger.info(f'Raw customer XMLs provided to AI: {len(preview.source_documents)}')
+        logger.info('  ' + (', '.join(preview.source_documents) or '(none; legacy source inventory only)'))
     logger.info(f'Matched historical pairs provided to AI: {len(preview.historical_documents)}')
     logger.info('  ' + (', '.join(preview.historical_documents) or '(none)'))
     logger.info(f'First request size: {preview.first_request_chars:,} characters; batches: {preview.batch_count}')
@@ -285,7 +302,8 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     run_settings = {
         'provider': provider, 'model': model, 'history_direction': settings.history_direction,
         'history_pairs_per_company': settings.history_pairs,
-        'source_samples': settings.source_samples,
+        'source_format': settings.source_format,
+        'source_samples': settings.source_samples if settings.source_format == 'legacy' else 0,
         'max_source_chars': settings.max_source_chars,
         'target_paths': [f['path'] for f in inputs.target_fields],
         'batch_size': settings.batch_size,
@@ -299,8 +317,10 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     prompt_hash = hashlib.sha256(PROMPT_PATH.read_bytes()).hexdigest()
     code_hash = code_fingerprint()
     signature = job_signature(run_settings, dataset_hash, prompt_hash, code_hash)
-    name = (f"history{settings.history_pairs}_source{settings.source_samples}"
-            f"_targets{len(inputs.target_fields)}_{signature[:8]}")
+    source_label = (f'source{settings.source_samples}' if settings.source_format == 'legacy'
+                    else 'sourcecompact')
+    name = (f'history{settings.history_pairs}_{source_label}'
+            f'_targets{len(inputs.target_fields)}_{signature[:8]}')
     # Each unique job gets its own folder under output/runs/.
     run_dir = RUNS_DIR / name
     checkpoints = run_dir / 'checkpoints'
@@ -311,9 +331,13 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
             'dataset_version': dataset_hash[:12],
             'prompt_sha256': prompt_hash,
             'code_version': code_hash[:12],
+            'source_format': settings.source_format,
+            'first_request_chars': inputs.first_request_chars,
+            'compact_source_chars': (len(json.dumps(inputs.compact_source, ensure_ascii=False, separators=(',', ':')))
+                                     if inputs.compact_source is not None else 0),
             'history_pairs_per_company': settings.history_pairs,
             'historical_pairs_sent': len(inputs.historical_docs),
-            'source_samples_requested': settings.source_samples,
+            'source_samples_requested': (settings.source_samples if settings.source_format == 'legacy' else 0),
             'source_samples_sent': len(inputs.source_docs),
             'target_segment': settings.target_segment,
             'targets_requested': len(inputs.target_fields),
@@ -328,14 +352,23 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
         'code_sha256': code_hash,
         'source_files_read_by_python': len(inputs.source_files),
         'historical_pairs_discovered': len(inputs.pairs),
+        'source_format': settings.source_format,
         'raw_customer_examples': [d['filename'] for d in inputs.source_docs],
         'historical_examples': [
             {'company': p['company'], 'pair_id': p['pair_id'],
              'original': p['original_filename'], 'converted': p['converted_filename']}
             for p in inputs.historical_docs
         ],
-        'note': 'The model sees selected raw examples plus full source/target path lists; not every original XML value.',
+        'note': ('The model sees one merged customer JSON and the full target path inventory; '
+                 'historical pairs are unchanged. Only bounded representative values are included.'
+                 if inputs.compact_source is not None else
+                 'Legacy mode: the model sees selected raw examples plus full source/target path lists.'),
     })
+    if inputs.compact_source is not None:
+        # Inspectable single artifact containing everything sent for new-customer
+        # source context (target inventory and historical XML are separate).
+        save_json(run_dir / 'merged_source.json', inputs.compact_source)
+        logger.info('Merged source JSON saved: %s', run_dir / 'merged_source.json')
     logger.info(f'Output folder: {run_dir}')
     logger.info('Experiment tracking: output/experiments.csv and output/experiments/ (global log)')
     # 'stage' records where a failure happened, for the experiment log.
@@ -451,15 +484,18 @@ def _finish_mapping(
         if workbook.is_relative_to(ROOT)
         else workbook.as_posix()
     )
+    unresolved_count = sum(m['rule_type'] not in {'DIRECT', 'FIXED'} for m in accepted)
     tracker.finish(status='completed', results={
         'mapping_rows': len(accepted), 'placeholders': len(missing),
+        'unresolved_mappings': unresolved_count,
         'rejected_proposals': len(rejected), 'structural_issues': len(issues),
         'workbook_path': workbook_path_str,
         'historical_evidence_checked': len(reference_evidence),
         'historical_evidence_rejected': 0,
     })
     logger.info(f'Created Excel: {workbook}')
-    logger.info(f'{len(accepted)} rows; {len(missing)} placeholders; {len(rejected)} rejected; '
+    logger.info(f'{len(accepted)} rows; {len(missing)} missing-target placeholders; '
+                f'{unresolved_count} unresolved mappings; {len(rejected)} rejected; '
                 f'{len(issues)} structural issues.')
     logger.info(f'Experiment recorded: output/experiments.csv and output/experiments/{tracker.run_id}.json')
     logger.info('Every proposal needs expert approval; structural checks cannot prove business correctness.')
@@ -497,6 +533,7 @@ def _map_batch(inputs: _Inputs, batch: list[dict], source_paths: set[str],
     batch_proposals = run_ai(
         inputs.source_fields, batch, all_target_fields=inputs.all_target_fields,
         source_documents=inputs.source_docs, historical_pairs=inputs.historical_docs,
+        compact_source=inputs.compact_source,
         provider=provider, model=model, on_event=tracker.event,
         adapter=adapter,
     )
@@ -506,6 +543,7 @@ def _map_batch(inputs: _Inputs, batch: list[dict], source_paths: set[str],
         corrections = run_ai(
             inputs.source_fields, repair, all_target_fields=inputs.all_target_fields,
             source_documents=inputs.source_docs, historical_pairs=inputs.historical_docs,
+        compact_source=inputs.compact_source,
             provider=provider, model=model, on_event=tracker.event,
             adapter=adapter,
         )

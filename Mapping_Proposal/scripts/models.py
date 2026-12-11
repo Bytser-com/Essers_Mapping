@@ -10,7 +10,7 @@ class MappingSettings:
     """What to send to Gemini. Defaults match the original command-line defaults."""
 
     history_pairs: int = 1          # complete original/converted pairs per historical company
-    source_samples: int = 2         # complete raw new-customer XMLs sent to Gemini
+    source_samples: int = 2         # legacy-mode raw customer XML examples (0 = inventory only)
     max_source_chars: int = 180000  # combined character budget for those raw XMLs
     limit_targets: int = 10         # number of target fields to propose (0 = all)
     batch_size: int = 10            # target fields per Gemini request
@@ -19,6 +19,7 @@ class MappingSettings:
     provider: str = ''              # optional override of AI_PROVIDER
     source_dir: Path | None = None  # folder with the new customer's XML (default: data/source)
     proposal_type: str = 'inbound'  # historical direction used for this proposal
+    source_format: str = 'legacy'   # 'legacy' baseline or 'compact-json' smart merge pilot
 
     @property
     def history_direction(self) -> str:
@@ -31,11 +32,13 @@ class MappingSettings:
 
     def validate(self) -> None:
         _ = self.history_direction
-        # Same rule as the original main.py: counts may be 0 where that has a
-        # meaning ("no history" / "all targets"), all other numbers must be >= 1.
-        if (self.history_pairs < 0 or self.source_samples < 1 or self.max_source_chars < 1
+        if self.source_format not in ('legacy', 'compact-json'):
+            raise ValueError('source-format must be legacy or compact-json.')
+        # A zero source sample count sends only the full compact inventory.
+        # Zero history pairs and zero limit-targets retain their existing meanings.
+        if (self.history_pairs < 0 or self.source_samples < 0 or self.max_source_chars < 1
                 or self.limit_targets < 0 or self.batch_size < 1):
-            raise ValueError('history-pairs and limit-targets must be >=0; other numbers must be >=1.')
+            raise ValueError('history-pairs, source-samples and limit-targets must be >=0; other numbers must be >=1.')
 
 
 # Returned by preview_mapping(). Contains only counts and file names, never XML
@@ -55,6 +58,8 @@ class PreviewResult:
     first_request_chars: int
     batch_count: int
     source_budget_warning: bool
+    source_format: str = 'legacy'
+    compact_source_chars: int = 0
 
 
 # Returned by run_mapping(). The Excel file itself stays on disk at workbook_path.

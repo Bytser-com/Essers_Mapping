@@ -57,6 +57,7 @@ def run_ai(
     *,
     all_target_fields: list[dict] | None = None,
     source_documents: list[dict] | None = None,
+    compact_source: dict | None = None,
     historical_pairs: list[dict] | None = None,
     provider: str | None = None,
     model: str | None = None,
@@ -81,6 +82,7 @@ def run_ai(
         source_documents or [],
         historical_pairs or [],
         reference_examples,
+        compact_source=compact_source,
     )
 
     logger.info(
@@ -89,7 +91,7 @@ def run_ai(
         chosen,
         chosen_model,
         f"{len(prompt):,}",
-        len(source_documents or []),
+        1 if compact_source is not None else len(source_documents or []),
         len(historical_pairs or []),
     )
 

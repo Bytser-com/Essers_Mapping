@@ -22,6 +22,7 @@ METRIC_FIELDS = (*TOKEN_FIELDS, *COUNTER_FIELDS, 'usage_reports')
 COLUMNS = [
     'run_id', 'started_utc', 'finished_utc', 'status', 'provider', 'model',
     'dataset_version', 'prompt_sha256', 'code_version',
+    'source_format', 'first_request_chars', 'compact_source_chars',
     'history_pairs_per_company', 'historical_pairs_sent',
     'source_samples_requested', 'source_samples_sent',
     'target_segment', 'targets_requested', 'batch_size', 'batches_total',
@@ -33,7 +34,7 @@ COLUMNS = [
     'job_api_attempts', 'job_api_retries', 'job_api_errors',
     'duration_seconds', 'job_active_duration_seconds',
     'token_accounting_complete', 'token_accounting_note',
-    'mapping_rows', 'placeholders', 'rejected_proposals', 'structural_issues',
+    'mapping_rows', 'placeholders', 'unresolved_mappings', 'rejected_proposals', 'structural_issues',
     'historical_evidence_checked', 'historical_evidence_rejected',
     'expert_review_status', 'expert_correct', 'expert_partial',
     'expert_incorrect', 'expert_unverifiable', 'expert_acceptance_rate',

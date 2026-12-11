@@ -5,7 +5,7 @@ Python does not decide any business mappings or rewrite the XML sent to Gemini.
 
 import re
 import xml.etree.ElementTree as ET
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from defusedxml import ElementTree as SafeET
@@ -41,6 +41,18 @@ def _visit_xml_node(node: ET.Element, parent_path: str, file: Path, found) -> No
         _visit_xml_node(child, path, file, found)
 
 
+def _repeated_siblings(node: ET.Element, parent_path: str, found: set[str]) -> None:
+    """Detect actual repeating siblings, not descendants duplicated by a parent loop."""
+    children = list(node)
+    counts = Counter(_local(child.tag) for child in children)
+    for child in children:
+        name = _local(child.tag)
+        path = f'{parent_path}/{name}'
+        if counts[name] > 1:
+            found.add(path)
+        _repeated_siblings(child, path, found)
+
+
 def parse_xml_files(xml_files: list[Path]) -> list[dict]:
     """Return the full field inventory for exactly the specified XML files."""
     found = defaultdict(lambda: {'count': 0, 'files': set(), 'examples': []})
@@ -53,18 +65,11 @@ def parse_xml_files(xml_files: list[Path]) -> list[dict]:
             raise ValueError(f'Invalid XML file {file}: {error}') from error
 
         _visit_xml_node(root, '', file, found)
-        # Repetition must be measured WITHIN one XML file. Counting the same
-        # element across many independent customer files is not a loop.
-        occurrences = defaultdict(int)
-
-        def count_segments(node: ET.Element, parent: str = '') -> None:
-            path = f'{parent}/{_local(node.tag)}'
-            occurrences[path] += 1
-            for child in node:
-                count_segments(child, path)
-
-        count_segments(root)
-        repeated_by_file[file] = {path for path, count in occurrences.items() if count > 1}
+        # A true loop repeats under the SAME parent. If two Item elements each
+        # have one Details child, Details isn't itself another nested loop.
+        repeats: set[str] = set()
+        _repeated_siblings(root, f'/{_local(root.tag)}', repeats)
+        repeated_by_file[file] = repeats
 
     repeated = set().union(*repeated_by_file.values()) if repeated_by_file else set()
     return [
