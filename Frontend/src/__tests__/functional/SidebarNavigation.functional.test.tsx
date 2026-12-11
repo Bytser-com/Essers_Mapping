@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import Sidebar from '../../components/Sidebar'
 import { useBackspaceNavigation } from '../../hooks/useBackspaceNavigation'
 import VersionControl from '../../pages/VersionControl'
@@ -73,6 +73,16 @@ describe('Sidebar navigation (story 319)', () => {
     expect(links[1]).toHaveAttribute('href', '/package-versions/Van%20Roey%20%26%20Co/inbound')
   })
 
+  it('TC-319-02 marks Home and shows the customer below it on a proposal page', () => {
+    renderSidebar('/proposals/Klant%20A?proposalType=inbound')
+
+    expect(screen.queryByRole('list', { name: 'Huidige locatie in Version Control' })).not.toBeInTheDocument()
+    const tree = screen.getByRole('list', { name: 'Huidige locatie in Home' })
+    const link = within(tree).getByRole('link', { name: 'Klant A · inbound' })
+    expect(link).toHaveAttribute('href', '/proposals/Klant%20A?proposalType=inbound')
+    expect(link).toHaveAttribute('aria-current', 'page')
+  })
+
   it('TC-319-02 shows the customer level when Version Control is filtered on a customer', () => {
     renderSidebar('/version-control?klant=nouryon')
 
@@ -124,42 +134,59 @@ describe('Version Control filtered from the sidebar (story 319)', () => {
 })
 
 describe('Backspace navigation (story 319)', () => {
-  function Page({ name }: Readonly<{ name: string }>) {
+  // Shows the current location so the tests can follow where Backspace goes
+  function Page() {
     useBackspaceNavigation()
+    const { pathname, search } = useLocation()
     return (
       <div>
-        <h1>{name}</h1>
-        <Link to="/second">Naar tweede</Link>
+        <h1>{`${pathname}${search}`}</h1>
         <input aria-label="Zoekveld" />
         <textarea aria-label="Tekstveld" />
       </div>
     )
   }
 
-  function renderPages() {
+  function renderAt(path: string) {
     return render(
-      <MemoryRouter initialEntries={['/']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/" element={<Page name="Eerste" />} />
-          <Route path="/second" element={<Page name="Tweede" />} />
+          <Route path="*" element={<Page />} />
         </Routes>
       </MemoryRouter>,
     )
   }
 
-  it('TC-319-03 goes back to the previous page outside input fields', async () => {
-    renderPages()
-    await userEvent.click(screen.getByRole('link', { name: 'Naar tweede' }))
-    expect(screen.getByRole('heading', { name: 'Tweede' })).toBeInTheDocument()
+  async function pressBackspaceAndExpect(path: string) {
+    fireEvent.keyDown(document.body, { key: 'Backspace' })
+    expect(await screen.findByRole('heading', { name: path })).toBeInTheDocument()
+  }
+
+  it('TC-319-03 goes one level higher each time: Versie → Type → Bedrijf → Version Control → Home', async () => {
+    renderAt('/package-versions/nouryon/inbound/v2')
+
+    await pressBackspaceAndExpect('/package-versions/nouryon/inbound')
+    await pressBackspaceAndExpect('/version-control?klant=nouryon')
+    await pressBackspaceAndExpect('/version-control')
+    await pressBackspaceAndExpect('/')
+  })
+
+  it('TC-319-03 goes from a proposal to Home', async () => {
+    renderAt('/proposals/Klant%20A?proposalType=inbound')
+
+    await pressBackspaceAndExpect('/')
+  })
+
+  it('TC-319-03 does nothing on Home', () => {
+    renderAt('/')
 
     fireEvent.keyDown(document.body, { key: 'Backspace' })
 
-    expect(await screen.findByRole('heading', { name: 'Eerste' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '/' })).toBeInTheDocument()
   })
 
   it('TC-319-03 keeps normal text editing in input fields and text areas', async () => {
-    renderPages()
-    await userEvent.click(screen.getByRole('link', { name: 'Naar tweede' }))
+    renderAt('/package-versions/nouryon/inbound/v2')
 
     const input = screen.getByRole('textbox', { name: 'Zoekveld' })
     await userEvent.type(input, 'abc{Backspace}')
@@ -168,24 +195,15 @@ describe('Backspace navigation (story 319)', () => {
 
     expect(input).toHaveValue('ab')
     expect(textArea).toHaveValue('xy')
-    expect(screen.getByRole('heading', { name: 'Tweede' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '/package-versions/nouryon/inbound/v2' })).toBeInTheDocument()
   })
 
-  it('TC-319-03 does nothing on the first page of the tab', () => {
-    renderPages()
-
-    fireEvent.keyDown(document.body, { key: 'Backspace' })
-
-    expect(screen.getByRole('heading', { name: 'Eerste' })).toBeInTheDocument()
-  })
-
-  it('TC-319-03 ignores Backspace with a modifier key', async () => {
-    renderPages()
-    await userEvent.click(screen.getByRole('link', { name: 'Naar tweede' }))
+  it('TC-319-03 ignores Backspace with a modifier key', () => {
+    renderAt('/package-versions/nouryon/inbound/v2')
 
     fireEvent.keyDown(document.body, { key: 'Backspace', ctrlKey: true })
 
-    expect(screen.getByRole('heading', { name: 'Tweede' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '/package-versions/nouryon/inbound/v2' })).toBeInTheDocument()
   })
 
   it('TC-319-03 ignores Backspace while a modal dialog is open', async () => {
@@ -204,8 +222,8 @@ describe('Backspace navigation (story 319)', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <Routes>
-          <Route path="/" element={<Link to="/modal">Open</Link>} />
-          <Route path="/modal" element={<DialogPage />} />
+          <Route path="/" element={<Link to="/version-control">Open</Link>} />
+          <Route path="/version-control" element={<DialogPage />} />
         </Routes>
       </MemoryRouter>,
     )
