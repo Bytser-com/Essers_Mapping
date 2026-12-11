@@ -412,8 +412,25 @@ data/source/<upload-id>/           one new folder per upload (INCOMING_DIR overr
 
 - All XML files of one upload together give one proposal for that customer. The row appears on Home at once ("AI maakt voorstel"); the AI handles uploads one after another (a queue, oldest first). Uploads that arrive while the AI is busy get their row right away and join the end of the queue.
 - When the proposal is ready, uploaded files are deleted (the Excel is on SFTP). An upload that exhausts retries or fails permanently is moved to `failed/` with an `error.txt` for diagnosis.
-- On restart, eligible `.processing` folders with proposal references can be resumed. Temporary AI failures may be retried with their existing checkpoints; permanent failures are marked failed.
-- Settings in `.env`: `INCOMING_DIR`, `WATCH_INCOMING=0` (turn off), `INCOMING_POLL_SECONDS` (default 1), `AI_LIMIT_TARGETS` (target fields per proposal, default 10, 0 = all).
+- Temporary AI failures are retried with their existing checkpoints (the upload waits as `<upload-id>.retry`); permanent failures are marked failed.
+- Settings in `.env`: `INCOMING_DIR`, `WATCH_INCOMING=0` (turn off), `INCOMING_POLL_SECONDS` (default 1), `AI_LIMIT_TARGETS` (target fields per proposal, default 10, 0 = all), `UPLOAD_HEARTBEAT_SECONDS` (default 15) and `UPLOAD_STALE_SECONDS` (default 120, at least 60 because a shared NFS volume may show changes up to a minute late; see below).
+
+**Several replicas (story IT2627T06-288).** Every replica runs a watcher on the same shared folder. The folder name says who may touch an upload, and every change of owner is one atomic rename, so exactly one worker wins:
+
+| Folder | Meaning |
+| :--- | :--- |
+| `<upload-id>` | complete upload, free to claim |
+| `<upload-id>.<token>.processing` | owned by the worker that claimed it (new token per claim) |
+| `<upload-id>.retry` | waiting for a retry; any worker may claim it when it is due |
+
+- A worker claims only the upload it starts now, not the whole queue: replicas share a burst of uploads, and a worker whose AI call hangs keeps no other upload waiting. New uploads still get their row on Home at once.
+- The owner writes `worker_heartbeat.json` into its uploads every `UPLOAD_HEARTBEAT_SECONDS`. Another worker never starts an upload whose heartbeat still changes.
+- A worker that sees the heartbeat of a `.processing` folder unchanged for `UPLOAD_STALE_SECONDS` (measured with its own clock, so the clocks of the pods do not matter) assumes the owner crashed or restarted, takes the upload over and resumes it from its checkpoints. That counts as an attempt (`AI_RETRY_MAX_ATTEMPTS`), so an upload that keeps crashing a worker ends in `failed/`.
+- Checkpoints are found again after a new claim: the pipeline identifies upload files by upload id and file name, not by the folder name.
+- Only one upload may reuse the version of a failed proposal: the first one leaves a marker in `<INCOMING_DIR>/.reuse-claims/`; another upload at the same moment gets a new version.
+- The incoming folder must be shared by all replicas and support atomic renames (in Kubernetes the RWX staging volume, Linux). On Windows two renames of the same folder can both succeed; a worker then notices at its first heartbeat that its folder is gone and gives the upload up, so local tests with several workers still handle every upload once.
+- A worker that lost its upload (it stood still longer than `UPLOAD_STALE_SECONDS` and another worker took over) stops before its next AI batch and saves nothing; the new owner continues from the checkpoints.
+- A worker never keeps an upload it is not working on: after an unexpected error its claimed uploads become `.retry` again. A `<upload-id>.processing` folder of the previous version (without heartbeat) becomes a `.retry` with its schedule kept.
 - Without the API: `python -m services.incoming_watcher` (keep watching) or `--once`.
 
 **Kubernetes:** the container's root filesystem is read-only, so `INCOMING_DIR` is set to `/tmp/source` in `mapping-proposal.yaml`.

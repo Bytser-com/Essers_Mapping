@@ -3,3 +3,41 @@
 Tests must never call the real Gemini API and must not depend on ai_tool/data/,
 which is not in Git. Use the small example files in tests/fixtures/ instead.
 """
+from __future__ import annotations
+
+import re
+
+import pytest
+
+# Jira (Xray) test case per automated test, written as "test_key" into the JUnit report:
+#   pytest --junitxml=test-results/pytest-junit.xml
+# and import that file in Jira: Import Execution Results -> JUnit.
+# Tests of story IT2627T06-288 are named test_tc_288_<nr>_...
+XRAY_KEYS = {
+    'IT2627T06-366': ['test_tc_288_01', 'test_tc_288_05', 'test_tc_288_17',    # TC-288-01 one worker per upload
+                      'test_tc_288_19'],
+    'IT2627T06-367': ['test_tc_288_02', 'test_tc_288_08'],                     # TC-288-02 running upload not restarted
+    'IT2627T06-368': ['test_tc_288_03', 'test_tc_288_04', 'test_tc_288_12',    # TC-288-03 take over after a crash
+                      'test_tc_288_13', 'test_tc_288_14', 'test_tc_288_15', 'test_tc_288_18',
+                      'test_tc_288_20'],
+    'IT2627T06-369': ['test_tc_288_06',                                        # TC-288-04 retry and checkpoints
+                      'test_temporary_failure_keeps_same_upload_and_can_resume_after_restart',
+                      'test_real_pipeline_restores_first_batch_after_transient_second_batch_failure'],
+    'IT2627T06-371': ['test_tc_288_07', 'test_tc_288_09', 'test_tc_288_10',    # TC-288-05 no double AI calls
+                      'test_tc_288_11', 'test_tc_288_16'],
+}
+_KEY_BY_TEST = {name: key for key, names in XRAY_KEYS.items() for name in names}
+_TC_PREFIX = re.compile(r'^test_tc_\d+_\d+')
+
+
+def _xray_key(test_name: str) -> str | None:
+    name = test_name.split('[', 1)[0]
+    match = _TC_PREFIX.match(name)
+    return _KEY_BY_TEST.get(match.group(0) if match else name)
+
+
+@pytest.fixture(autouse=True)
+def _xray_test_key(request, record_property):
+    key = _xray_key(request.node.name)
+    if key:
+        record_property('test_key', key)
