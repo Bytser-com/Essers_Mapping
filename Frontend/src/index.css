@@ -134,6 +134,16 @@
   .status--review {
     @apply border-anthracite bg-surface text-anthracite;
   }
+
+  .retry-split { anchor-scope: --retry-menu; }
+  .retry-split > [popovertarget^='retry-menu-'] { anchor-name: --retry-menu; }
+  [id^='retry-menu-'] {
+    position-anchor: --retry-menu;
+    inset: auto;
+    top: anchor(bottom);
+    right: anchor(right);
+    margin-top: 4px;
+  }
 }
 
 /* Adapt existing surface and hardcoded light-only utilities in main content & modals */

@@ -340,3 +340,19 @@ export async function deleteProposal(company: string, version: string, proposalT
     throw new Error(t("errors.deleteFailed", { status: res.status }));
   }
 }
+
+// Starts the AI review of a proposal again after a technical failure (story IT2627T06-155)
+export async function retryAiReview(company: string, version: string, proposalType: string): Promise<void> {
+  const params = new URLSearchParams({ company, version, proposalType });
+  const res = await fetch(`${CONVERTER_API}/ai-retry?${params.toString()}`, { method: "POST" }).catch(() => {
+    throw new Error("Opnieuw proberen mislukt: de server is niet bereikbaar.");
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.detail ?? `Opnieuw proberen mislukt (status ${res.status}).`);
+  }
+  const data = await res.json().catch(() => null);
+  if (data?.retried_count === 0) {
+    throw new Error("Opnieuw proberen mislukt: het voorstel werd niet gevonden.");
+  }
+}

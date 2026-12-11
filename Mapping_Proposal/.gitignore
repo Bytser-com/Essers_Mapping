@@ -11,9 +11,15 @@ __pycache__/
 # Personal backups made while refactoring (never shared)
 .revert_backup/
 
-# Customer datasets and generated output (including experiment logs)
-/data/
+# Customer uploads and generated output
+/data/*
+!/data/historical/
+/data/source/
+/data/sftp-shared/
 /output/
+
+# Historical mapping examples are shared with the team
+!/data/historical/**
 
 # Editor / operating system noise
 .vscode/

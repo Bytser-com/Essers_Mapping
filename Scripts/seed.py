@@ -104,11 +104,31 @@ def _build_proposal_metadata(
         metadata['ai_review'] = {
             'decision': 'REJECTED',
             'summary': 'Het voorstel bevat tegenstrijdige mappings en ongeldige regels voor meerdere doelvelden.',
+            # Same shape as the Mapping Converter stores it: sentences in findings (older frontends),
+            # field, problem and solution per finding in issues
             'findings': [
-                "Doelveld '/Order/DeliveryDate' heeft tegenstrijdige bronpaden: '/Shipment/EstDate' en '/Shipment/ActualDate' zonder conditie.",
-                "Doelveld '/Order/Lines/Quantity' heeft regel DIRECT geselecteerd maar het bronpad ontbreekt op rij 4.",
-                "Doelveld '/Order/TotalAmount' heeft regel FIXED geselecteerd maar geen vaste waarde ingevuld op rij 7.",
+                "/Order/DeliveryDate: Rij 2 en 3 mappen '/Shipment/EstDate' en '/Shipment/ActualDate' zonder conditie op hetzelfde doelveld. Oplossing: Verwijder een van beide rijen of voeg een conditie toe die bepaalt welk bronpad geldt.",
+                '/Order/Lines/Quantity: Rij 4 heeft regel DIRECT, maar het bronpad ontbreekt. Oplossing: Vul in rij 4 het bronpad in, of zet de regel op NOT_MAPPED als het veld niet gemapt wordt.',
+                '/Order/TotalAmount: Rij 7 heeft regel FIXED, maar er is geen vaste waarde ingevuld. Oplossing: Vul in rij 7 de vaste waarde in, of kies een andere regel.',
             ],
+            'issues': [
+                {
+                    'field': '/Order/DeliveryDate',
+                    'problem': "Rij 2 en 3 mappen '/Shipment/EstDate' en '/Shipment/ActualDate' zonder conditie op hetzelfde doelveld.",
+                    'solution': 'Verwijder een van beide rijen of voeg een conditie toe die bepaalt welk bronpad geldt.',
+                },
+                {
+                    'field': '/Order/Lines/Quantity',
+                    'problem': 'Rij 4 heeft regel DIRECT, maar het bronpad ontbreekt.',
+                    'solution': 'Vul in rij 4 het bronpad in, of zet de regel op NOT_MAPPED als het veld niet gemapt wordt.',
+                },
+                {
+                    'field': '/Order/TotalAmount',
+                    'problem': 'Rij 7 heeft regel FIXED, maar er is geen vaste waarde ingevuld.',
+                    'solution': 'Vul in rij 7 de vaste waarde in, of kies een andere regel.',
+                },
+            ],
+            'finding_count': 3,
             'checked_mappings': 7,
         }
 

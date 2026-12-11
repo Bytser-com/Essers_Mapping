@@ -262,3 +262,103 @@ def test_review_with_gemini_retries_transient_503(monkeypatch):
     assert result["decision"] == "ACCEPTED"
     assert attempts == 2
 
+
+def _review_returning(monkeypatch, result: dict) -> dict:
+    """Runs review_with_gemini with a fake Gemini client that answers with ``result``."""
+    import json
+
+    from scripts.gemini_review import review_with_gemini
+
+    class FakeResponse:
+        text = json.dumps(result)
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            return FakeResponse()
+
+    class FakeClient:
+        models = FakeModels()
+
+        def close(self):
+            pass
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setattr("google.genai.Client", lambda **kwargs: FakeClient())
+    return review_with_gemini([{"Target field name": "A"}, {"Target field name": "B"}])
+
+
+def _finding(n: int) -> dict:
+    return {
+        "field": f"/Order/Header/Field{n}",
+        "problem": f"Rij {n}: DIRECT-mapping zonder bronpad.",
+        "solution": f"Vul in rij {n} het bronpad in of zet het type op NOT_MAPPED.",
+    }
+
+
+def test_rejection_keeps_field_problem_and_solution_per_finding(monkeypatch):
+    result = _review_returning(monkeypatch, {
+        "decision": "REJECTED",
+        "summary": "Tegenstrijdige mappings",
+        "findings": [_finding(3), _finding(4)],
+    })
+
+    assert result["decision"] == "REJECTED"
+    assert result["finding_count"] == 2
+    assert result["issues"] == [_finding(3), _finding(4)]
+    assert result["checked_mappings"] == 2
+
+
+def test_findings_stay_plain_sentences_with_the_solution(monkeypatch):
+    result = _review_returning(monkeypatch, {
+        "decision": "REJECTED",
+        "summary": "Tegenstrijdige mappings",
+        "findings": [_finding(3)],
+    })
+
+    assert result["findings"] == [
+        "/Order/Header/Field3: Rij 3: DIRECT-mapping zonder bronpad. "
+        "Oplossing: Vul in rij 3 het bronpad in of zet het type op NOT_MAPPED."
+    ]
+
+
+def test_rejection_counts_all_findings_but_keeps_at_most_ten(monkeypatch):
+    from scripts.gemini_review import MAX_FINDINGS
+
+    result = _review_returning(monkeypatch, {
+        "decision": "REJECTED",
+        "summary": "Veel fouten",
+        "findings": [_finding(n) for n in range(1, 13)],
+    })
+
+    assert result["finding_count"] == 12
+    assert len(result["issues"]) == MAX_FINDINGS
+    assert len(result["findings"]) == MAX_FINDINGS
+
+
+def test_finding_without_field_gets_an_empty_field(monkeypatch):
+    finding = {"field": "  ", "problem": "Rij 5: twee bronnen", "solution": "Verwijder rij 5."}
+
+    result = _review_returning(monkeypatch, {"decision": "REJECTED", "summary": "X", "findings": [finding]})
+
+    assert result["issues"] == [{"field": "", "problem": "Rij 5: twee bronnen", "solution": "Verwijder rij 5."}]
+    assert result["findings"] == ["Rij 5: twee bronnen. Oplossing: Verwijder rij 5."]
+
+
+def test_finding_without_solution_or_as_plain_text_is_refused(monkeypatch):
+    import pytest
+
+    from scripts.gemini_review import ReviewUnavailable
+
+    without_solution = {"field": "/A", "problem": "Rij 3 is fout.", "solution": ""}
+    for findings in ([without_solution], ["Rij 3 is fout."]):
+        with pytest.raises(ReviewUnavailable):
+            _review_returning(monkeypatch, {"decision": "REJECTED", "summary": "X", "findings": findings})
+
+
+def test_acceptance_has_no_findings(monkeypatch):
+    result = _review_returning(monkeypatch, {"decision": "ACCEPTED", "summary": "Consistent", "findings": []})
+
+    assert result["findings"] == []
+    assert result["issues"] == []
+    assert result["finding_count"] == 0

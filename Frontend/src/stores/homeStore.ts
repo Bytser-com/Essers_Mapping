@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { t } from "../i18n";
-import { fetchProposals as fetchProposalsRequest, type ProposalList } from "../services/proposalOverviewService";
-import { uploadInterface as uploadInterfaceRequest } from "../services/uploadService";
+import { fetchProposals as fetchProposalsRequest, type ProposalList, type RetryTarget } from "../services/proposalOverviewService";
+import { uploadInterface as uploadInterfaceRequest, retryProposalGeneration as retryProposalGenerationRequest } from "../services/uploadService";
+import { retryAiReview as retryAiReviewRequest } from "../services/proposalService";
 
 // How long the list keeps checking for the new row after an upload.
 const WAIT_FOR_NEW_UPLOAD_MS = 30_000;
@@ -12,6 +13,9 @@ type HomeState = {
   error: string | null;
   uploadError: string | null;
   waitUntil: number;
+  retryingIds: ReadonlySet<string>;
+  retryError: string | null;
+  retryProposal: (id: string, target: RetryTarget, version: number, proposalType: string) => Promise<boolean>;
   fetchProposals: (quiet?: boolean) => Promise<void>;
   uploadInterface: (customerName: string, proposalType: string, files: File[]) => Promise<boolean>;
 };
@@ -22,6 +26,8 @@ export const useHomeStore = create<HomeState>()((set, get) => ({
   error: null,
   uploadError: null,
   waitUntil: 0,
+  retryingIds: new Set<string>(),
+  retryError: null,
 
   // quiet = refresh in the background: the table that is shown stays visible
   fetchProposals: async (quiet = false) => {
@@ -51,6 +57,29 @@ export const useHomeStore = create<HomeState>()((set, get) => ({
     } catch (err) {
       set({ uploadError: err instanceof Error ? err.message : t("errors.uploadFailed") });
       return false;
+    }
+  },
+
+  retryProposal: async (id, target, version, proposalType) => {
+    set((state) => ({ retryingIds: new Set(state.retryingIds).add(id), retryError: null }));
+    try {
+      const [company = "", versionFolder = `v${version}`] = id.split("/");
+      if (target === "proposal") {
+        await retryProposalGenerationRequest(company, version, proposalType);
+      } else {
+        await retryAiReviewRequest(company, versionFolder, proposalType);
+      }
+      await get().fetchProposals(true);
+      return true;
+    } catch (err) {
+      set({ retryError: err instanceof Error ? err.message : "Onbekende fout" });
+      return false;
+    } finally {
+      set((state) => {
+        const ids = new Set(state.retryingIds);
+        ids.delete(id);
+        return { retryingIds: ids };
+      });
     }
   },
 }));

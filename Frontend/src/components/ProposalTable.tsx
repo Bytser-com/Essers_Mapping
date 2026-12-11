@@ -3,6 +3,7 @@ import { useTranslation } from '../i18n'
 import {
   formatUploadedAt,
   proposalPath,
+  retryTarget,
   normalizeStatus,
   type AiStatus,
   type Proposal,
@@ -11,6 +12,8 @@ import {
 
 type ProposalTableProps = {
   proposals: Proposal[]
+  onRetry?: (proposal: Proposal) => void
+  retryingIds?: ReadonlySet<string>
 }
 
 // All sizes and colours below come from the Figma file "IT-Project Essers",
@@ -121,7 +124,7 @@ function RouterOpenButton({ proposal }: { proposal: Proposal }) {
 }
 
 // Table of proposals (Home page). Only shows data; ProposalOverview loads it.
-function ProposalTable({ proposals }: ProposalTableProps) {
+function ProposalTable({ proposals, onRetry, retryingIds }: Readonly<ProposalTableProps>) {
   const { t } = useTranslation()
   return (
     <div className="overflow-hidden rounded-[12px] border border-[#e3e3e8] bg-white">
@@ -155,7 +158,37 @@ function ProposalTable({ proposals }: ProposalTableProps) {
                 <AiStatusCell status={proposal.ai_status} />
               </td>
               <td className={`${ACTION_CELL} ${BODY_CELL}`}>
-                <OpenButton proposal={proposal} />
+                <div className={`retry-split flex justify-end ${onRetry && retryTarget(proposal.status, proposal.ai_status) ? "[&>button:first-child]:rounded-r-none" : ""}`}>
+                  <OpenButton proposal={proposal} />
+                  {onRetry && retryTarget(proposal.status, proposal.ai_status) && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn--primary rounded-l-none border-l border-white/30 px-2"
+                        popoverTarget={`retry-menu-${proposal.id.replace(/[^a-zA-Z0-9-]/g, "-")}`}
+                        disabled={retryingIds?.has(proposal.id) ?? false}
+                        aria-label="Meer opties voor opnieuw proberen"
+                      >
+                        ▾
+                      </button>
+                      <div
+                        id={`retry-menu-${proposal.id.replace(/[^a-zA-Z0-9-]/g, "-")}`}
+                        popover="auto"
+                        className="m-0 rounded-medium border border-line-grey bg-white p-1 shadow-lg"
+                      >
+                        <button
+                          type="button"
+                          className="w-full rounded-small px-3 py-2 text-left text-sm font-semibold hover:bg-background"
+                          popoverTarget={`retry-menu-${proposal.id.replace(/[^a-zA-Z0-9-]/g, "-")}`}
+                          popoverTargetAction="hide"
+                          onClick={() => onRetry(proposal)}
+                        >
+                          Opnieuw proberen
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
               </td>
             </tr>
           ))}

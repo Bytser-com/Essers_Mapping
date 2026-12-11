@@ -68,7 +68,8 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
   clearApprovalMessage: () => set({ approvalMessage: null }),
 
   fetchProposal: async (company, proposalType) => {
-    set({ loading: true, error: null });
+    // An error of an earlier action (e.g. a rejected approval) does not belong to the page being opened
+    set({ loading: true, error: null, actionError: null });
     try {
       const proposal = proposalType
         ? await getProposal(company, undefined, proposalType)

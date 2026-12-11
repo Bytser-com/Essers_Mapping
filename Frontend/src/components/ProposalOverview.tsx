@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import ProposalTable from './ProposalTable'
-import { POLL_INTERVAL_MS } from '../services/proposalOverviewService'
+import { POLL_INTERVAL_MS, retryTarget, type Proposal } from '../services/proposalOverviewService'
 import { useHomeStore } from '../stores/homeStore'
 import { useTranslation } from '../i18n'
 
@@ -12,6 +12,9 @@ function ProposalOverview() {
   const error = useHomeStore((state) => state.error)
   const waitUntil = useHomeStore((state) => state.waitUntil)
   const fetchProposals = useHomeStore((state) => state.fetchProposals)
+  const retryProposal = useHomeStore((state) => state.retryProposal)
+  const retryingIds = useHomeStore((state) => state.retryingIds)
+  const retryError = useHomeStore((state) => state.retryError)
 
   // Load the list when the page opens
   useEffect(() => {
@@ -25,6 +28,14 @@ function ProposalOverview() {
     const timer = setTimeout(() => void fetchProposals(true), POLL_INTERVAL_MS)
     return () => clearTimeout(timer)
   }, [aiBusy, waitUntil, proposalList, fetchProposals])
+
+  const handleRetry = (proposal: Proposal) => {
+    const target = retryTarget(proposal.status, proposal.ai_status);
+    if (!target) return;
+    void retryProposal(proposal.id, target, proposal.version, proposal.proposal_type ?? "");
+  };
+
+  
 
   return (
     <section data-testid="proposal-overview" className="flex flex-col gap-4">
@@ -62,6 +73,12 @@ function ProposalOverview() {
         </div>
       )}
 
+      {retryError && (
+        <div role="alert" className="flex items-center justify-between gap-4 rounded-[12px] border border-[#1c1c1f] bg-[#fee2e2] px-4 py-[13px] font-['Inter',sans-serif] text-[13px] text-[#1c1c1f]">
+          <span>{retryError}</span>
+        </div>
+      )}
+
       {!loading && proposalList && proposalList.proposals.length === 0 && (
         <div className="rounded-[12px] border border-[#e3e3e8] bg-white px-4 py-6 font-['Inter',sans-serif] text-[13px] text-[#6b6b73]">
           {t('proposalOverview.empty')}
@@ -69,7 +86,11 @@ function ProposalOverview() {
       )}
 
       {!loading && proposalList && proposalList.proposals.length > 0 && (
-        <ProposalTable proposals={proposalList.proposals} />
+        <ProposalTable
+          proposals={proposalList.proposals}
+          onRetry={handleRetry}
+          retryingIds={retryingIds}
+        />
       )}
     </section>
   )
