@@ -1,6 +1,7 @@
 """Checks and storage for the files of POST /upload (user story 292).
 
-- Only the allowed file types (now XML) are accepted, and an XML file must be well-formed.
+- Only the allowed file types (XML, JSON and EDI) are accepted, and the content must match the
+  type: well-formed XML, valid JSON, or an EDIFACT or X12 interchange.
 - Limits for the number of files, the size per file and the total size (scripts/config.py).
 - File names are checked for invalid and duplicate names.
 - Files are copied to disk in small chunks, so an upload is never held in memory at once.
@@ -8,6 +9,7 @@ The caller removes the folder when an upload is rejected or fails halfway.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
@@ -53,8 +55,11 @@ class UploadLimits:
 
     @property
     def file_type_label(self) -> str:
-        """"XML" now, for example "JSON/XML/EDI" when more types are allowed."""
-        return '/'.join(extension.lstrip('.').upper() for extension in self.allowed_extensions)
+        """"XML-bestand", or "XML-, JSON- of EDI-bestand" when more types are allowed."""
+        types = [extension.lstrip('.').upper() for extension in self.allowed_extensions]
+        if len(types) == 1:
+            return f'{types[0]}-bestand'
+        return ', '.join(f'{name}-' for name in types[:-1]) + f' of {types[-1]}-bestand'
 
 
 def _megabytes(size: int) -> str:
@@ -82,7 +87,7 @@ def checked_file_names(raw_names: list[str | None], limits: UploadLimits) -> lis
     """
     names = [PureWindowsPath(raw or '').name for raw in raw_names]
     if not names:
-        raise UploadRejected(f'Upload mislukt: kies eerst een {limits.file_type_label}-bestand.')
+        raise UploadRejected(f'Upload mislukt: kies eerst een {limits.file_type_label}.')
     if len(names) > limits.max_files:
         raise UploadRejected(f'Upload mislukt: kies maximaal {limits.max_files} bestanden per upload.')
 
@@ -91,7 +96,7 @@ def checked_file_names(raw_names: list[str | None], limits: UploadLimits) -> lis
         if _is_invalid_name(name):
             raise UploadRejected(f'Upload mislukt: de bestandsnaam "{name}" is ongeldig.')
         if Path(name).suffix.lower() not in limits.allowed_extensions:
-            raise UploadRejected(f'Upload mislukt: dit is geen {limits.file_type_label}-bestand.')
+            raise UploadRejected(f'Upload mislukt: dit is geen {limits.file_type_label}.')
         # Windows and most SFTP servers ignore upper and lower case, so Order.xml and order.xml clash
         key = name.lower()
         if key in seen:
@@ -109,7 +114,26 @@ def _check_xml(path: Path, name: str) -> None:
         raise UploadRejected(f'Upload mislukt: "{name}" is geen geldig XML-bestand.') from None
 
 
-_CONTENT_CHECKS = {'.xml': _check_xml}
+def _check_json(path: Path, name: str) -> None:
+    try:
+        with path.open(encoding='utf-8-sig') as file:
+            json.load(file)
+    except (ValueError, RecursionError):
+        raise UploadRejected(f'Upload mislukt: "{name}" is geen geldig JSON-bestand.') from None
+
+
+# An EDI interchange starts with UNA or UNB (EDIFACT) or ISA (X12), possibly after a BOM or spaces
+_EDI_START = re.compile(rb'^(?:\xef\xbb\xbf)?\s*(?:UNA|UNB|ISA)')
+
+
+def _check_edi(path: Path, name: str) -> None:
+    with path.open('rb') as file:
+        start = file.read(1024)
+    if b'\x00' in start or not _EDI_START.match(start):
+        raise UploadRejected(f'Upload mislukt: "{name}" is geen geldig EDI-bestand (EDIFACT of X12).')
+
+
+_CONTENT_CHECKS = {'.xml': _check_xml, '.json': _check_json, '.edi': _check_edi}
 
 
 async def save_uploaded_files(files: list[UploadFile], names: list[str], folder: Path, limits: UploadLimits) -> None:
