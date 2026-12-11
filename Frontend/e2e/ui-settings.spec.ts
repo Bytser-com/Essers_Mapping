@@ -10,6 +10,25 @@ async function mockEmptyProposals(page: Page) {
 }
 
 test.describe('E2E - User settings: Dark mode & Multilanguage', () => {
+  test('keeps dialog content clickable and closes with the backdrop or Escape', async ({ page }) => {
+    await mockEmptyProposals(page)
+    await page.goto('/')
+
+    const settings = page.getByRole('button', { name: /Analist A/i })
+    await settings.click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('heading', { name: 'Analist A' }).click()
+    await expect(dialog).toBeVisible()
+
+    await page.getByRole('button', { name: 'Instellingen sluiten' }).click({ position: { x: 8, y: 8 } })
+    await expect(dialog).not.toBeVisible()
+
+    await settings.click()
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).not.toBeVisible()
+  })
+
   test('toggles dark mode with readable contrast and persists across reload', async ({ page }) => {
     await mockEmptyProposals(page)
     await page.emulateMedia({ colorScheme: 'light' })

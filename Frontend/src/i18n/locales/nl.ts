@@ -21,6 +21,7 @@ const nl = {
     settingsAriaLabel: 'Analist A, instellingen',
   },
   settings: {
+    closeBackdropAriaLabel: 'Instellingen sluiten',
     darkModeAriaLabel: 'Donkere modus',
     switchToLight: 'Schakel naar lichte modus',
     switchToDark: 'Schakel naar donkere modus',

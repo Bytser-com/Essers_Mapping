@@ -64,16 +64,18 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose()
-        }
-      }}
     >
+      <button
+        type="button"
+        aria-label={t('settings.closeBackdropAriaLabel')}
+        tabIndex={-1}
+        className="absolute inset-0 cursor-default"
+        onClick={onClose}
+      />
       <dialog
         open
         aria-labelledby="user-settings-title"
-        className="static m-0 flex w-full max-w-md flex-col gap-5 rounded-large border border-line-grey bg-surface p-6 text-anthracite shadow-xl"
+        className="relative m-0 flex w-full max-w-md flex-col gap-5 rounded-large border border-line-grey bg-surface p-6 text-anthracite shadow-xl"
       >
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">

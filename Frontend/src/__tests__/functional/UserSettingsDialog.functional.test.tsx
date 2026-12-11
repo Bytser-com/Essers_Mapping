@@ -74,6 +74,22 @@ describe('Sidebar user settings dialog & dark mode toggle', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('keeps the dialog open when clicking its content and closes through the backdrop button', async () => {
+    render(
+      <MemoryRouter>
+        <Sidebar />
+      </MemoryRouter>,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: /Analist A/i }))
+    const dialog = screen.getByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('heading', { name: 'Analist A' }))
+    expect(dialog).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Instellingen sluiten' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('switches language between NL and EN via the language dropdown', async () => {
     render(
       <MemoryRouter>
