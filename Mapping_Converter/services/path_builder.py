@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import re
 
-_NUMBERED_LINE_RE = re.compile(r'^\s*(\d+)\.\s*(.*)$')
 _PREDICATE_RE = re.compile(
     r"""^([^\[\]]+)\[\s*(@?[^\s=\[\]'"]+)\s*=\s*(?:'([^']*)'|"([^"]*)"|([^\s\[\]'"=]+))\s*\]$"""
 )
@@ -183,20 +182,29 @@ def _parse_cell_lines(value: str | None, label: str) -> list[str]:
     if not lines:
         return []
 
-    matched = [match for line in lines if (match := _NUMBERED_LINE_RE.match(line)) is not None]
-    if not matched:
+    parsed = [entry for line in lines if (entry := _parse_numbered_line(line)) is not None]
+    if not parsed:
         return lines
-    if len(matched) != len(lines):
+    if len(parsed) != len(lines):
         raise ValueError(f'Mixed numbered and unnumbered lines in {label}')
 
-    return _order_numbered_matches(matched, label)
+    return _order_numbered_entries(parsed, label)
 
 
-def _order_numbered_matches(matched: list[re.Match[str]], label: str) -> list[str]:
+def _parse_numbered_line(line: str) -> tuple[int, str] | None:
+    """Parse a stripped line starting with ``<digits>.`` into ``(number, content)``."""
+    dot_idx = line.find('.')
+    if dot_idx <= 0:
+        return None
+    prefix = line[:dot_idx]
+    if not (prefix.isascii() and prefix.isdigit()):
+        return None
+    return int(prefix), line[dot_idx + 1:].strip()
+
+
+def _order_numbered_entries(entries: list[tuple[int, str]], label: str) -> list[str]:
     indexed: dict[int, str] = {}
-    for match in matched:
-        num = int(match.group(1))
-        content = match.group(2).strip()
+    for num, content in entries:
         if num < 1:
             raise ValueError(f'Path numbering in {label} must start at 1 (got {num})')
         if num in indexed:
