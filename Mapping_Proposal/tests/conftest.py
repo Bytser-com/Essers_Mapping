@@ -28,16 +28,34 @@ XRAY_KEYS = {
 }
 _KEY_BY_TEST = {name: key for key, names in XRAY_KEYS.items() for name in names}
 _TC_PREFIX = re.compile(r'^test_tc_\d+_\d+')
+# Story IT2627T06-292 tests carry their TC-292-xx id in the docstring
+_XRAY_BY_TC = {
+    'TC-292-01': 'IT2627T06-378',
+    'TC-292-02': 'IT2627T06-379',
+    'TC-292-03': 'IT2627T06-380',
+    'TC-292-04': 'IT2627T06-381',
+    'TC-292-05': 'IT2627T06-382',
+    'TC-292-06': 'IT2627T06-383',
+}
+_TC_DOC = re.compile(r'\b(TC-\d+-\d+)\b')
 
 
-def _xray_key(test_name: str) -> str | None:
+def _xray_key(test_name: str, doc: str | None = None) -> str | None:
     name = test_name.split('[', 1)[0]
     match = _TC_PREFIX.match(name)
-    return _KEY_BY_TEST.get(match.group(0) if match else name)
+    key = _KEY_BY_TEST.get(match.group(0) if match else name)
+    if key:
+        return key
+    if doc:
+        doc_match = _TC_DOC.search(doc)
+        if doc_match:
+            return _XRAY_BY_TC.get(doc_match.group(1))
+    return None
 
 
 @pytest.fixture(autouse=True)
 def _xray_test_key(request, record_property):
-    key = _xray_key(request.node.name)
+    doc = getattr(getattr(request.node, 'obj', None), '__doc__', None)
+    key = _xray_key(request.node.name, doc)
     if key:
         record_property('test_key', key)

@@ -347,9 +347,11 @@ class IncomingWatcher:
             customer = _read_customer(claimed_folder)
             prop_type = _read_proposal_type(claimed_folder)
             if not any(claimed_folder.glob('*.xml')):
-                raise ValueError('the upload contains no XML files')
+                # JSON and EDI are accepted by the upload but only read once user story 278 is done
+                raise ValueError('the upload contains no XML files (JSON and EDI are not processed yet)')
         except (OSError, ValueError) as error:
             logger.warning('Upload %s rejected: %s', folder.name, error)
+            self._mark_rejected(claimed_folder, error)
             self._finish(claimed_folder, FAILED_DIR, error=str(error))
             return None
 
@@ -367,6 +369,16 @@ class IncomingWatcher:
             self._release_to(claimed_folder, folder.name)
             return None
         return ClaimedUpload(claimed_folder, ref)
+
+    def _mark_rejected(self, folder: Path, error: Exception) -> None:
+        """Show the proposal of a rejected upload as failed, so its customer and type are not blocked."""
+        try:
+            ref = self._load_existing_ref(folder)
+            if ref is not None:
+                self.store.set_status(ref, ProposalStatus.AI_GENERATING, AiStatus.FAILED,
+                                      error=f'Upload rejected: {error}'[:300])
+        except Exception as status_error:
+            logger.warning('Cannot mark the proposal of upload %s as failed: %s', folder.name, status_error)
 
     def process(self, upload: ClaimedUpload) -> bool:
         """Run an upload, rescheduling transient errors without blocking the worker."""
