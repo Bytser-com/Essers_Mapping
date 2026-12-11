@@ -26,3 +26,19 @@ export async function uploadInterface(customerName: string, proposalType: string
     throw new Error(data?.detail ?? `Upload mislukt (status ${res.status}).`)
   }
 }
+
+// Starts generating a failed proposal again with the same interfaces and version (story IT2627T06-155)
+export async function retryProposalGeneration(customer: string, version: number, proposalType: string): Promise<void> {
+  const params = new URLSearchParams({ customer, version: String(version), proposalType })
+  const res = await fetch(`${API_URL}/ai-retry?${params.toString()}`, { method: 'POST' }).catch(() => {
+    throw new Error('Opnieuw proberen mislukt: de server is niet bereikbaar.')
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => null)
+    throw new Error(data?.detail ?? `Opnieuw proberen mislukt (status ${res.status}).`)
+  }
+  const data = await res.json().catch(() => null)
+  if (data?.retried_count === 0) {
+    throw new Error('Opnieuw proberen mislukt: het voorstel werd niet gevonden.')
+  }
+}
