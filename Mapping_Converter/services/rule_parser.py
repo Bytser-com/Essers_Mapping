@@ -29,6 +29,14 @@ from scripts.mapping_expressions import (
     TemporalPart,
     TimeExpression,
 )
+from services.rule_tokenizer import (
+    Token,
+    find_matching_paren,
+    normalize_quotes,
+    split_percent_suffix,
+    split_top_level_args,
+    tokenize,
+)
 
 MAX_EXPRESSION_DEPTH = 32
 
@@ -62,8 +70,6 @@ _TEMPORAL_COMPONENTS: dict[str, frozenset[str]] = {
     'DATETIME': frozenset({'Y', 'm', 'd', 'H', 'M', 'S'}),
 }
 _DATA_TYPES: dict[str, DataType] = {'S': 'S', 'I': 'I', 'F': 'F'}
-_TWO_CHAR_OPS = frozenset({'!=', '==', '<=', '>=', '&&', '||'})
-_SINGLE_CHAR_OPS = frozenset({'+', '-', '*', '/', '^', '<', '>', '!'})
 _BOOLEAN_LITERALS = frozenset({'TRUE', 'FALSE'})
 _BINARY_OPS = frozenset({'+', '-', '*', '/', '%', '^', '==', '!=', '<', '>', '<=', '>=', '&&', '||'})
 _UNARY_OPS = frozenset({'+', '-', '!'})
@@ -76,13 +82,6 @@ class ParsedRule:
     mapping_type: str
     data_type: DataType
     expression: MappingExpression
-
-
-@dataclass(frozen=True)
-class _Token:
-    kind: str  # IDENT, NUMBER, STRING, SOURCE_REF, CURRENT, LPAREN, RPAREN, COMMA, PERCENT, OP, EOF
-    value: str
-    pos: int
 
 
 def normalize_rule_type(raw_rule_type: str | None) -> str:
@@ -104,7 +103,7 @@ def parse_mapping_rule(
 ) -> ParsedRule | None:
     """Parse one Excel row into a ``ParsedRule``, or return ``None`` for BLANK/IGNORE rows."""
     canonical = normalize_rule_type(rule_type)
-    logic = _normalize_quotes((transformation_logic or '').strip())
+    logic = normalize_quotes((transformation_logic or '').strip())
 
     if canonical == 'BLANK':
         _validate_blank_logic(logic)
@@ -116,7 +115,9 @@ def parse_mapping_rule(
     if not target_paths:
         raise ValueError(f'{canonical} requires a target path')
     if len(target_paths) > 1:
-        raise ValueError(f'{canonical} accepts only one target path (got {len(target_paths)}; use MANY for multiple targets)')
+        raise ValueError(
+            f'{canonical} accepts only one target path (got {len(target_paths)}; use MANY for multiple targets)'
+        )
 
     if canonical in ('DIRECT', 'LOOP'):
         return _parse_direct_or_loop(canonical, logic, source_paths)
@@ -124,23 +125,22 @@ def parse_mapping_rule(
     if not logic:
         raise ValueError(f'{canonical} requires transformation logic')
 
-    tokens = _tokenize(logic)
+    tokens = tokenize(logic)
     inner_tokens = _unwrap_outer_operator(canonical, tokens)
     parser = _ExpressionParser(source_paths)
     expr, data_type, is_nested = parser.parse_rule_body(canonical, inner_tokens, depth=0)
 
-    mapping_type = _resolve_mapping_type(canonical, is_nested)
-    return ParsedRule(mapping_type=mapping_type, data_type=data_type, expression=expr)
-
-
-def _normalize_quotes(text: str) -> str:
-    return text.replace('\u2018', "'").replace('\u2019', "'")
+    return ParsedRule(
+        mapping_type=_resolve_mapping_type(canonical, is_nested),
+        data_type=data_type,
+        expression=expr,
+    )
 
 
 def _validate_blank_logic(logic: str) -> None:
     if not logic:
         return
-    tokens = _tokenize(logic)
+    tokens = tokenize(logic)
     if (
         len(tokens) == 4
         and tokens[0].kind == 'IDENT'
@@ -159,15 +159,14 @@ def _parse_direct_or_loop(canonical: str, logic: str, source_paths: list[str]) -
         raise ValueError(f'{canonical} accepts only one source path (got {len(source_paths)})')
 
     if logic:
-        tokens = _tokenize(logic)
+        tokens = tokenize(logic)
         inner = _unwrap_outer_operator(canonical, tokens)
         non_eof = [tok for tok in inner if tok.kind != 'EOF']
         if non_eof and not (len(non_eof) == 1 and non_eof[0].kind == 'SOURCE_REF' and non_eof[0].value == '$1'):
             raise ValueError(f"Unexpected transformation logic for {canonical}: '{logic}'")
 
-    mapping_type = '1:1' if canonical == 'DIRECT' else 'LOOP'
     return ParsedRule(
-        mapping_type=mapping_type,
+        mapping_type='1:1' if canonical == 'DIRECT' else 'LOOP',
         data_type='S',
         expression=FieldExpression(path=source_paths[0]),
     )
@@ -179,16 +178,21 @@ def _parse_many_rule(logic: str, source_paths: list[str], target_paths: list[str
 
     if not logic:
         if len(source_paths) != 1:
-            raise ValueError(f'MANY without transformation logic requires exactly 1 source path (got {len(source_paths)})')
+            raise ValueError(
+                f'MANY without transformation logic requires exactly 1 source path (got {len(source_paths)})'
+            )
         return ParsedRule(mapping_type='1:N', data_type='S', expression=FieldExpression(path=source_paths[0]))
 
-    tokens = _tokenize(logic)
+    tokens = tokenize(logic)
     inner = _unwrap_outer_operator('MANY', tokens, allow_any_nested=True)
     parser = _ExpressionParser(source_paths)
     expr, data_type = parser.parse_single_value(inner, depth=0)
 
-    mapping_type = '1:N' if isinstance(expr, FieldExpression) else 'COMPOSITE'
-    return ParsedRule(mapping_type=mapping_type, data_type=data_type, expression=expr)
+    return ParsedRule(
+        mapping_type='1:N' if isinstance(expr, FieldExpression) else 'COMPOSITE',
+        data_type=data_type,
+        expression=expr,
+    )
 
 
 def _resolve_mapping_type(canonical: str, is_nested: bool) -> str:
@@ -208,181 +212,32 @@ def _resolve_mapping_type(canonical: str, is_nested: bool) -> str:
 
 def _unwrap_outer_operator(
     canonical: str,
-    tokens: list[_Token],
+    tokens: list[Token],
     *,
     allow_any_nested: bool = False,
-) -> list[_Token]:
+) -> list[Token]:
     """Unwrap an outer ``OP(...)`` call if it spans the entire expression."""
     if len(tokens) < 4 or tokens[0].kind != 'IDENT' or tokens[1].kind != 'LPAREN':
         return tokens
 
-    close_idx = _find_matching_paren(tokens, 1)
-    if close_idx != len(tokens) - 2:  # last real token before EOF
+    close_idx = find_matching_paren(tokens, 1)
+    if close_idx != len(tokens) - 2:
         return tokens
 
     outer_name = tokens[0].value.upper()
     outer_canonical = _RULE_ALIASES.get(outer_name)
 
     if outer_canonical == canonical:
-        return [*tokens[2:close_idx], _Token('EOF', '', tokens[close_idx].pos)]
-
+        return [*tokens[2:close_idx], Token('EOF', '', tokens[close_idx].pos)]
     if allow_any_nested and outer_name in _NESTABLE_OPERATORS:
         return tokens
-
     if canonical == 'FORM' and outer_name not in _RULE_ALIASES:
-        # EvalEx function spanning the entire formula, e.g. IF($2 != '', $1 + $2, $1)
         return tokens
-
     if outer_canonical is not None and outer_canonical != canonical:
         raise ValueError(
             f"Transformation logic operator '{tokens[0].value}' does not match rule type '{canonical}'"
         )
     return tokens
-
-
-def _find_matching_paren(tokens: list[_Token], open_idx: int) -> int:
-    depth = 0
-    for idx in range(open_idx, len(tokens)):
-        if tokens[idx].kind == 'LPAREN':
-            depth += 1
-        elif tokens[idx].kind == 'RPAREN':
-            depth -= 1
-            if depth == 0:
-                return idx
-    raise ValueError(f'Unclosed parenthesis at position {tokens[open_idx].pos}')
-
-
-def _tokenize(text: str) -> list[_Token]:
-    tokens: list[_Token] = []
-    pos = 0
-    length = len(text)
-
-    while pos < length:
-        ch = text[pos]
-        if ch.isspace():
-            pos += 1
-            continue
-        if ch == "'":
-            token, pos = _read_string(text, pos)
-            tokens.append(token)
-            continue
-        if ch == '$':
-            token, pos = _read_dollar_token(text, pos)
-            tokens.append(token)
-            continue
-        if ch.isdigit():
-            token, pos = _read_number(text, pos)
-            tokens.append(token)
-            continue
-        if ch.isalpha() or ch == '_':
-            token, pos = _read_ident(text, pos)
-            tokens.append(token)
-            continue
-        token, pos = _read_symbol(text, pos)
-        tokens.append(token)
-
-    tokens.append(_Token('EOF', '', length))
-    return tokens
-
-
-def _read_string(text: str, start: int) -> tuple[_Token, int]:
-    pos = start + 1
-    chars: list[str] = []
-    while pos < len(text):
-        ch = text[pos]
-        if ch == '\\' and pos + 1 < len(text) and text[pos + 1] in ("'", '\\'):
-            chars.append(text[pos + 1])
-            pos += 2
-            continue
-        if ch == "'":
-            return _Token('STRING', ''.join(chars), start), pos + 1
-        chars.append(ch)
-        pos += 1
-    raise ValueError(f'Unterminated string literal at position {start}')
-
-
-def _read_dollar_token(text: str, start: int) -> tuple[_Token, int]:
-    pos = start + 1
-    if text[pos:pos + 3].lower() == 'cur' and (pos + 3 == len(text) or not text[pos + 3].isalnum()):
-        return _Token('CURRENT', '$Cur', start), pos + 3
-    digits_start = pos
-    while pos < len(text) and text[pos].isdigit():
-        pos += 1
-    if pos == digits_start:
-        raise ValueError(f"Invalid '$' reference at position {start}")
-    num = int(text[digits_start:pos])
-    if num < 1:
-        raise ValueError(f'Source references must start at $1 (got ${num})')
-    return _Token('SOURCE_REF', f'${num}', start), pos
-
-
-def _read_number(text: str, start: int) -> tuple[_Token, int]:
-    pos = start
-    while pos < len(text) and text[pos].isdigit():
-        pos += 1
-    if pos < len(text) and text[pos] == '.':
-        pos += 1
-        frac_start = pos
-        while pos < len(text) and text[pos].isdigit():
-            pos += 1
-        if pos == frac_start:
-            raise ValueError(f'Invalid decimal number at position {start}')
-    return _Token('NUMBER', text[start:pos], start), pos
-
-
-def _read_ident(text: str, start: int) -> tuple[_Token, int]:
-    pos = start
-    while pos < len(text) and (text[pos].isalnum() or text[pos] == '_'):
-        pos += 1
-    return _Token('IDENT', text[start:pos], start), pos
-
-
-def _read_symbol(text: str, pos: int) -> tuple[_Token, int]:
-    single_map = {'(': 'LPAREN', ')': 'RPAREN', ',': 'COMMA', '%': 'PERCENT'}
-    ch = text[pos]
-    if ch in single_map:
-        return _Token(single_map[ch], ch, pos), pos + 1
-    two = text[pos:pos + 2]
-    if two in _TWO_CHAR_OPS:
-        return _Token('OP', two, pos), pos + 2
-    if ch in _SINGLE_CHAR_OPS:
-        return _Token('OP', ch, pos), pos + 1
-    raise ValueError(f"Unexpected character '{ch}' at position {pos}")
-
-
-def _split_top_level_args(tokens: list[_Token]) -> list[list[_Token]]:
-    """Split a token list (ending in EOF) on top-level commas, respecting parentheses."""
-    real = [tok for tok in tokens if tok.kind != 'EOF']
-    if not real:
-        return []
-
-    args: list[list[_Token]] = []
-    current: list[_Token] = []
-    depth = 0
-
-    for tok in real:
-        if tok.kind == 'LPAREN':
-            depth += 1
-            current.append(tok)
-        elif tok.kind == 'RPAREN':
-            depth -= 1
-            if depth < 0:
-                raise ValueError(f'Unexpected closing parenthesis at position {tok.pos}')
-            current.append(tok)
-        elif tok.kind == 'COMMA' and depth == 0:
-            if not current:
-                raise ValueError(f'Empty argument before comma at position {tok.pos}')
-            args.append([*current, _Token('EOF', '', tok.pos)])
-            current = []
-        else:
-            current.append(tok)
-
-    if depth != 0:
-        raise ValueError('Unclosed parenthesis in transformation logic')
-    if not current:
-        raise ValueError('Trailing comma in transformation logic')
-    args.append([*current, _Token('EOF', '', real[-1].pos + len(real[-1].value))])
-    return args
 
 
 class _ExpressionParser:
@@ -394,7 +249,7 @@ class _ExpressionParser:
     def parse_rule_body(
         self,
         canonical: str,
-        tokens: list[_Token],
+        tokens: list[Token],
         *,
         depth: int,
     ) -> tuple[MappingExpression, DataType, bool]:
@@ -418,7 +273,7 @@ class _ExpressionParser:
 
     def parse_single_value(
         self,
-        tokens: list[_Token],
+        tokens: list[Token],
         *,
         depth: int,
         allow_current: bool = False,
@@ -438,20 +293,20 @@ class _ExpressionParser:
             return self._parse_signed_number(real[0].value, real[1].value)
 
         if real[0].kind == 'IDENT' and real[1].kind == 'LPAREN':
-            close_idx = _find_matching_paren(tokens, 1)
+            close_idx = find_matching_paren(tokens, 1)
             if close_idx != len(real) - 1:
                 raise ValueError(f"Unexpected token '{real[close_idx + 1].value}' after operator call")
             op_name = real[0].value.upper()
             if op_name not in _NESTABLE_OPERATORS:
                 raise ValueError(f"Unsupported nested operator '{real[0].value}'")
             canonical = _RULE_ALIASES[op_name]
-            inner = [*tokens[2:close_idx], _Token('EOF', '', tokens[close_idx].pos)]
+            inner = [*tokens[2:close_idx], Token('EOF', '', tokens[close_idx].pos)]
             expr, dtype, _ = self.parse_rule_body(canonical, inner, depth=depth + 1)
             return expr, dtype
 
         raise ValueError(f"Invalid expression syntax near '{real[0].value}'")
 
-    def _parse_atom(self, token: _Token, *, allow_current: bool) -> tuple[MappingExpression, DataType]:
+    def _parse_atom(self, token: Token, *, allow_current: bool) -> tuple[MappingExpression, DataType]:
         if token.kind == 'SOURCE_REF':
             return FieldExpression(path=self._resolve_source_ref(token.value)), 'S'
         if token.kind == 'CURRENT':
@@ -478,8 +333,8 @@ class _ExpressionParser:
             )
         return self._source_paths[index - 1]
 
-    def _parse_fixed(self, tokens: list[_Token]) -> tuple[ConstantExpression, DataType]:
-        args = _split_top_level_args(tokens)
+    def _parse_fixed(self, tokens: list[Token]) -> tuple[ConstantExpression, DataType]:
+        args = split_top_level_args(tokens)
         if len(args) != 2:
             raise ValueError('FIXED requires exactly 2 arguments: <value>, <S|I|F>')
 
@@ -491,10 +346,9 @@ class _ExpressionParser:
             raise ValueError(f"Invalid FIXED data type '{type_tokens[0].value}' (expected S, I or F)")
 
         val_tokens = [tok for tok in args[0] if tok.kind != 'EOF']
-        value = self._coerce_fixed_value(val_tokens, dtype)
-        return ConstantExpression(value=value, data_type=dtype), dtype
+        return ConstantExpression(value=self._coerce_fixed_value(val_tokens, dtype), data_type=dtype), dtype
 
-    def _coerce_fixed_value(self, val_tokens: list[_Token], dtype: DataType) -> str | int | float:
+    def _coerce_fixed_value(self, val_tokens: list[Token], dtype: DataType) -> str | int | float:
         if dtype == 'S':
             if len(val_tokens) == 1 and val_tokens[0].kind == 'STRING':
                 return val_tokens[0].value
@@ -517,15 +371,15 @@ class _ExpressionParser:
             return int(f'{sign}{num_tok.value}')
         return float(f'{sign}{num_tok.value}')
 
-    def _parse_concat(self, tokens: list[_Token], depth: int) -> tuple[ConcatExpression, DataType, bool]:
-        args = _split_top_level_args(tokens)
+    def _parse_concat(self, tokens: list[Token], depth: int) -> tuple[ConcatExpression, DataType, bool]:
+        args = split_top_level_args(tokens)
         if not args:
             raise ValueError('CONCAT requires at least 1 argument')
 
         parts: list[ConcatPart] = []
         has_nested = False
         for position, arg_tokens in enumerate(args, start=1):
-            value_tokens, separator = _split_percent_suffix(arg_tokens, expect_string=True)
+            value_tokens, separator = split_percent_suffix(arg_tokens, expect_string=True)
             source_expr, _ = self.parse_single_value(value_tokens, depth=depth + 1)
             if not _is_leaf_expression(source_expr):
                 has_nested = True
@@ -533,8 +387,8 @@ class _ExpressionParser:
 
         return ConcatExpression(parts=parts), 'S', has_nested
 
-    def _parse_fallback(self, tokens: list[_Token], depth: int) -> tuple[FallbackExpression, DataType, bool]:
-        args = _split_top_level_args(tokens)
+    def _parse_fallback(self, tokens: list[Token], depth: int) -> tuple[FallbackExpression, DataType, bool]:
+        args = split_top_level_args(tokens)
         if len(args) < 2:
             raise ValueError('FALLBACK requires at least 2 candidates')
 
@@ -554,10 +408,10 @@ class _ExpressionParser:
     def _parse_temporal(
         self,
         canonical: str,
-        tokens: list[_Token],
+        tokens: list[Token],
         depth: int,
     ) -> tuple[DateExpression | TimeExpression | DateTimeExpression, DataType, bool]:
-        args = _split_top_level_args(tokens)
+        args = split_top_level_args(tokens)
         if not args:
             raise ValueError(f'{canonical} requires at least 1 component argument')
 
@@ -567,7 +421,7 @@ class _ExpressionParser:
         has_nested = False
 
         for arg_tokens in args:
-            value_tokens, component = _split_percent_suffix(arg_tokens, expect_string=False)
+            value_tokens, component = split_percent_suffix(arg_tokens, expect_string=False)
             if not component:
                 raise ValueError(f'{canonical} argument must specify a component using % (e.g. $1%Y)')
             if component not in allowed:
@@ -586,8 +440,8 @@ class _ExpressionParser:
         expr_cls = {'DATE': DateExpression, 'TIME': TimeExpression, 'DATETIME': DateTimeExpression}[canonical]
         return expr_cls(parts=parts), 'S', has_nested
 
-    def _parse_lookup(self, tokens: list[_Token], depth: int) -> tuple[LookupExpression, DataType, bool]:
-        args = _split_top_level_args(tokens)
+    def _parse_lookup(self, tokens: list[Token], depth: int) -> tuple[LookupExpression, DataType, bool]:
+        args = split_top_level_args(tokens)
         if len(args) not in (2, 3):
             raise ValueError("LOOKUP requires 2 or 3 arguments: <source>, '<table_name>'[, '<default>']")
 
@@ -597,7 +451,6 @@ class _ExpressionParser:
         table_tokens = [tok for tok in args[1] if tok.kind != 'EOF']
         if len(table_tokens) != 1 or table_tokens[0].kind != 'STRING' or not table_tokens[0].value.strip():
             raise ValueError('LOOKUP table name must be a non-empty single-quoted string')
-        table_name = table_tokens[0].value
 
         default_val: str | None = None
         if len(args) == 3:
@@ -606,10 +459,10 @@ class _ExpressionParser:
                 raise ValueError('LOOKUP default value must be a single-quoted string')
             default_val = default_tokens[0].value
 
-        return LookupExpression(source=source_expr, table=table_name, default=default_val), 'S', has_nested
+        return LookupExpression(source=source_expr, table=table_tokens[0].value, default=default_val), 'S', has_nested
 
-    def _parse_form(self, tokens: list[_Token], depth: int) -> tuple[FormulaExpression, DataType, bool]:
-        args = _split_top_level_args(tokens)
+    def _parse_form(self, tokens: list[Token], depth: int) -> tuple[FormulaExpression, DataType, bool]:
+        args = split_top_level_args(tokens)
         if not args or len(args) > 2:
             raise ValueError('FORM requires a formula expression and optional data type (S, I or F)')
 
@@ -626,8 +479,7 @@ class _ExpressionParser:
         formula_tokens = args[0]
         real_formula = [tok for tok in formula_tokens if tok.kind != 'EOF']
         if len(real_formula) == 1 and real_formula[0].kind == 'STRING':
-            # Rule Types row 22 allows FORM('expression')
-            formula_tokens = _tokenize(real_formula[0].value)
+            formula_tokens = tokenize(real_formula[0].value)
 
         variables: dict[str, MappingExpression] = {}
         state = _FormulaRewriteState(variables=variables)
@@ -643,12 +495,15 @@ class _ExpressionParser:
 
     def _rewrite_formula_tokens(
         self,
-        tokens: list[_Token],
+        tokens: list[Token],
         state: _FormulaRewriteState,
         *,
         depth: int,
     ) -> str:
         """Validate formula token structure, rewrite $N and nested operators into variables."""
+        if depth > MAX_EXPRESSION_DEPTH:
+            raise ValueError(f'Expression exceeds maximum nesting depth of {MAX_EXPRESSION_DEPTH}')
+
         real = [tok for tok in tokens if tok.kind != 'EOF']
         if not real:
             raise ValueError('Empty expression inside FORM')
@@ -663,17 +518,16 @@ class _ExpressionParser:
                 piece, next_idx, expect_operand = self._consume_formula_operand(real, idx, state, depth)
                 pieces.append(piece)
                 idx = next_idx
+            elif tok.kind == 'OP' and tok.value in _BINARY_OPS:
+                pieces.append(f' {tok.value} ')
+                expect_operand = True
+                idx += 1
+            elif tok.kind == 'PERCENT':
+                pieces.append(' % ')
+                expect_operand = True
+                idx += 1
             else:
-                if tok.kind == 'OP' and tok.value in _BINARY_OPS:
-                    pieces.append(f' {tok.value} ')
-                    expect_operand = True
-                    idx += 1
-                elif tok.kind == 'PERCENT':
-                    pieces.append(' % ')
-                    expect_operand = True
-                    idx += 1
-                else:
-                    raise ValueError(f"Unexpected token '{tok.value}' in FORM expression at position {tok.pos}")
+                raise ValueError(f"Unexpected token '{tok.value}' in FORM expression at position {tok.pos}")
 
         if expect_operand:
             raise ValueError('Incomplete FORM expression (expected operand at end)')
@@ -681,7 +535,7 @@ class _ExpressionParser:
 
     def _consume_formula_operand(
         self,
-        real: list[_Token],
+        real: list[Token],
         idx: int,
         state: _FormulaRewriteState,
         depth: int,
@@ -689,34 +543,28 @@ class _ExpressionParser:
         tok = real[idx]
         if tok.kind == 'OP' and tok.value in _UNARY_OPS:
             return tok.value, idx + 1, True
-
         if tok.kind == 'LPAREN':
-            close_idx = _find_matching_paren(real, idx)
-            inner = [*real[idx + 1:close_idx], _Token('EOF', '', real[close_idx].pos)]
+            close_idx = find_matching_paren(real, idx)
+            inner = [*real[idx + 1:close_idx], Token('EOF', '', real[close_idx].pos)]
             rewritten = self._rewrite_formula_tokens(inner, state, depth=depth + 1)
             return f'({rewritten})', close_idx + 1, False
-
         if tok.kind == 'SOURCE_REF':
             var_name = f'v{tok.value[1:]}'
             if var_name not in state.variables:
                 state.variables[var_name] = FieldExpression(path=self._resolve_source_ref(tok.value))
             return var_name, idx + 1, False
-
         if tok.kind == 'NUMBER':
             return tok.value, idx + 1, False
-
         if tok.kind == 'STRING':
             escaped = tok.value.replace('\\', '\\\\').replace("'", "\\'")
             return f"'{escaped}'", idx + 1, False
-
         if tok.kind == 'IDENT':
             return self._consume_formula_ident(real, idx, state, depth)
-
         raise ValueError(f"Unexpected token '{tok.value}' in FORM expression at position {tok.pos}")
 
     def _consume_formula_ident(
         self,
-        real: list[_Token],
+        real: list[Token],
         idx: int,
         state: _FormulaRewriteState,
         depth: int,
@@ -724,8 +572,8 @@ class _ExpressionParser:
         tok = real[idx]
         upper = tok.value.upper()
         if idx + 1 < len(real) and real[idx + 1].kind == 'LPAREN':
-            close_idx = _find_matching_paren(real, idx + 1)
-            call_inner = [*real[idx + 2:close_idx], _Token('EOF', '', real[close_idx].pos)]
+            close_idx = find_matching_paren(real, idx + 1)
+            call_inner = [*real[idx + 2:close_idx], Token('EOF', '', real[close_idx].pos)]
             if upper in _NESTABLE_OPERATORS:
                 canonical = _RULE_ALIASES[upper]
                 nested_expr, _, _ = self.parse_rule_body(canonical, call_inner, depth=depth + 1)
@@ -735,14 +583,12 @@ class _ExpressionParser:
                 state.has_nested = True
                 return var_name, close_idx + 1, False
 
-            # EvalEx function call such as IF(...), ROUND(...), ABS(...), MIN(...), MAX(...)
-            fn_args = _split_top_level_args(call_inner)
+            fn_args = split_top_level_args(call_inner)
             rewritten_args = [self._rewrite_formula_tokens(arg, state, depth=depth + 1) for arg in fn_args]
             return f"{tok.value}({', '.join(rewritten_args)})", close_idx + 1, False
 
         if upper in _BOOLEAN_LITERALS:
             return tok.value, idx + 1, False
-
         raise ValueError(f"Unknown identifier '{tok.value}' in FORM expression (use $1, $2, ... for source fields)")
 
 
@@ -751,41 +597,6 @@ class _FormulaRewriteState:
     variables: dict[str, MappingExpression]
     expr_counter: int = 0
     has_nested: bool = False
-
-
-def _split_percent_suffix(tokens: list[_Token], *, expect_string: bool) -> tuple[list[_Token], str]:
-    """Split a top-level ``<expr>%<suffix>`` token slice into ``(expr_tokens, suffix)``."""
-    real = [tok for tok in tokens if tok.kind != 'EOF']
-    depth = 0
-    percent_idx: int | None = None
-
-    for idx, tok in enumerate(real):
-        if tok.kind == 'LPAREN':
-            depth += 1
-        elif tok.kind == 'RPAREN':
-            depth -= 1
-        elif tok.kind == 'PERCENT' and depth == 0:
-            if percent_idx is not None:
-                raise ValueError(f"Multiple '%' separators in single argument at position {tok.pos}")
-            percent_idx = idx
-
-    if percent_idx is None:
-        return tokens, ''
-
-    left = [*real[:percent_idx], _Token('EOF', '', real[percent_idx].pos)]
-    right = real[percent_idx + 1:]
-    if len(right) != 1:
-        raise ValueError("Expected single value after '%' operator")
-
-    suffix_tok = right[0]
-    if expect_string:
-        if suffix_tok.kind != 'STRING':
-            raise ValueError(f"CONCAT separator after '%' must be a single-quoted string (got '{suffix_tok.value}')")
-        return left, suffix_tok.value
-
-    if suffix_tok.kind != 'IDENT':
-        raise ValueError(f"Date/time component after '%' must be a component code (got '{suffix_tok.value}')")
-    return left, suffix_tok.value
 
 
 def _is_leaf_expression(expr: MappingExpression) -> bool:

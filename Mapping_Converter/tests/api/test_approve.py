@@ -735,27 +735,17 @@ def test_normal_approval_is_logged_as_info_without_warning(client, proposals_roo
 
 def test_invalid_mapping_rule_during_approve_returns_422_with_details(client, proposals_root, monkeypatch):
     """Story IT2627T06-287: invalid rules in v7 Excel fail with clear 422 message."""
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = 'Mapping Proposal'
-    ws.append(['IDENTIFICATION', 'SOURCE', '', '', 'TARGET', '', '', 'PROPOSED MAPPING LOGIC', ''])
-    ws.append([
-        'Mapping ID',
-        'Source parent path', 'Source segment name', 'Source field name',
-        'Target parent path', 'Target segment name', 'Target field name',
-        'Proposed rule type', 'Transformation logic',
-    ])
-    ws.append([
+    from tests.conftest import make_v7_workbook
+
+    content = make_v7_workbook([[
         'MP-001', None, None, None,
         '/SHP_OBDLV_SAVE_REPLICA05/IDOC', 'E1BPOBDLVHDR', 'TEMPERATURE',
         'FIXED', '15.5',  # missing ', F' type code
-    ])
-    buf = io.BytesIO()
-    wb.save(buf)
+    ]])
 
     folder = proposals_root / 'nouryon' / 'v1' / 'inbound'
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / 'proposal.xlsx').write_bytes(buf.getvalue())
+    (folder / 'proposal.xlsx').write_bytes(content)
     meta_file = folder / 'metadata.json'
     meta_file.write_text(json.dumps({'customer': 'Nouryon', 'status': 'In review', 'filename': 'proposal.xlsx'}),
                          encoding='utf-8')
