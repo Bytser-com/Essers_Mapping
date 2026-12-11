@@ -289,6 +289,28 @@ def ai_max_attempts(provider: str) -> int:
     return _int_env('AI_MAX_ATTEMPTS', default, 1)
 
 
+def upload_heartbeat_seconds() -> float:
+    """How often a worker marks the uploads it is handling as still alive (UPLOAD_HEARTBEAT_SECONDS, default 15)."""
+    _load_env()
+    try:
+        return max(1.0, float(os.getenv('UPLOAD_HEARTBEAT_SECONDS', '15')))
+    except ValueError:
+        return 15.0
+
+
+def upload_stale_seconds() -> float:
+    """After how long without a heartbeat another worker takes over an upload (UPLOAD_STALE_SECONDS,
+    default 120). At least three heartbeats and at least 60 s, so a slow heartbeat or a shared volume
+    that shows changes a little late (NFS caches file lookups for up to a minute) is never mistaken
+    for a crash."""
+    _load_env()
+    try:
+        value = float(os.getenv('UPLOAD_STALE_SECONDS', '120'))
+    except ValueError:
+        value = 120.0
+    return max(value, 3 * upload_heartbeat_seconds(), 60.0)
+
+
 def ai_retry_max_attempts() -> int:
     """Maximum whole-job attempts by the upload watcher (default 3)."""
     return _int_env('AI_RETRY_MAX_ATTEMPTS', 3, 1)

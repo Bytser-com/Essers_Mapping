@@ -23,7 +23,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from scripts.errors import ProposalConflictError, ProposalNotFoundError, StorageError
+from scripts.errors import MappingConversionError, ProposalConflictError, ProposalNotFoundError, StorageError
 from services.approval import approve_proposal
 from services.metrics import metrics
 from services.proposal_files import (
@@ -69,7 +69,7 @@ ERROR_RESPONSES: dict[int | str, dict] = {
     409: {
         "description": "Proposal cannot be approved in its current status (e.g. AI review running)"
     },
-    422: {"description": "Proposal rejected by AI review"},
+    422: {"description": "Proposal rejected by AI review or contains invalid mapping rules"},
     502: {
         "description": "The shared SFTP storage is not reachable, the AI review could not complete or the conversion failed"
     },
@@ -107,12 +107,11 @@ def _convert_and_remove_proposal(
     proposal_type: str,
     *,
     overridden: bool = False,
-) -> bool:
+) -> tuple[bool, str | None, bool]:
     """Convert an accepted proposal to a mapping package and remove the proposal.
 
-    Returns False when the conversion fails: the proposal then goes back to the analyst
-    (IN_REVIEW) with conversion_status FAILED, so they see which step went wrong and can
-    approve it again.
+    Returns ``(succeeded, error_message, is_validation_error)``. When conversion fails,
+    the proposal returns to ``IN_REVIEW`` with ``conversion_status`` ``FAILED``.
     """
     from services.packages import (
         DEFAULT_USER,
@@ -153,6 +152,7 @@ def _convert_and_remove_proposal(
             pkg_storage, company, version, proposal_type, updated_by=user_created
         )
     except Exception as exc:
+        is_validation_error = isinstance(exc, MappingConversionError)
         logger.warning(
             "Conversion of %s/%s/%s failed: %s", company, version, proposal_type, exc
         )
@@ -162,7 +162,9 @@ def _convert_and_remove_proposal(
                 if overridden
                 else ProposalStatus.IN_REVIEW.value
             ),
-            "ai_status": "FAILED",
+            # Validation errors are deterministic (analyst must fix the Excel); only technical
+            # failures set ai_status='FAILED' so /ai-retry does not re-run Gemini on invalid rules.
+            "ai_status": None if is_validation_error else "FAILED",
             "conversion_error": str(exc),
             CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
         }
@@ -175,7 +177,7 @@ def _convert_and_remove_proposal(
             proposal_type,
             failure_fields,
         )
-        return False
+        return False, str(exc), is_validation_error
 
     logger.info(
         "Proposal %s/%s/%s converted and saved to package: %s",
@@ -208,7 +210,7 @@ def _convert_and_remove_proposal(
                 CONVERSION_STATUS_FIELD: StepStatus.SUCCEEDED.value,
             },
         )
-    return True
+    return True, None, False
 
 
 def rejection_message(review_result: dict) -> str:
@@ -320,7 +322,7 @@ def trigger_ai_review(
                     CONVERSION_STATUS_FIELD: StepStatus.RUNNING.value,
                 },
             )
-            if not _convert_and_remove_proposal(
+            converted, conv_error, is_validation_error = _convert_and_remove_proposal(
                 storage,
                 pkg_storage,
                 contents,
@@ -328,10 +330,13 @@ def trigger_ai_review(
                 version,
                 proposal_type,
                 overridden=overridden,
-            ):
+            )
+            if not converted:
                 review_result = {
                     **review_result,
                     CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
+                    "conversion_error": conv_error,
+                    "conversion_validation_error": is_validation_error,
                 }
             else:
                 review_result = {
@@ -604,6 +609,11 @@ def approve(
         raise HTTPException(status_code=422, detail=rejection_message(review_result))
 
     if review_result.get(CONVERSION_STATUS_FIELD) == StepStatus.FAILED:
+        if review_result.get("conversion_validation_error"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Ongeldige mappingregels in het Excel-voorstel: {review_result.get('conversion_error', '')}",
+            )
         detail = (
             "De AI-controle is overschreven, maar de omzetting naar een mapping package is mislukt. "
             "Het voorstel staat terug op 'Teruggestuurd'; probeer het opnieuw te overschrijven om "

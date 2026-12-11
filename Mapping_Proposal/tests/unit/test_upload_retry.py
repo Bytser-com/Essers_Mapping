@@ -54,7 +54,7 @@ def test_temporary_failure_keeps_same_upload_and_can_resume_after_restart(tmp_pa
     assert first.run_once() == 1
     [proposal] = store.list_proposals()
     assert proposal.ai_status is AiStatus.RUNNING
-    folder = incoming / 'upload-1.processing'
+    folder = incoming / 'upload-1.retry'  # waiting for its retry: free for any worker when it is due
     assert (folder / 'order.xml').is_file()
     assert (folder / 'retry_state.json').is_file()
     assert list((tmp_path / 'storage').rglob('*.xlsx')) == []
@@ -119,7 +119,7 @@ def test_large_retry_after_is_scheduled_without_blocking(tmp_path, monkeypatch):
     watcher = IncomingWatcher(incoming, store, run=runner)
     now = time.time()
     assert watcher.run_once() == 1
-    state_file = incoming / 'upload-1.processing' / 'retry_state.json'
+    state_file = incoming / 'upload-1.retry' / 'retry_state.json'
     state = json.loads(state_file.read_text(encoding='utf-8'))
     assert state['next_retry_at'] >= now + 3599
     assert watcher.run_once() == 0
