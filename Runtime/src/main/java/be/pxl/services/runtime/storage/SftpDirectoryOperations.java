@@ -111,10 +111,10 @@ final class SftpDirectoryOperations {
         Optional<String> destination = renameWithoutOverwrite(session, sourcePath, targetDir, filename);
         if (destination.isEmpty() && (usedCache || usedParentCache)) {
             if (parentDir != null) {
-                verifiedDirectories.remove(parentDir);
+                evictDirectoryAndAncestors(parentDir);
                 ensureDirectoryExists(session, parentDir);
             }
-            verifiedDirectories.remove(targetDir);
+            evictDirectoryAndAncestors(targetDir);
             ensureDirectoryExists(session, targetDir);
             destination = renameWithoutOverwrite(session, sourcePath, targetDir, filename);
         }
@@ -156,7 +156,7 @@ final class SftpDirectoryOperations {
         boolean usedCache = ensureDirectoryExists(session, processingDir);
         boolean renamed = renameClaimAtomically(session, sourcePath, claimedPath);
         if (!renamed && usedCache) {
-            verifiedDirectories.remove(processingDir);
+            evictDirectoryAndAncestors(processingDir);
             if (!session.exists(processingDir)) {
                 ensureDirectoryExists(session, processingDir);
                 renamed = renameClaimAtomically(session, sourcePath, claimedPath);
@@ -197,13 +197,22 @@ final class SftpDirectoryOperations {
         }
         // Stage folders are nested (<stage>/<customer>/<type>), so create missing parents first
         String parentDir = parentOf(dirPath);
-        if (parentDir != null) {
-            ensureDirectoryExists(session, parentDir);
-        }
+        boolean usedParentCache = parentDir != null && ensureDirectoryExists(session, parentDir);
         try {
             session.mkdir(dirPath);
         } catch (IOException ex) {
-            if (!session.exists(dirPath)) {
+            if (usedParentCache && isMissingFileError(ex)) {
+                // Another pod may have removed an empty parent folder (e.g. /processing/<customer>) while cached
+                evictDirectoryAndAncestors(parentDir);
+                ensureDirectoryExists(session, parentDir);
+                try {
+                    session.mkdir(dirPath);
+                } catch (IOException retryEx) {
+                    if (!session.exists(dirPath)) {
+                        throw retryEx;
+                    }
+                }
+            } else if (!session.exists(dirPath)) {
                 throw ex;
             }
         }
@@ -222,7 +231,7 @@ final class SftpDirectoryOperations {
             session.write(new ByteArrayInputStream(payload), targetPath);
         } catch (IOException ex) {
             if (usedCache && isMissingFileError(ex)) {
-                verifiedDirectories.remove(targetDir);
+                evictDirectoryAndAncestors(targetDir);
                 ensureDirectoryExists(session, targetDir);
                 session.write(new ByteArrayInputStream(payload), targetPath);
                 return;
@@ -416,10 +425,10 @@ final class SftpDirectoryOperations {
         if (outcome == ExactRename.SOURCE_MISSING && (usedCache || usedParentCache)) {
             // "No such file" can also mean the cached target folder was removed: recreate it and retry once
             if (parentDir != null) {
-                verifiedDirectories.remove(parentDir);
+                evictDirectoryAndAncestors(parentDir);
                 ensureDirectoryExists(session, parentDir);
             }
-            verifiedDirectories.remove(targetDir);
+            evictDirectoryAndAncestors(targetDir);
             ensureDirectoryExists(session, targetDir);
             outcome = tryExactRename(session, sourcePath, target);
         }
@@ -463,6 +472,12 @@ final class SftpDirectoryOperations {
     private static String parentOf(String dirPath) {
         int lastSlash = dirPath.lastIndexOf('/');
         return lastSlash > 0 ? dirPath.substring(0, lastSlash) : null;
+    }
+
+    private void evictDirectoryAndAncestors(String dirPath) {
+        for (String current = dirPath; current != null; current = parentOf(current)) {
+            verifiedDirectories.remove(current);
+        }
     }
 
     private void rememberVerifiedDirectory(String dirPath, Instant now) {

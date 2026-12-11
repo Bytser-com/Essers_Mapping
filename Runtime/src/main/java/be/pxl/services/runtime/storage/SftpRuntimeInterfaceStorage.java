@@ -302,10 +302,11 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
 
         String processedRoot = stageDir(rootDir, PROCESSED_DIR, claimed.customer(), claimed.messageType());
         boolean partitioned = (processedMode == ProcessedMode.DATE_PARTITIONED);
-        String targetDir = resolveProcessedTargetDir(processedRoot, partitioned);
+        Instant uploadedAt = uploadTime(claimed);
+        String targetDir = resolveProcessedTargetDir(processedRoot, partitioned, uploadedAt);
         String processingDir = stageDir(rootDir, PROCESSING_DIR, claimed.customer(), claimed.messageType());
-        // Same upload -> same name, so a second delivery of it (after a crash) is recognised and skipped
-        String processedName = deliveryName(claimed.filename(), uploadTime(claimed), convertedXml);
+        // Same upload -> same date folder and name, so a second delivery after a crash (even across UTC midnight) is skipped
+        String processedName = deliveryName(claimed.filename(), uploadedAt, convertedXml);
         String target = joinPath(targetDir, processedName);
 
         AtomicBoolean retryClaimRemoval = new AtomicBoolean(false);
@@ -335,7 +336,7 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         }
 
         if (retryClaimRemoval.get()) {
-            removeClaimedOnFreshSessionBestEffort(claimed.claimedPath(), deliveredPath);
+            removeClaimedOnFreshSessionBestEffort(claimed, deliveredPath);
         }
         return deliveredPath;
     }
@@ -380,8 +381,12 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
     }
 
     private String resolveProcessedTargetDir(String processedRoot, boolean partitioned) {
+        return resolveProcessedTargetDir(processedRoot, partitioned, clock.instant());
+    }
+
+    private String resolveProcessedTargetDir(String processedRoot, boolean partitioned, Instant partitionTime) {
         return partitioned
-                ? joinPath(processedRoot, UTC_DATE_PARTITION.format(clock.instant()))
+                ? joinPath(processedRoot, UTC_DATE_PARTITION.format(partitionTime))
                 : processedRoot;
     }
 
@@ -467,13 +472,16 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
                 joinPath(rootDir, PROCESSING_DIR));
     }
 
-    private void removeClaimedOnFreshSessionBestEffort(String claimedPath, String deliveredPath) {
+    private void removeClaimedOnFreshSessionBestEffort(ClaimedInterface claimed, String deliveredPath) {
+        String claimedPath = claimed.claimedPath();
         try {
             sftpTemplate.execute(session -> {
                 try {
                     session.remove(claimedPath);
+                    removeEmptyProcessingFolders(session, claimed);
                 } catch (IOException | RuntimeException ex) {
                     if (isMissingFileError(ex)) {
+                        removeEmptyProcessingFolders(session, claimed);
                         return null;
                     }
                     if (SftpSessionRetrySupport.isRecoverableTransportError(ex)) {

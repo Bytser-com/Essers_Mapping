@@ -402,12 +402,12 @@ class RuntimePipelineSftpIT {
         assertEquals(customers.size(), sharedSftpExecutions.get(),
                 "Expected exactly 1 cached sftp-shared lookup per customer across all 120 XMLs");
 
-        String today = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(clock.instant());
+        String uploadDate = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(oldTime);
         for (String customer : customers) {
-            Path dateProcessedDir = runtimeHome.resolve("processed/" + customer + "/inbound/" + today);
+            Path dateProcessedDir = runtimeHome.resolve("processed/" + customer + "/inbound/" + uploadDate);
             try (var files = Files.list(dateProcessedDir)) {
                 assertEquals(filesPerCustomer, files.count(),
-                        "All 40 processed files for " + customer + " must be archived in processed/" + today);
+                        "All 40 processed files for " + customer + " must be archived in processed/" + uploadDate);
             }
         }
     }

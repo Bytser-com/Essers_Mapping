@@ -467,12 +467,12 @@ class SftpRuntimeInterfaceStorageIT {
         String delivered = partitionedStorage.deliverConvertedToProcessed(
                 claimed, "<SHP_DATED/>".getBytes(StandardCharsets.UTF_8));
 
-        String today = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(testClock.instant());
+        String uploadDate = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(claimed.uploadedAt());
         String datedName = SftpInterfacePathSupport.deliveryName(
                 "dated.xml", claimed.uploadedAt(), "<SHP_DATED/>".getBytes(StandardCharsets.UTF_8));
-        assertEquals("/processed/nouryon/outbound/" + today + "/" + datedName, delivered);
+        assertEquals("/processed/nouryon/outbound/" + uploadDate + "/" + datedName, delivered);
         assertEquals("<SHP_DATED/>", Files.readString(
-                sftpHome.resolve("processed/nouryon/outbound/" + today + "/" + datedName), StandardCharsets.UTF_8));
+                sftpHome.resolve("processed/nouryon/outbound/" + uploadDate + "/" + datedName), StandardCharsets.UTF_8));
 
         // Seed stale and fresh .converted.tmp files in processing/ and verify stale recovery cleans only stale temp
         // The delivery above removed the then empty processing/ folder, so create it again for the seed files
@@ -649,6 +649,80 @@ class SftpRuntimeInterfaceStorageIT {
         ClaimReadResult.PayloadTooLarge tooLarge = assertInstanceOf(ClaimReadResult.PayloadTooLarge.class, bigAttempt);
         storage.moveToError(tooLarge.claimed(), tooLarge.failure().getMessage());
         assertTrue(Files.exists(TimestampedFiles.failedFile(sftpHome.resolve("error/nouryon/outbound"), "single_big.xml")));
+    }
+
+    @Test
+    @DisplayName("Real SFTP tryClaimAndRead self-heals when another pod removed empty /processing/<customer> while parent was cached")
+    void realSftpMultiPodRecoversWhenAnotherPodRemovesEmptyProcessingCustomerFolder() throws Exception {
+        SftpRuntimeInterfaceStorage pod2 = new SftpRuntimeInterfaceStorage(
+                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, testClock);
+
+        Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/outbound"));
+        Instant oldTime = testClock.instant().minus(Duration.ofSeconds(30));
+
+        Path f1 = incomingDir.resolve("f1.xml");
+        Path f2 = incomingDir.resolve("f2.xml");
+        Files.writeString(f1, "<o id=\"1\"/>");
+        Files.writeString(f2, "<o id=\"2\"/>");
+        Files.setLastModifiedTime(f1, FileTime.from(oldTime));
+        Files.setLastModifiedTime(f2, FileTime.from(oldTime));
+
+        // Pod 1 warms its verifiedDirectories cache for /processing, /processing/nouryon, /processing/nouryon/outbound
+        List<IncomingInterface> ready = storage.listReadyIncoming(Duration.ofSeconds(3));
+        ClaimReadResult.Ready r1 = assertInstanceOf(ClaimReadResult.Ready.class,
+                storage.tryClaimAndRead(ready.get(0), "pod-1"));
+        ClaimReadResult.Ready r2 = assertInstanceOf(ClaimReadResult.Ready.class,
+                pod2.tryClaimAndRead(ready.get(1), "pod-2"));
+
+        // Pod 1 finishes while f2 is still active; Pod 2 finishes last and removes /processing/nouryon/outbound and /processing/nouryon
+        storage.deliverConvertedToProcessed(r1.claimed(), "<c id=\"1\"/>".getBytes(StandardCharsets.UTF_8));
+        pod2.deliverConvertedToProcessed(r2.claimed(), "<c id=\"2\"/>".getBytes(StandardCharsets.UTF_8));
+        assertFalse(Files.exists(sftpHome.resolve("processing/nouryon")));
+
+        // A new file arrives within the cache TTL; Pod 1 must evict its stale parent cache and recreate /processing/nouryon/outbound
+        Path f3 = incomingDir.resolve("f3.xml");
+        Files.writeString(f3, "<o id=\"3\"/>");
+        Files.setLastModifiedTime(f3, FileTime.from(oldTime));
+        List<IncomingInterface> nextReady = storage.listReadyIncoming(Duration.ofSeconds(3));
+        ClaimReadResult.Ready r3 = assertInstanceOf(ClaimReadResult.Ready.class,
+                storage.tryClaimAndRead(nextReady.get(0), "pod-1"));
+        assertEquals("f3.xml", r3.claimed().filename());
+        assertArrayEquals("<o id=\"3\"/>".getBytes(StandardCharsets.UTF_8), r3.payload());
+    }
+
+    @Test
+    @DisplayName("Real SFTP DATE_PARTITIONED delivery deduplicates retries across UTC midnight using upload date")
+    void realSftpDeliverConvertedDeduplicatesAcrossUtcMidnightInDatePartitionedMode() throws Exception {
+        Instant beforeMidnight = Instant.parse("2026-12-10T23:59:55Z");
+        Instant afterMidnight = Instant.parse("2026-12-11T00:05:00Z");
+        MutableClock midnightClock = new MutableClock(beforeMidnight);
+
+        SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
+                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 50,
+                ProcessedMode.DATE_PARTITIONED, midnightClock);
+
+        Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/outbound"));
+        Path xml = incomingDir.resolve("midnight.xml");
+        Files.writeString(xml, "<RAW/>");
+        Files.setLastModifiedTime(xml, FileTime.from(beforeMidnight.minusSeconds(10)));
+
+        ClaimedInterface firstClaim = partitionedStorage.tryClaim(
+                partitionedStorage.listReadyIncoming(Duration.ofSeconds(3)).get(0), "pod-1").orElseThrow();
+        byte[] converted = "<SHP_MIDNIGHT/>".getBytes(StandardCharsets.UTF_8);
+        String firstDelivered = partitionedStorage.deliverConvertedToProcessed(firstClaim, converted);
+        assertTrue(firstDelivered.startsWith("/processed/nouryon/outbound/2026-12-10/"));
+
+        // Simulate crash before claim removal and stale-claim recovery after UTC midnight
+        midnightClock.advance(Duration.between(beforeMidnight, afterMidnight));
+        ClaimedInterface recoveredClaim = new ClaimedInterface(
+                firstClaim.customer(), firstClaim.messageType(), firstClaim.filename(),
+                "/processing/nouryon/outbound/midnight.xml." + afterMidnight.toEpochMilli() + ".abcdef.processing",
+                firstClaim.uploadedAt());
+        String secondDelivered = partitionedStorage.deliverConvertedToProcessed(recoveredClaim, converted);
+
+        assertEquals(firstDelivered, secondDelivered);
+        assertFalse(Files.exists(sftpHome.resolve("processed/nouryon/outbound/2026-12-11")),
+                "Re-delivery across UTC midnight must hit the upload date partition and skip creating a duplicate");
     }
 
     private static final class MutableClock extends Clock {
