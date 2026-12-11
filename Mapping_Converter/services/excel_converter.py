@@ -82,9 +82,12 @@ def _open_validated_stream(file_source: str | Path | bytes | BinaryIO) -> io.Byt
         raise MappingConversionError('Excel file is empty or exceeds the 5 MB limit')
 
     stream = io.BytesIO(raw)
-    with zipfile.ZipFile(stream) as archive:
-        if sum(info.file_size for info in archive.infolist()) > MAX_UNCOMPRESSED_BYTES:
-            raise MappingConversionError('Workbook exceeds the decompressed size limit')
+    try:
+        with zipfile.ZipFile(stream) as archive:
+            if sum(info.file_size for info in archive.infolist()) > MAX_UNCOMPRESSED_BYTES:
+                raise MappingConversionError('Workbook exceeds the decompressed size limit')
+    except zipfile.BadZipFile as exc:
+        raise MappingConversionError('Failed to parse Excel workbook: invalid or corrupted .xlsx file') from exc
 
     stream.seek(0)
     return stream

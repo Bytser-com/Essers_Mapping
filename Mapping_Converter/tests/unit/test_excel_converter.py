@@ -391,7 +391,7 @@ def test_convert_excel_to_json_file(tmp_path):
 
 
 def test_unreadable_workbook_raises():
-    with pytest.raises(Exception):  # noqa: B017 - openpyxl raises different error types
+    with pytest.raises(MappingConversionError, match='Failed to parse Excel workbook'):
         parse_mapping_excel(b'not a zip or excel')
 
 
