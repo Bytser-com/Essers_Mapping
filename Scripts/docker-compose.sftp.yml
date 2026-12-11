@@ -15,8 +15,11 @@
 # - Shared Server (sftp-shared):
 #     /Proposals/<customer>/v<N>/mappingproposal.xlsx
 #     /Proposals/<customer>/v<N>/metadata.json (or proposal.json)
-# - Runtime Server (sftp-runtime):
-#     /Packages/<customer>/v<N>/mappingpackage.json
+# - Runtime Server (sftp-runtime), one folder per stage:
+#     /incoming/<customer>/<type>/<file>.xml    (customer upload)
+#     /processing/<customer>/<type>/            (claimed by the Runtime)
+#     /processed/<customer>/<type>/<name>_<yyyy-MM-dd_HH-mm-ss>_<hash>.xml  (converted H. Essers XML)
+#     /error/<customer>/<type>/<name>_<yyyy-MM-dd_HH-mm-ss>/  (failed file + .error.txt)
 #
 # ------------------------------------------------------------------------------
 # WebClient UI (Browse files & verify proposals in your web browser):
@@ -40,7 +43,7 @@
 #   SFTP_RUNTIME_PORT=2223
 #   SFTP_RUNTIME_USER=runtimeuser
 #   SFTP_RUNTIME_PASSWORD=
-#   SFTP_RUNTIME_REMOTE_DIR=/Clients
+#   SFTP_RUNTIME_REMOTE_DIR=/
 #
 # The server data is stored in Docker volumes (shared-sftp-data and runtime-sftp-data).
 # ==============================================================================

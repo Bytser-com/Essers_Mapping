@@ -10,6 +10,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import be.pxl.services.runtime.domain.ActiveMappingPackage;
 import be.pxl.services.runtime.exception.GlobalExceptionHandler;
+import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
 import be.pxl.services.runtime.exception.SharedStorageException;
 import be.pxl.services.runtime.storage.MappingPackageStorage;
@@ -101,6 +102,17 @@ class PackageControllerTest {
 
         mockMvc.perform(get("/packages/active").param("customer", "nouryon").param("packageType", "inbound"))
                 .andExpect(status().isBadGateway());
+    }
+
+    @Test
+    @DisplayName("GET /packages/active returns HTTP 422 when MPackage.json is invalid JSON")
+    void getActivePackageWithCorruptJsonReturns422() throws Exception {
+        when(mappingPackageStorage.getActivePackage("nouryon", "inbound"))
+                .thenThrow(new InvalidMappingPackageException("MPackage.json is not valid JSON"));
+
+        mockMvc.perform(get("/packages/active").param("customer", "nouryon").param("packageType", "inbound"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.title").value("Invalid Mapping Package"));
     }
 
     private ActiveMappingPackage nouryonInboundV2() {

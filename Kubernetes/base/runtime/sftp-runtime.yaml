@@ -81,7 +81,7 @@ spec:
             - sh
             - -c
             - |
-              mkdir -p /srv/sftpgo/data /srv/sftpgo/config /srv/sftpgo/backups /srv/sftpgo/data/Packages /srv/sftpgo/data/Clients
+              mkdir -p /srv/sftpgo/data /srv/sftpgo/config /srv/sftpgo/backups /srv/sftpgo/data/Packages /srv/sftpgo/data/incoming /srv/sftpgo/data/processing /srv/sftpgo/data/processed /srv/sftpgo/data/error
               cat << EOF > /srv/sftpgo/config/loaddata.json
               {
                 "users": [
