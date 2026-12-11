@@ -52,12 +52,30 @@ class ArgoCdConfigTests(unittest.TestCase):
 
     def test_deploy_workflow_installs_and_syncs_argocd(self):
         workflow = (ROOT / ".github/workflows/kubernetes-deploy.yml").read_text(encoding="utf-8")
-        self.assertIn("ARGOCD_CHART_VERSION:", workflow)
+        for var in (
+            "LONGHORN_CHART_VERSION",
+            "INGRESS_NGINX_CHART_VERSION",
+            "PROMETHEUS_STACK_CHART_VERSION",
+            "KEDA_CHART_VERSION",
+            "METRICS_SERVER_CHART_VERSION",
+            "ARGOCD_CHART_VERSION",
+        ):
+            self.assertIn(f"{var}:", workflow)
+            self.assertIn(f'--version "${{{var}}}"', workflow)
+        self.assertIn("helm upgrade --install metrics-server metrics-server/metrics-server", workflow)
         self.assertIn("helm upgrade --install argocd argo/argo-cd", workflow)
-        self.assertIn('--version "${ARGOCD_CHART_VERSION}"', workflow)
         self.assertIn('grep -q "CHANGE_ME_" "base/common/secrets.yaml"', workflow)
         self.assertIn('cluster-addons/argocd/applications/${OVERLAY}.yaml', workflow)
         self.assertIn('kubectl apply -n "$NAMESPACE" -f "base/common/secrets.yaml"', workflow)
+
+    def test_metrics_server_and_keda_dns_config(self):
+        ms_values = (ROOT / "Kubernetes/cluster-addons/metrics-server/values.yaml").read_text(encoding="utf-8")
+        self.assertIn("--kubelet-insecure-tls", ms_values)
+        for overlay in ("testing", "production", "datacenter"):
+            with self.subTest(overlay=overlay):
+                scaled = (ROOT / f"Kubernetes/overlays/{overlay}/keda-scaledobject.yaml").read_text(encoding="utf-8")
+                self.assertIn("http://kube-prometheus-stack-prometheus.monitoring.svc:9090", scaled)
+                self.assertNotIn(".svc.cluster.local", scaled)
 
     def test_service_accounts_use_public_ghcr_pulls(self):
         manifests = [
