@@ -5,10 +5,20 @@ export const MAX_DESCRIPTION_LENGTH = 200;
 type ApproveProposalDialogProps = {
   customer: string;
   version: number;
+  // Approve despite the AI rejection (story IT2627T06-318)
+  override?: boolean;
   isSubmitting: boolean;
   onCancel: () => void;
   onConfirm: (description: string) => void;
 };
+
+/** Text of the confirm button: an override only converts, a normal approval runs the AI review first. */
+function confirmLabel(override: boolean, isSubmitting: boolean): string {
+  if (isSubmitting) {
+    return override ? "Omzetten…" : "AI-controle uitvoeren…";
+  }
+  return override ? "Overschrijven" : "Bevestigen";
+}
 
 /** Suggested description: only the first version gets a default text. */
 function defaultApprovalDescription(customer: string, version: number): string {
@@ -18,6 +28,7 @@ function defaultApprovalDescription(customer: string, version: number): string {
 export default function ApproveProposalDialog({
   customer,
   version,
+  override = false,
   isSubmitting,
   onCancel,
   onConfirm,
@@ -31,14 +42,24 @@ export default function ApproveProposalDialog({
         aria-labelledby="approve-dialog-title"
         className="static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white"
       >
-        <h2 id="approve-dialog-title" className="m-0 font-title text-xl font-bold">
-          Proposal goedkeuren?
+        <h2 id="approve-dialog-title" className={`m-0 font-title text-xl font-bold ${override ? "text-red" : ""}`}>
+          {override ? "Voorstel goedkeuren ondanks de AI-afkeuring?" : "Proposal goedkeuren?"}
         </h2>
 
-        <p className="m-0 text-sm text-grey">
-          Na het goedkeuren controleert de AI het voorstel. Zolang die controle bezig is, kan het
-          voorstel niet opnieuw goedgekeurd worden. De omschrijving kan achteraf niet meer aangepast worden.
-        </p>
+        {override ? (
+          <div className="flex flex-col gap-1 rounded-small border border-red/40 bg-[#fee2e2] px-3.5 py-2.5 text-[13px] text-anthracite">
+            <span className="font-semibold text-red">De AI-controle heeft dit voorstel afgekeurd.</span>
+            <span>
+              Ben je zeker dat je het na eigen controle toch wil goedkeuren? Het voorstel wordt zonder nieuwe
+              AI-controle omgezet naar een mapping package.
+            </span>
+          </div>
+        ) : (
+          <p className="m-0 text-sm text-grey">
+            Na het goedkeuren controleert de AI het voorstel. Zolang die controle bezig is, kan het
+            voorstel niet opnieuw goedgekeurd worden. De omschrijving kan achteraf niet meer aangepast worden.
+          </p>
+        )}
 
         <div className="flex flex-col gap-1.5">
           <label htmlFor="approve-description-input" className="text-xs font-semibold text-anthracite">
@@ -49,7 +70,11 @@ export default function ApproveProposalDialog({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             maxLength={MAX_DESCRIPTION_LENGTH}
-            placeholder="Bv. Leverdatum mapt nu op DeliveryDate in plaats van OrderDate (optioneel)"
+            placeholder={
+              override
+                ? "Bv. Rij 3 klopt: het doelveld wordt bewust leeg gelaten (optioneel)"
+                : "Bv. Leverdatum mapt nu op DeliveryDate in plaats van OrderDate (optioneel)"
+            }
             rows={3}
             disabled={isSubmitting}
             autoFocus
@@ -68,11 +93,11 @@ export default function ApproveProposalDialog({
           </button>
           <button
             type="button"
-            className="btn btn--primary flex items-center gap-2"
+            className={`btn flex items-center gap-2 ${override ? "btn--danger" : "btn--primary"}`}
             onClick={() => onConfirm(description.trim())}
             disabled={isSubmitting}
           >
-            {isSubmitting ? "AI-controle uitvoeren…" : "Bevestigen"}
+            {confirmLabel(override, isSubmitting)}
           </button>
         </div>
       </dialog>

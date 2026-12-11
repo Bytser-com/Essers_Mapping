@@ -105,7 +105,7 @@ export async function getProposal(company: string, version?: string, proposalTyp
       const proposal: Proposal = {
         klant: fileData.companyname || company,
         versie: versionNum,
-        
+
         status: mapStatusLabel(fileData.status),
         statusCode: normalizeStatusCode(fileData.status),
         geupload: isoUpload,
@@ -252,6 +252,14 @@ export async function getProposalFile(company: string, version: string, proposal
   return res.json();
 }
 
+/** Shown when a file that is not an Excel workbook is chosen, dropped or refused by Version Control. */
+export const EXCEL_ONLY_MESSAGE = "Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard";
+
+/** True when the file name has the .xlsx extension (case-insensitive). */
+export function isExcelFile(file: File): boolean {
+  return file.name.toLowerCase().endsWith(".xlsx");
+}
+
 export async function uploadProposalFile(company: string, version: string, proposalType: string, file: File): Promise<void> {
   const params = new URLSearchParams({ company, version, proposalType });
 
@@ -261,8 +269,11 @@ export async function uploadProposalFile(company: string, version: string, propo
     body: file,
   });
 
+  if (res.status === 415) {
+    throw new Error(EXCEL_ONLY_MESSAGE);
+  }
   if (res.status === 502 || res.status === 503) {
-    throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);         
+    throw new Error(`De bestanden zijn tijdelijk niet bereikbaar (status ${res.status})`);
   }
   if (!res.ok) {
     throw new Error(`Bestand kon niet worden geüpload (status ${res.status})`);
@@ -274,13 +285,14 @@ export async function approveProposal(
   version: string,
   proposalType: string,
   description: string,
+  override = false,
 ): Promise<void> {
   const params = new URLSearchParams({ company, version, proposalType });
 
   const res = await fetch(`${CONVERTER_API}/approve?${params.toString()}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ description }),
+    body: JSON.stringify({ description, override }),
   });
 
   if (!res.ok) {
@@ -300,7 +312,7 @@ export async function approveProposal(
   }
 }
 
-export async function deleteProposal(company: string, version: string,  proposalType: string, deleteCheck: string): Promise<void> {
+export async function deleteProposal(company: string, version: string, proposalType: string, deleteCheck: string): Promise<void> {
   const params = new URLSearchParams({ company, version, proposalType });
 
   const res = await fetch(`${VERSION_CONTROL_API}/proposals?${params.toString()}`, {

@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ProposalPage from '../../pages/ProposalPage'
@@ -288,5 +288,59 @@ describe('ProposalPage', () => {
             // Assert
             expect(useProposalStore.getState().refreshProposal).not.toHaveBeenCalled()
         })
+    })
+})
+
+describe('ProposalPage upload dialog (TC-43-02)', () => {
+    beforeEach(() => {
+        useProposalStore.setState({ proposal: PROPOSAL, loading: false, error: null, fetchProposal: vi.fn(), refreshProposal: vi.fn() })
+    })
+
+    function openUploadDialog() {
+        renderPage()
+        fireEvent.click(screen.getByRole('button', { name: 'Aangepaste Excel uploaden' }))
+        return screen.getByRole('dialog', { name: 'Aangepaste Excel uploaden' })
+    }
+
+    it('refuses a dropped PDF with a clear message and keeps Uploaden disabled', () => {
+        // Arrange
+        const dialog = openUploadDialog()
+        const pdf = new File(['%PDF-1.4'], 'document.pdf', { type: 'application/pdf' })
+
+        // Act
+        fireEvent.drop(within(dialog).getByText('Sleep een Excel-bestand hierheen'), { dataTransfer: { files: [pdf] } })
+
+        // Assert
+        expect(within(dialog).getByRole('alert')).toHaveTextContent('Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard')
+        expect(within(dialog).getByRole('button', { name: 'Uploaden' })).toBeDisabled()
+    })
+
+    it('refuses an XML file chosen with Bestanden kiezen', () => {
+        // Arrange
+        const dialog = openUploadDialog()
+        const xml = new File(['<order/>'], 'order.xml', { type: 'text/xml' })
+
+        // Act
+        fireEvent.change(dialog.querySelector('input[type="file"]'), { target: { files: [xml] } })
+
+        // Assert
+        expect(within(dialog).getByRole('alert')).toHaveTextContent('alleen Excel-bestanden (.xlsx)')
+        expect(within(dialog).getByRole('button', { name: 'Uploaden' })).toBeDisabled()
+    })
+
+    it('accepts a dropped .xlsx file after a refused file', () => {
+        // Arrange
+        const dialog = openUploadDialog()
+        const dropZone = within(dialog).getByText('Sleep een Excel-bestand hierheen')
+        fireEvent.drop(dropZone, { dataTransfer: { files: [new File(['x'], 'document.pdf')] } })
+        const excel = new File(['x'], 'MProposal-brunos_V1.XLSX')
+
+        // Act
+        fireEvent.drop(dropZone, { dataTransfer: { files: [excel] } })
+
+        // Assert
+        expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+        expect(within(dialog).getByText('MProposal-brunos_V1.XLSX')).toBeInTheDocument()
+        expect(within(dialog).getByRole('button', { name: 'Uploaden' })).toBeEnabled()
     })
 })

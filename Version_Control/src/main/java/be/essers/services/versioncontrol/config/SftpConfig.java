@@ -9,6 +9,7 @@ import org.springframework.integration.file.remote.session.CachingSessionFactory
 import org.springframework.integration.file.remote.session.SessionFactory;
 import org.springframework.integration.sftp.session.DefaultSftpSessionFactory;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
+import org.springframework.beans.factory.annotation.Qualifier;
 
 @Configuration
 @EnableConfigurationProperties(SftpProperties.class)
@@ -35,7 +36,8 @@ public class SftpConfig {
 
     @Bean
     @org.springframework.context.annotation.Primary
-    public SftpRemoteFileTemplate sftpRemoteFileTemplate(SessionFactory<SftpClient.DirEntry> sessionFactory) {
+    public SftpRemoteFileTemplate sftpRemoteFileTemplate(
+            @Qualifier("sftpSessionFactory") SessionFactory<SftpClient.DirEntry> sessionFactory) {
         return new SftpRemoteFileTemplate(sessionFactory);
     }
 }

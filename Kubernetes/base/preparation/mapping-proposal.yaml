@@ -30,8 +30,8 @@ metadata:
     app.kubernetes.io/name: mapping-proposal
     essers.io/zone: preparation
 automountServiceAccountToken: false
-imagePullSecrets:
-  - name: ghcr-pull-secret
+# Public GHCR packages; cleared so expired GITHUB_TOKEN secrets never cause 403 pulls.
+imagePullSecrets: []
 ---
 apiVersion: apps/v1
 kind: Deployment

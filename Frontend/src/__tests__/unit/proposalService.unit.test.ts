@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { approveProposal, CONVERTER_API, deleteProposal, getProposal, getProposalFile, VERSION_CONTROL_API } from '../../services/proposalService'
+import { approveProposal, CONVERTER_API, deleteProposal, EXCEL_ONLY_MESSAGE, getProposal, getProposalFile, isExcelFile, uploadProposalFile, VERSION_CONTROL_API } from '../../services/proposalService'
 // Fake fetch response: only the fields proposalService reads
 function respond(status: number, body?: unknown) {
   return vi.fn().mockResolvedValue({ ok: status >= 200 && status < 300, status, json: async () => body })
@@ -18,6 +18,24 @@ describe('proposalService', () => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     vi.useRealTimers()
+  })
+
+  describe('uploadProposalFile (TC-43-02)', () => {
+    it('turns a 415 from Version Control into the Excel-only message', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(415))
+      const pdf = new File(['%PDF'], 'document.pdf', { type: 'application/pdf' })
+
+      // Act + Assert
+      await expect(uploadProposalFile('brunos', 'v1', 'inbound', pdf)).rejects.toThrow(EXCEL_ONLY_MESSAGE)
+    })
+
+    it('recognises .xlsx files regardless of case', () => {
+      expect(isExcelFile(new File([''], 'a.xlsx'))).toBe(true)
+      expect(isExcelFile(new File([''], 'A.XLSX'))).toBe(true)
+      expect(isExcelFile(new File([''], 'a.pdf'))).toBe(false)
+      expect(isExcelFile(new File([''], 'a.xlsx.pdf'))).toBe(false)
+    })
   })
 
   describe('getProposal', () => {
@@ -252,9 +270,33 @@ describe('proposalService', () => {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ description: 'Eerste versie voor Brunos' }),
+          body: JSON.stringify({ description: 'Eerste versie voor Brunos', override: false }),
         }
       )
+    })
+
+    it('IT2627T06-318 sends override true in the body when overriding', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, { status: 'ACCEPTED', overridden: true }))
+
+      // Act
+      await approveProposal('Brunos', 'v3', 'inbound', 'Bewust afgeweken', true)
+
+      // Assert
+      const [, options] = vi.mocked(fetch).mock.calls[0]!
+      expect(JSON.parse(String(options?.body))).toEqual({ description: 'Bewust afgeweken', override: true })
+    })
+
+    it('IT2627T06-318 sends override false by default', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, { status: 'ACCEPTED' }))
+
+      // Act
+      await approveProposal('Brunos', 'v3', 'inbound', 'Ok')
+
+      // Assert
+      const [, options] = vi.mocked(fetch).mock.calls[0]!
+      expect(JSON.parse(String(options?.body))).toEqual({ description: 'Ok', override: false })
     })
 
     it('throws the backend detail when the AI review is already running (409)', async () => {

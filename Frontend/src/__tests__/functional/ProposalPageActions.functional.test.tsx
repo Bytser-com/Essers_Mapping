@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock, MockInstance } from 'vitest'
 import ProposalPage from '../../pages/ProposalPage'
+import ApproveProposalDialog from '../../components/ApproveProposalDialog'
 import Home from '../../pages/Home'
 import { approveProposal, deleteProposal, getProposalFile } from '../../services/proposalService'
 import { useProposalStore } from '../../stores/proposalStore'
@@ -272,7 +273,7 @@ describe('ProposalPage actions', () => {
 
       // Assert
       await waitFor(() =>
-        expect(approveProposal).toHaveBeenCalledWith('brunos', 'v2', 'inbound', 'Kolom leverdatum aangepast'),
+        expect(approveProposal).toHaveBeenCalledWith('brunos', 'v2', 'inbound', 'Kolom leverdatum aangepast', false),
       )
       await waitFor(() =>
         expect(screen.queryByRole('heading', { name: 'Proposal goedkeuren?' })).not.toBeInTheDocument(),
@@ -321,6 +322,221 @@ describe('ProposalPage actions', () => {
     })
   })
 
+  describe('override an AI rejection (IT2627T06-318)', () => {
+    const AI_REVIEW = {
+      decision: 'REJECTED',
+      summary: 'Tegenstrijdige mappings gevonden',
+      findings: ['INCOTERMS1 twee keer gemapt', 'Leverdatum ontbreekt'],
+    }
+    const RETURNED: Proposal = { ...PROPOSAL, status: 'Teruggestuurd', statusCode: 'RETURNED', aiReview: AI_REVIEW }
+
+    beforeEach(() => {
+      vi.mocked(approveProposal).mockReset()
+      useProposalStore.setState({ proposal: RETURNED, approvalMessage: null, actionError: null })
+    })
+
+    const arrow = () => screen.queryByRole('button', { name: 'Meer opties voor goedkeuren' })
+
+    async function openOverrideDialog() {
+      await userEvent.click(arrow()!)
+      await userEvent.click(screen.getByRole('button', { name: 'Overschrijven' }))
+      return screen.getByRole('dialog')
+    }
+
+    it('shows the arrow next to "Goedkeuren" for a content rejection', () => {
+      // Act
+      renderPage()
+
+      // Assert
+      expect(arrow()).toBeInTheDocument()
+    })
+
+    it.each([
+      ['an in-review proposal', { ...PROPOSAL }],
+      ['an in-review proposal with an old rejection', { ...PROPOSAL, aiReview: AI_REVIEW }],
+      ['a technical error (back in review, no AI decision)', { ...PROPOSAL, statusCode: 'IN_REVIEW', reviewStatus: 'FAILED' as const }],
+      ['a returned proposal without aiReview', { ...RETURNED, aiReview: undefined }],
+      ['a returned proposal the AI accepted', { ...RETURNED, aiReview: { ...AI_REVIEW, decision: 'ACCEPTED' } }],
+    ])('shows no arrow for %s', (_, proposal) => {
+      // Arrange
+      useProposalStore.setState({ proposal: proposal as Proposal })
+
+      // Act
+      renderPage()
+
+      // Assert
+      expect(arrow()).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Overschrijven' })).not.toBeInTheDocument()
+    })
+
+    it('the arrow controls the menu with "Overschrijven"', () => {
+      // Act
+      renderPage()
+
+      // Assert: the arrow opens the popover menu that holds "Overschrijven"
+      const target = arrow()!.getAttribute('popovertarget')
+      expect(target).toBeTruthy()
+      const menu = document.getElementById(target!)!
+      expect(menu).toHaveAttribute('popover')
+      expect(within(menu).getByRole('button', { name: 'Overschrijven' })).toBeInTheDocument()
+    })
+
+    it('opens the dialog in override mode with a red warning', async () => {
+      // Arrange
+      renderPage()
+
+      // Act
+      const dialog = await openOverrideDialog()
+
+      // Assert
+      const heading = within(dialog).getByRole('heading', { name: 'Voorstel goedkeuren ondanks de AI-afkeuring?' })
+      expect(heading).toHaveClass('text-red')
+      expect(within(dialog).getByText('De AI-controle heeft dit voorstel afgekeurd.')).toHaveClass('text-red')
+      expect(within(dialog).getByText(/zonder nieuwe\s+AI-controle omgezet/)).toBeInTheDocument()
+      expect(within(dialog).getByRole('button', { name: 'Overschrijven' })).toBeEnabled()
+      expect(within(dialog).queryByRole('button', { name: 'Bevestigen' })).not.toBeInTheDocument()
+      expect(approveProposal).not.toHaveBeenCalled()
+    })
+
+    it('shows "Omzetten…" while the override is being processed', async () => {
+      // Arrange
+      vi.mocked(approveProposal).mockReturnValue(new Promise(() => {}))
+      renderPage()
+      const dialog = await openOverrideDialog()
+
+      // Act
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Overschrijven' }))
+
+      // Assert
+      expect(await within(dialog).findByRole('button', { name: 'Omzetten…' })).toBeDisabled()
+      expect(within(dialog).getByRole('button', { name: 'Annuleren' })).toBeDisabled()
+    })
+
+    it('"Annuleren" closes the dialog without calling anything', async () => {
+      // Arrange
+      renderPage()
+      const dialog = await openOverrideDialog()
+
+      // Act
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Annuleren' }))
+
+      // Assert
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(approveProposal).not.toHaveBeenCalled()
+    })
+
+    it('confirming calls approveProposal with override true and the description', async () => {
+      // Arrange
+      vi.mocked(approveProposal).mockResolvedValue(undefined)
+      renderPage()
+      const dialog = await openOverrideDialog()
+
+      // Act
+      await userEvent.type(within(dialog).getByRole('textbox', { name: 'Omschrijving' }), '  Rij 3 klopt  ')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Overschrijven' }))
+
+      // Assert
+      await waitFor(() =>
+        expect(approveProposal).toHaveBeenCalledWith('brunos', 'v2', 'inbound', 'Rij 3 klopt', true),
+      )
+      expect(approveProposal).toHaveBeenCalledTimes(1)
+    })
+
+    it('a normal "Goedkeuren" sends override false, not the click event', async () => {
+      // Arrange
+      useProposalStore.setState({ proposal: PROPOSAL })
+      vi.mocked(approveProposal).mockResolvedValue(undefined)
+      renderPage()
+
+      // Act
+      await userEvent.click(screen.getByRole('button', { name: 'Goedkeuren' }))
+      expect(screen.getByRole('heading', { name: 'Proposal goedkeuren?' })).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Bevestigen' }))
+
+      // Assert
+      await waitFor(() => expect(approveProposal).toHaveBeenCalledTimes(1))
+      const args = vi.mocked(approveProposal).mock.calls[0]!
+      expect(args[4]).toBe(false)
+    })
+
+    it('navigates to Home with "Voorstel goedgekeurd na overschrijving."', async () => {
+      // Arrange
+      vi.mocked(approveProposal).mockResolvedValue(undefined)
+      renderPage()
+      const dialog = await openOverrideDialog()
+
+      // Act
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Overschrijven' }))
+
+      // Assert
+      const banner = await screen.findByTestId('approval-success-banner')
+      expect(banner).toHaveTextContent('Voorstel goedgekeurd na overschrijving.')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+
+    it('navigates to Home with "Overschrijven mislukt." when the override fails', async () => {
+      // Arrange
+      const detail = 'De AI-controle is geslaagd, maar de omzetting naar een mapping package is mislukt.'
+      vi.mocked(approveProposal).mockRejectedValue(new Error(detail))
+      renderPage()
+      const dialog = await openOverrideDialog()
+
+      // Act
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Overschrijven' }))
+
+      // Assert
+      const banner = await screen.findByTestId('approval-error-banner')
+      expect(banner).toHaveTextContent('Overschrijven mislukt.')
+      expect(banner).toHaveTextContent(detail)
+    })
+
+    it('keeps the AI findings visible in the red notice, also with the dialog open', async () => {
+      // Arrange
+      renderPage()
+      const notice = screen.getByRole('heading', { name: 'Voorstel afgekeurd door AI-controle' }).closest('[role="alert"]')!
+
+      // Act
+      await openOverrideDialog()
+
+      // Assert
+      expect(notice).toBeInTheDocument()
+      expect(notice).toHaveTextContent('Tegenstrijdige mappings gevonden')
+      for (const finding of AI_REVIEW.findings) {
+        expect(within(notice as HTMLElement).getByText(finding)).toBeInTheDocument()
+      }
+    })
+
+    describe('ApproveProposalDialog', () => {
+      const props = { customer: 'brunos', version: 2, isSubmitting: false, onCancel: vi.fn(), onConfirm: vi.fn() }
+
+      it('shows "Bevestigen" and no red warning without override', () => {
+        // Act
+        render(<ApproveProposalDialog {...props} />)
+
+        // Assert
+        expect(screen.getByRole('button', { name: 'Bevestigen' })).toHaveClass('btn--primary')
+        expect(screen.queryByText('De AI-controle heeft dit voorstel afgekeurd.')).not.toBeInTheDocument()
+      })
+
+      it('shows a red "Overschrijven" button in override mode', () => {
+        // Act
+        render(<ApproveProposalDialog {...props} override />)
+
+        // Assert
+        expect(screen.getByRole('button', { name: 'Overschrijven' })).toHaveClass('btn--danger')
+      })
+
+      it('shows "Omzetten…" while submitting in override mode', () => {
+        // Act
+        render(<ApproveProposalDialog {...props} override isSubmitting />)
+
+        // Assert
+        expect(screen.getByRole('button', { name: 'Omzetten…' })).toBeDisabled()
+        expect(screen.getByRole('textbox', { name: 'Omschrijving' })).toBeDisabled()
+      })
+    })
+  })
+
   it('calls onDelete when "Verwijderen" is clicked with prop', async () => {
     // Arrange
     const onDelete = vi.fn()
@@ -341,7 +557,7 @@ describe('ProposalPage actions', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Verwijderen' }))
 
     // Assert
-    expect(screen.getByText(/Are you sure you want to delete this/i)).toBeInTheDocument()
+    expect(screen.getByText(/Ben je zeker dat je dit wilt verwijderen/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Proceed' })).toBeDisabled()
   })
 
@@ -396,12 +612,12 @@ describe('ProposalPage actions', () => {
 
     // Act
     await userEvent.click(screen.getByRole('button', { name: 'Verwijderen' }))
-    expect(screen.getByText(/Are you sure you want to delete this/i)).toBeInTheDocument()
+    expect(screen.getByText(/Ben je zeker dat je dit wilt verwijderen/i)).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Annuleren' }))
 
     // Assert
-    expect(screen.queryByText(/Are you sure you want to delete this/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Ben je zeker dat je dit wilt verwijderen/i)).not.toBeInTheDocument()
   })
 
   it('shows a dash for an invalid upload date', () => {

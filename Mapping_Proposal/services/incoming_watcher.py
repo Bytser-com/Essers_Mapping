@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import shutil
 import sys
@@ -51,7 +52,7 @@ from scripts.config import (
 )
 from scripts.models import MappingSettings
 
-from .proposal_runner import RunMapping, generate_proposal, is_retryable_gemini_error, start_proposal
+from .proposal_runner import RunMapping, generate_proposal, is_retryable_ai_error, start_proposal
 from .proposals import AiStatus, ProposalRef, ProposalStatus, ProposalStore
 from .storage import proposal_storage
 
@@ -108,7 +109,16 @@ class IncomingWatcher:
         return handled
 
     def register_new_uploads(self) -> list[ClaimedUpload]:
-        """Claim complete uploads (oldest first) and give each its row on Home right away."""
+        """Claim complete uploads, oldest first, and register proposals."""
+        claimed = []
+        for folder in self._ready_upload_folders():
+            item = self._claim_upload(folder)
+            if item is not None:
+                claimed.append(item)
+        return claimed
+
+    def _ready_upload_folders(self) -> list[Path]:
+        """Find complete uploads while ignoring inaccessible and internal folders."""
         if not self.incoming.is_dir():
             return []
         ready: list[tuple[float, Path]] = []
@@ -116,100 +126,114 @@ class IncomingWatcher:
             if _is_internal(folder.name):
                 continue
             try:
-                if not folder.is_dir():
-                    continue
                 marker = folder / UPLOAD_MARKER
-                if not marker.is_file():
-                    continue
-                ready.append((marker.stat().st_mtime, folder))
+                if folder.is_dir() and marker.is_file():
+                    ready.append((marker.stat().st_mtime, folder))
             except OSError:
-                continue  # ignore unreadable filesystem dirs (e.g. ext4 lost+found) or raced claims
-        ready.sort(key=lambda item: item[0])
-        claimed = []
-        for _, folder in ready:
-            claimed_folder = folder.with_name(folder.name + PROCESSING_SUFFIX)
-            try:
-                os.rename(folder, claimed_folder)  # atomic: only one watcher wins
-            except OSError:
-                continue  # taken by another watcher, or just removed
-            try:
-                customer = _read_customer(claimed_folder)
-                prop_type = _read_proposal_type(claimed_folder)
-                if not any(claimed_folder.glob('*.xml')):
-                    raise ValueError('the upload contains no XML files')
-            except (OSError, ValueError) as error:
-                logger.warning(f'Upload {folder.name} rejected: {error}')
-                self._finish(claimed_folder, FAILED_DIR, error=str(error))
                 continue
-            ref = None
-            ref_file = claimed_folder / PROPOSAL_REF
-            if ref_file.is_file():
-                try:
-                    data = json.loads(ref_file.read_text(encoding='utf-8'))
-                    candidate_ref = ProposalRef(
-                        customer=data['customer'],
-                        version=int(data['version']),
-                        folder=str(data['folder']),
-                        proposal_type=str(data.get('proposal_type') or ''),
-                    )
-                    try:
-                        if self.store.exists(candidate_ref):
-                            ref = candidate_ref
-                    except Exception as error:
-                        # Storage (SFTP) not reachable: give the upload back, it is retried next time.
-                        logger.warning(f'Upload {folder.name} waits: SFTP check failed: {error}')
-                        os.rename(claimed_folder, folder)
-                        continue
-                except (ValueError, KeyError, TypeError, OSError) as error:
-                    logger.warning(f'Upload {folder.name} has invalid proposal_ref: {error}')
-                    ref = None
+        ready.sort(key=lambda item: item[0])
+        return [folder for _, folder in ready]
 
+    def _load_existing_ref(self, folder: Path) -> ProposalRef | None:
+        """Check whether an upload already has valid proposal metadata."""
+        ref_file = folder / PROPOSAL_REF
+        if not ref_file.is_file():
+            return None
+        try:
+            data = json.loads(ref_file.read_text(encoding='utf-8'))
+            candidate = ProposalRef(
+                customer=data['customer'], version=int(data['version']),
+                folder=str(data['folder']),
+                proposal_type=str(data.get('proposal_type') or ''),
+            )
+        except (ValueError, KeyError, TypeError, OSError) as error:
+            logger.warning('Upload %s has invalid proposal_ref: %s', folder.name, error)
+            return None
+        # A storage connection error propagates to _claim_upload for rescheduling.
+        return candidate if self.store.exists(candidate) else None
+
+    def _claim_upload(self, folder: Path) -> ClaimedUpload | None:
+        claimed_folder = folder.with_name(folder.name + PROCESSING_SUFFIX)
+        try:
+            os.rename(folder, claimed_folder)
+        except OSError:
+            return None
+
+        try:
+            customer = _read_customer(claimed_folder)
+            prop_type = _read_proposal_type(claimed_folder)
+            if not any(claimed_folder.glob('*.xml')):
+                raise ValueError('the upload contains no XML files')
+        except (OSError, ValueError) as error:
+            logger.warning('Upload %s rejected: %s', folder.name, error)
+            self._finish(claimed_folder, FAILED_DIR, error=str(error))
+            return None
+
+        try:
+            ref = self._load_existing_ref(claimed_folder)
             if ref is None:
-                try:
-                    ref = start_proposal(customer, self.store, proposal_type=prop_type)
-                except Exception as error:
-                    # Storage (SFTP) not reachable: give the upload back, it is retried next time.
-                    logger.warning(f'Upload {folder.name} waits: proposal could not be created: {error}')
-                    os.rename(claimed_folder, folder)
-                    continue
-                (claimed_folder / PROPOSAL_REF).write_text(json.dumps(
-                    {'customer': ref.customer, 'version': ref.version, 'folder': ref.folder,
-                     'proposal_type': ref.proposal_type}), encoding='utf-8')
-            claimed.append(ClaimedUpload(claimed_folder, ref))
-        return claimed
+                ref = start_proposal(customer, self.store, proposal_type=prop_type)
+                (claimed_folder / PROPOSAL_REF).write_text(json.dumps({
+                    'customer': ref.customer, 'version': ref.version,
+                    'folder': ref.folder, 'proposal_type': ref.proposal_type,
+                }), encoding='utf-8')
+        except Exception as error:
+            logger.warning('Upload %s waits: SFTP registration failed: %s', folder.name, error)
+            os.rename(claimed_folder, folder)
+            return None
+        return ClaimedUpload(claimed_folder, ref)
 
     def process(self, upload: ClaimedUpload) -> bool:
-        """Run one upload, preserving its proposal version on temporary failures."""
+        """Run an upload, rescheduling transient errors without blocking the worker."""
         try:
             generate_proposal(upload.ref, self.settings, upload.folder, self.store,
                               self.run, retry_temporary=True)
         except Exception as error:
-            if is_retryable_gemini_error(error):
-                state = self._read_retry_state(upload.folder)
-                attempts = int(state.get('attempts', 0)) + 1
-                maximum = ai_retry_max_attempts()
-                if attempts < maximum:
-                    delay = min(ai_retry_delay_seconds() * (2 ** (attempts - 1)),
-                                ai_retry_max_delay_seconds())
-                    state = {'attempts': attempts, 'next_retry_at': time.time() + delay,
-                             'last_error': f'{type(error).__name__}: {error}'[:300]}
-                    self._write_retry_state(upload.folder, state)
-                    logger.warning('Proposal %s: temporary Gemini failure (%s); '
-                                   'scheduled attempt %d/%d in %.0f seconds. '
-                                   'Same proposal and checkpoints retained.',
-                                   upload.ref.id, error, attempts + 1, maximum, delay)
-                    return False
-                self.store.set_status(upload.ref, ProposalStatus.AI_GENERATING, AiStatus.FAILED,
-                                      error=f'Gemini failed after {maximum} job attempts: {error}'[:300])
-                logger.warning('Proposal %s: maximum %d upload attempts exhausted.',
-                               upload.ref.id, maximum)
-            logger.warning('Upload %s: %s: %s', upload.folder.name,
-                           type(error).__name__, error)
-            self._finish(upload.folder, FAILED_DIR,
-                         error=f'{type(error).__name__}: {error}')
-            return False
-        # Done: the proposal is on SFTP, so the uploaded source files are not needed anymore.
+            return self._handle_upload_error(upload, error)
         shutil.rmtree(upload.folder, ignore_errors=True)
+        return True
+
+    def _handle_upload_error(self, upload: ClaimedUpload, error: Exception) -> None:
+        if is_retryable_ai_error(error) and self._schedule_retry(upload, error):
+            return
+
+        logger.warning(
+            'Upload %s: %s: %s',
+            upload.folder.name,
+            type(error).__name__,
+            error,
+        )
+        self._finish(
+            upload.folder,
+            FAILED_DIR,
+            error=f'{type(error).__name__}: {error}',
+        )
+
+    def _schedule_retry(self, upload: ClaimedUpload, error: Exception) -> bool:
+        state = self._read_retry_state(upload.folder)
+        attempts = int(state.get('attempts', 0)) + 1
+        maximum = ai_retry_max_attempts()
+        if attempts >= maximum:
+            self.store.set_status(
+                upload.ref, ProposalStatus.AI_GENERATING, AiStatus.FAILED,
+                error=f'AI provider failed after {maximum} job attempts: {error}'[:300],
+            )
+            logger.warning('Proposal %s: maximum %d upload attempts exhausted.',
+                           upload.ref.id, maximum)
+            return False
+
+        delay = min(ai_retry_delay_seconds() * (2 ** (attempts - 1)),
+                    ai_retry_max_delay_seconds())
+        retry_after = getattr(error, 'retry_after', None)
+        if retry_after is not None and math.isfinite(retry_after):
+            delay = max(delay, retry_after)
+        state = {'attempts': attempts, 'next_retry_at': time.time() + delay,
+                 'last_error': f'{type(error).__name__}: {error}'[:300]}
+        self._write_retry_state(upload.folder, state)
+        logger.warning('Proposal %s: temporary AI provider failure (%s); '
+                       'scheduled attempt %d/%d in %.0f seconds. '
+                       'Same proposal and checkpoints retained.',
+                       upload.ref.id, error, attempts + 1, maximum, delay)
         return True
 
     @staticmethod
@@ -283,7 +307,7 @@ class IncomingWatcher:
             destination = destination_root / f'{name}-{counter}'
         if error:
             (folder / 'error.txt').write_text(error + '\n', encoding='utf-8')
-        os.replace(folder, destination)
+        shutil.move(str(folder), str(destination))
 
 
 def _is_internal(name: str) -> bool:

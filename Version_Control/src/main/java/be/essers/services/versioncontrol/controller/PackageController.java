@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping({"/packages", "/Packages"})
+@RequestMapping("/packages")
 public class PackageController {
 
     private static final int MAX_LENGTH = 20;

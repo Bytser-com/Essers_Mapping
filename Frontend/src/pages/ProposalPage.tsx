@@ -7,6 +7,7 @@ import iconSuccess from "../assets/home/icon-success.svg";
 import ApproveProposalDialog from "../components/ApproveProposalDialog";
 import { STEP_STATUS_LABELS } from "../services/stepStatus";
 import { POLL_INTERVAL_MS } from "../services/proposalOverviewService";
+import { EXCEL_ONLY_MESSAGE, isExcelFile } from "../services/proposalService";
 import type { StepStatus } from "../types/proposal";
 
 // One line of the REVIEW card; a failed step is red so it stands out (story IT2627T06-63)
@@ -85,32 +86,35 @@ function useApproveDialog(
   company: string | undefined,
   version: number | undefined,
   onApprove?: () => void,
-  onComplete?: (success: boolean) => void,
+  onComplete?: (success: boolean, override: boolean) => void,
 ) {
   const approveProposal = useProposalStore((state) => state.approveProposal);
   const [isOpen, setIsOpen] = useState(false);
   const [isApproving, setIsApproving] = useState(false);
+  // True when the analyst approves despite the AI rejection (story IT2627T06-318)
+  const [isOverride, setIsOverride] = useState(false);
 
-  function open() {
+  function open(override = false) {
     if (onApprove) {
       onApprove();
       return;
     }
+    setIsOverride(override);
     setIsOpen(true);
   }
 
   async function confirm(description: string) {
     if (!company || version === undefined) return;
     setIsApproving(true);
-    const success = await approveProposal(company, `v${version}`, description);
+    const success = await approveProposal(company, `v${version}`, description, isOverride);
     setIsApproving(false);
     setIsOpen(false);
     if (onComplete) {
-      onComplete(success);
+      onComplete(success, isOverride);
     }
   }
 
-  return { isOpen, isApproving, open, close: () => setIsOpen(false), confirm };
+  return { isOpen, isApproving, isOverride, open, close: () => setIsOpen(false), confirm };
 }
 
 function Confidence({ value }: Readonly<ConfidenceProps>) {
@@ -152,6 +156,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showUploadDialog, setShowUploadDialog] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
@@ -159,14 +164,16 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
     company,
     proposal?.versie,
     onApprove,
-    (success) => {
+    (success, override) => {
       if (success) {
         void navigate("/", {
           state: {
             approvalMessage: {
               type: "success",
-              title: "Voorstel goedgekeurd.",
-              message: "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
+              title: override ? "Voorstel goedgekeurd na overschrijving." : "Voorstel goedgekeurd.",
+              message: override
+                ? "De AI-controle is overschreven en het voorstel is geconverteerd naar een Mapping Package."
+                : "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
             },
           },
         });
@@ -178,7 +185,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
           state: {
             approvalMessage: {
               type: "error",
-              title: "Goedkeuren mislukt.",
+              title: override ? "Overschrijven mislukt." : "Goedkeuren mislukt.",
               message: errorMsg,
             },
           },
@@ -262,7 +269,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
     if (success) {
       setShowDeleteDialog(false);
       setDeleteConfirmText("");
-      navigate("/", {
+      void navigate("/", {
         state: {
           deleteSuccessMessage: `Voorstel voor ${company} (${versionStr}) is succesvol verwijderd.`,
         },
@@ -275,16 +282,28 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   function closeUploadDialog() {
     setShowUploadDialog(false);
     setSelectedFile(null);
+    setFileError(null);
+  }
+
+  // Only .xlsx files can be selected; anything else is refused before it is sent.
+  function chooseFile(file: File | null) {
+    if (file && !isExcelFile(file)) {
+      setSelectedFile(null);
+      setFileError(EXCEL_ONLY_MESSAGE);
+      return;
+    }
+    setFileError(null);
+    setSelectedFile(file);
   }
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    setSelectedFile(e.target.files?.[0] ?? null);
+    chooseFile(e.target.files?.[0] ?? null);
     e.target.value = "";
   }
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
-    setSelectedFile(e.dataTransfer.files[0] ?? null);
+    chooseFile(e.dataTransfer.files[0] ?? null);
   }
 
   async function handleUpload() {
@@ -313,6 +332,8 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const matchedCount = totalMappings - reviewCount;
   const hasReviewFields = reviewCount > 0;
   const approveDisabledReason = getApproveDisabledReason(proposal.status, proposal.statusCode);
+  // Rejected by the AI on content (not a technical failure): the analyst may override (story 318)
+  const isContentRejected = proposal.statusCode === "RETURNED" && proposal.aiReview?.decision === "REJECTED";
 
   const filteredMappings = proposal.mappings.filter((mapping) => {
     if (filterMissingOnly && mapping.bronveld) {
@@ -367,15 +388,44 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
           <button type="button" className="btn" onClick={() => { onUpload?.(); setShowUploadDialog(true); }}>
             Aangepaste Excel uploaden
           </button>
-          <button
-            type="button"
-            className="btn btn--primary"
-            onClick={approveDialog.open}
-            disabled={approveDisabledReason !== undefined}
-            title={approveDisabledReason}
-          >
-            Goedkeuren
-          </button>
+          <div className="flex">
+            <button
+              type="button"
+              className={`btn btn--primary ${isContentRejected ? "rounded-r-none" : ""}`}
+              onClick={() => approveDialog.open()}
+              disabled={approveDisabledReason !== undefined}
+              title={approveDisabledReason}
+            >
+              Goedkeuren
+            </button>
+            {isContentRejected && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn--primary rounded-l-none border-l border-white/30 px-2"
+                  popoverTarget="approve-menu"
+                  aria-label="Meer opties voor goedkeuren"
+                >
+                  ▾
+                </button>
+                <div
+                  id="approve-menu"
+                  popover="auto"
+                  className="m-0 rounded-medium border border-line-grey bg-white p-1 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    className="w-full rounded-small px-3 py-2 text-left text-sm hover:bg-background"
+                    popoverTarget="approve-menu"
+                    popoverTargetAction="hide"
+                    onClick={() => approveDialog.open(true)}
+                  >
+                    Overschrijven
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
           <button
             type="button"
             className="btn btn--danger"
@@ -578,6 +628,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
         <ApproveProposalDialog
           customer={proposal.klant}
           version={proposal.versie}
+          override={approveDialog.isOverride}
           isSubmitting={approveDialog.isApproving}
           onCancel={approveDialog.close}
           onConfirm={(description) => void approveDialog.confirm(description)}
@@ -604,9 +655,15 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
               <button type="button" className="btn" onClick={() => fileInputRef.current?.click()}>
                 Bestanden kiezen
               </button>
-              <span className="text-xs text-grey">
-                {selectedFile ? selectedFile.name : "Alleen Excel-bestanden (.xlsx)"}
-              </span>
+              {fileError ? (
+                <span role="alert" className="text-xs font-semibold text-red">
+                  {fileError}
+                </span>
+              ) : (
+                <span className="text-xs text-grey">
+                  {selectedFile ? selectedFile.name : "Alleen Excel-bestanden (.xlsx)"}
+                </span>
+              )}
               <input
                 ref={fileInputRef}
                 type="file"
@@ -645,7 +702,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
             </h2>
 
             <p className="m-0 text-sm text-grey">
-              Are you sure you want to delete this? Deze actie kan niet ongedaan worden gemaakt.
+              Ben je zeker dat je dit wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.
             </p>
 
             <div className="flex flex-col gap-1.5">

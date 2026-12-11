@@ -1,4 +1,5 @@
 google-genai
+anthropic>=2.0,<3.0
 python-dotenv
 openpyxl
 httpx

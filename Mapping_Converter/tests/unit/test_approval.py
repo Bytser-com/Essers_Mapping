@@ -185,3 +185,88 @@ def test_folder_without_metadata_is_not_found(proposals_root, proposals_storage)
 def test_invalid_parameters_are_rejected(proposals_storage, company, version, proposal_type, message):
     with pytest.raises(ValueError, match=message):
         approve_proposal(proposals_storage, company, version, proposal_type, 'Ok')
+
+
+# --- Story IT2627T06-318: override an AI rejection ---------------------------
+
+AI_FINDINGS = {'decision': 'REJECTED', 'summary': 'Tegenstrijdige mappings',
+               'findings': ['INCOTERMS1 twee keer gemapt']}
+
+
+def test_override_on_returned_proposal_is_allowed(proposals_root, proposals_storage):
+    path = write_metadata(proposals_root, status='RETURNED', ai_review=AI_FINDINGS,
+                          review_status='FAILED', conversion_status='NOT_RUN')
+
+    result = approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound',
+                              'Bewust afgeweken van de AI', override=True, now=NOW)
+
+    data = read(path)
+    assert data['status'] == AI_CHECKING_REVIEW
+    assert data['ai_review'] == AI_FINDINGS  # the original AI findings stay recognisable
+    assert data['ai_review_overridden'] is True
+    assert data['overridden_at'] == '2026-11-20T10:00:00+00:00'
+    assert data['review_status'] == 'SUCCEEDED'  # the AI review does not run again
+    assert data['conversion_status'] == 'NOT_RUN'
+    assert data['approval_description'] == 'Bewust afgeweken van de AI'
+    assert result.status == AI_CHECKING_REVIEW
+    assert result.review_passed is True
+    assert result.overridden is True
+
+
+def test_override_clears_technical_errors_of_the_previous_attempt(proposals_root, proposals_storage):
+    path = write_metadata(proposals_root, status='RETURNED', ai_review=AI_FINDINGS,
+                          conversion_error='boom', cleanup_error='sftp')
+
+    approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound', 'Ok', override=True, now=NOW)
+
+    data = read(path)
+    assert 'conversion_error' not in data
+    assert 'cleanup_error' not in data
+    assert data['ai_review'] == AI_FINDINGS
+
+
+def test_normal_approval_is_not_marked_as_overridden(proposals_root, proposals_storage):
+    path = write_metadata(proposals_root, status='IN_REVIEW')
+
+    result = approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound', 'Ok', now=NOW)
+
+    assert result.overridden is False
+    assert 'ai_review_overridden' not in read(path)
+    assert 'overridden_at' not in read(path)
+
+
+@pytest.mark.parametrize('status', ['IN_REVIEW', 'READY_FOR_REVIEW', 'In review', 'AI_GENERATING', None])
+def test_override_on_a_proposal_that_is_not_returned_is_a_conflict(proposals_root, proposals_storage, status):
+    path = write_metadata(proposals_root, status=status)
+    with pytest.raises(ProposalConflictError, match='afgekeurd'):
+        approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound', 'Ok', override=True)
+    assert read(path)['status'] == status  # metadata unchanged
+    assert 'ai_review_overridden' not in read(path)
+
+
+def test_override_after_a_technical_error_is_a_conflict(proposals_root, proposals_storage):
+    """A technical error (no content rejection) puts the proposal back in review: no override."""
+    path = write_metadata(proposals_root, status='IN_REVIEW', ai_status='FAILED',
+                          ai_review_error='Gemini not reachable', review_status='FAILED')
+    with pytest.raises(ProposalConflictError):
+        approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound', 'Ok', override=True)
+    data = read(path)
+    assert data['status'] == 'IN_REVIEW'
+    assert data['ai_review_error'] == 'Gemini not reachable'
+
+
+def test_returned_proposal_without_override_is_a_conflict(proposals_root, proposals_storage):
+    path = write_metadata(proposals_root, status='RETURNED', ai_review=AI_FINDINGS)
+    with pytest.raises(ProposalConflictError):
+        approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound', 'Ok')
+    assert read(path)['status'] == 'RETURNED'
+
+
+def test_override_while_ai_check_is_running_is_a_conflict(proposals_root, proposals_storage):
+    """Double click: the first override already set AI_CHECKING_REVIEW."""
+    path = write_metadata(proposals_root, status='RETURNED', ai_review=AI_FINDINGS)
+    approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound', 'Eerste', override=True, now=NOW)
+
+    with pytest.raises(ProposalConflictError, match='AI-controle is al bezig'):
+        approve_proposal(proposals_storage, 'nouryon', 'v1', 'inbound', 'Tweede', override=True)
+    assert read(path)['approval_description'] == 'Eerste'
