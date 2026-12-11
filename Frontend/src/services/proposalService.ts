@@ -98,7 +98,7 @@ export async function getProposal(company: string, version?: string, proposalTyp
   if (version && proposalType) {
     try {
       const fileData = await getProposalFileData(company, version, proposalType);
-      const versionNum = parseInt(String(fileData.version ?? version).replace(/^v/i, ""), 10) || 1;
+      const versionNum = Number.parseInt(String(fileData.version ?? version).replace(/^v/i, ""), 10) || 1;
       const isoUpload = fileData.upload_date
         ? `${fileData.upload_date}T${fileData.upload_time || "00:00:00"}`
         : new Date().toISOString();
@@ -171,7 +171,7 @@ export async function getProposal(company: string, version?: string, proposalTyp
 
   // If item already has mappings (e.g. from mock/overview test), return directly
   if (item.mappings && item.mappings.length > 0) {
-    const versionNum = parseInt(String(item.latestVersion ?? "1").replace(/^v/i, ""), 10) || 1;
+    const versionNum = Number.parseInt(String(item.latestVersion ?? "1").replace(/^v/i, ""), 10) || 1;
     const proposal: Proposal = {
       klant: item.company || company,
       versie: versionNum,
@@ -194,7 +194,7 @@ export async function getProposal(company: string, version?: string, proposalTyp
     if (!fileData || !Array.isArray(fileData.rows)) {
       throw new Error("Invalid file data");
     }
-    const versionNum = parseInt(String(fileData.version ?? resolvedVersion).replace(/^v/i, ""), 10) || 1;
+    const versionNum = Number.parseInt(String(fileData.version ?? resolvedVersion).replace(/^v/i, ""), 10) || 1;
     const isoUpload = fileData.upload_date
       ? `${fileData.upload_date}T${fileData.upload_time || "00:00:00"}`
       : item.createdDate || new Date().toISOString();
@@ -229,7 +229,7 @@ export async function getProposal(company: string, version?: string, proposalTyp
     if (err instanceof Error && (err.message.includes("De bestanden zijn tijdelijk niet bereikbaar") || err.message.includes("The files are temporarily unavailable"))) {
       throw err;
     }
-    const versionNum = parseInt(String(item.latestVersion ?? "1").replace(/^v/i, ""), 10) || 1;
+    const versionNum = Number.parseInt(String(item.latestVersion ?? "1").replace(/^v/i, ""), 10) || 1;
     const proposal: Proposal = {
       klant: item.company || company,
       versie: versionNum,
