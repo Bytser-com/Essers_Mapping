@@ -92,6 +92,38 @@ def test_tc_155_customer_filter_is_case_insensitive(store, incoming, customer):
     assert statuses(store)[('Brunos', 1, 'inbound')] == (ProposalStatus.AI_GENERATING, AiStatus.FAILED)
 
 
+@pytest.mark.parametrize(('customer', 'customer_filter'), [
+    ('Klant B', 'klant-b'),
+    ('Klant B', ' Klant B '),
+    ('Voorbeeldbedrijf Ä & Co', 'voorbeeldbedrijf-a-co'),
+])
+@pytest.mark.parametrize('source', ['store', 'failed', 'processing'])
+def test_tc_155_retry_accepts_customer_name_or_folder(store, incoming, customer, customer_filter, source):
+    ref = failed_proposal(store, customer)
+    failed_proposal(store, 'Andere klant')
+    folder = None
+    if source != 'store':
+        folder = failed_upload(incoming, ref)
+        if source == 'processing':
+            folder = folder.rename(incoming / 'upload.processing')
+
+    retried = retry_failed_proposals(store, incoming, customer=customer_filter, version=1, proposal_type='inbound')
+
+    assert len(retried) == 1
+    assert retried[0]['customer'] == customer
+    assert retried[0]['version'] == 1
+    rows = store.list_proposals(all_versions=True)
+    assert len(rows) == 2
+    [target] = [row for row in rows if row.customer == customer]
+    assert (target.id, target.version, target.ai_status) == (ref.folder, 1, AiStatus.RUNNING)
+    assert statuses(store)[('Andere klant', 1, 'inbound')] == (ProposalStatus.AI_GENERATING, AiStatus.FAILED)
+    if source == 'failed':
+        assert not folder.exists()
+        assert (incoming / folder.name / 'order.xml').is_file()
+    elif source == 'processing':
+        assert (folder / 'order.xml').is_file()
+
+
 @pytest.mark.parametrize('proposal_type', ['outbound', 'OUTBOUND', 'Outbound'])
 def test_tc_155_type_filter_is_case_insensitive(store, incoming, proposal_type):
     failed_proposal(store, 'Ostavel', 'inbound')
