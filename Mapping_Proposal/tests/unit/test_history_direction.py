@@ -28,8 +28,8 @@ def test_selects_only_matching_historical_pairs(tmp_path, monkeypatch):
     outbound = pipeline._prepare(MappingSettings(source_dir=source, proposal_type='outbound'))
     assert {pair['company'] for pair in inbound.pairs} == {'in_company'}
     assert {pair['company'] for pair in outbound.pairs} == {'out_company'}
-    assert all('/inbound/' in str(pair['original_file']) for pair in inbound.pairs)
-    assert all('/outbound/' in str(pair['original_file']) for pair in outbound.pairs)
+    assert all('inbound' in pair['original_file'].parts for pair in inbound.pairs)
+    assert all('outbound' in pair['original_file'].parts for pair in outbound.pairs)
 
 
 def test_missing_direction_never_uses_other_direction(tmp_path, monkeypatch):
