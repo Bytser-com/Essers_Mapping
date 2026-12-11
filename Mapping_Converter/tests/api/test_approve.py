@@ -355,10 +355,10 @@ def test_trigger_ai_review_rejected_does_not_convert_or_save_package(proposals_r
     assert excel_file.exists()
     assert meta_file.exists()
 
-    # Verify metadata marked RETURNED and FAILED
+    # Verify metadata marked RETURNED; AI review succeeded (found mistakes), so ai_status is None
     updated_meta = json.loads(meta_file.read_text(encoding='utf-8'))
     assert updated_meta['status'] == 'RETURNED'
-    assert updated_meta['ai_status'] == 'FAILED'
+    assert updated_meta['ai_status'] is None
     assert 'package_path' not in updated_meta
 
 
@@ -588,7 +588,7 @@ def make_returned_proposal(root):
     meta_file = folder / 'proposal.json'
     meta_file.write_text(json.dumps({
         'customer': 'nouryon', 'version': 'v1', 'proposal_type': 'inbound',
-        'status': 'RETURNED', 'filename': 'proposal.xlsx', 'ai_status': 'FAILED',
+        'status': 'RETURNED', 'filename': 'proposal.xlsx', 'ai_status': None,
         'ai_review': AI_FINDINGS, 'review_status': 'FAILED', 'conversion_status': 'NOT_RUN',
     }), encoding='utf-8')
     return meta_file

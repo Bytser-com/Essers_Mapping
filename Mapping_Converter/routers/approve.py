@@ -269,7 +269,8 @@ def trigger_ai_review(
                 meta = read_metadata(s, location)
                 meta["ai_review"] = review_result
                 meta["status"] = "RETURNED"
-                meta["ai_status"] = "FAILED"
+                # The AI review itself succeeded and found content mistakes; ai_status is only FAILED on technical errors
+                meta["ai_status"] = None
                 # Rejected by the AI: the conversion does not start
                 meta[REVIEW_STATUS_FIELD] = StepStatus.FAILED.value
                 meta[CONVERSION_STATUS_FIELD] = StepStatus.NOT_RUN.value
