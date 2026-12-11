@@ -10,6 +10,7 @@
   --color-mid-grey: #a1a1ab;
   --color-line-grey: #e3e3e8;
   --color-background: #f4f4f6;
+  --color-surface: #ffffff;
   --color-white: #ffffff;
   --color-label-grey: #ededf0; /* achtergrond van het lichte statuslabel (component "Label") */
 
@@ -20,6 +21,59 @@
   --radius-small: 8px;  /* knoppen, meldingen, zijbalk-items */
   --radius-medium: 12px; /* tabellen */
   --radius-large: 16px; /* kaarten */
+}
+
+:root {
+  /* Follow OS/browser preference by default; mirror <meta name="color-scheme"> override */
+  color-scheme: light dark;
+
+  --color-red: #a50000;
+  --color-red-light: #fee2e2;
+  --color-anthracite: #1c1c1f;
+  --color-grey: #6b6b73;
+  --color-mid-grey: #a1a1ab;
+  --color-line-grey: #e3e3e8;
+  --color-background: #f4f4f6;
+  --color-surface: #ffffff;
+  --color-label-grey: #ededf0;
+  --color-on-primary: #ffffff;
+  --color-primary-hover: #000000;
+
+  @media (prefers-color-scheme: dark) {
+    --color-red: #e05252;
+    --color-red-light: #3b171b;
+    --color-anthracite: #f3f3f6;
+    --color-grey: #a1a1ad;
+    --color-mid-grey: #767682;
+    --color-line-grey: #2e2e36;
+    --color-background: #111114;
+    --color-surface: #1b1b20;
+    --color-label-grey: #282830;
+    --color-on-primary: #111114;
+    --color-primary-hover: #ffffff;
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --color-red: light-dark(#a50000, #e05252);
+    --color-red-light: light-dark(#fee2e2, #3b171b);
+    --color-anthracite: light-dark(#1c1c1f, #f3f3f6);
+    --color-grey: light-dark(#6b6b73, #a1a1ad);
+    --color-mid-grey: light-dark(#a1a1ab, #767682);
+    --color-line-grey: light-dark(#e3e3e8, #2e2e36);
+    --color-background: light-dark(#f4f4f6, #111114);
+    --color-surface: light-dark(#ffffff, #1b1b20);
+    --color-label-grey: light-dark(#ededf0, #282830);
+    --color-on-primary: light-dark(#ffffff, #111114);
+    --color-primary-hover: light-dark(#000000, #ffffff);
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
 }
 
 @layer base {
@@ -36,18 +90,25 @@
   /* Knoppen (component "Knop"): één donkere hoofdactie, witte knoppen voor de rest */
   .btn {
     @apply inline-flex items-center justify-center px-4 py-2.5
-      border border-line-grey rounded-small bg-white text-anthracite
+      border border-line-grey rounded-small bg-surface text-anthracite
       font-text text-sm font-semibold whitespace-nowrap cursor-pointer
       transition-colors duration-150 enabled:hover:bg-background
       disabled:border-line-grey disabled:bg-line-grey disabled:text-mid-grey disabled:cursor-not-allowed;
   }
 
   .btn--primary {
-    @apply border-anthracite bg-anthracite text-white enabled:hover:bg-black;
+    border-color: var(--color-anthracite);
+    background-color: var(--color-anthracite);
+    color: var(--color-on-primary);
+  }
+
+  .btn--primary:enabled:hover {
+    background-color: var(--color-primary-hover);
+    border-color: var(--color-primary-hover);
   }
 
   .btn--danger {
-    @apply border-red bg-red text-white enabled:hover:bg-red/90;
+    @apply border-[#a50000] bg-[#a50000] text-white enabled:hover:bg-[#8c0000];
   }
 
   /* Status (component "Label"): altijd een label met tekst erin */
@@ -65,20 +126,49 @@
   .status--failed,
   .status--ready,
   .status--required {
-    @apply bg-anthracite text-white;
+    background-color: var(--color-anthracite);
+    color: var(--color-on-primary);
   }
 
   /* Omlijnd: In review */
   .status--review {
-    @apply border-anthracite bg-white text-anthracite;
+    @apply border-anthracite bg-surface text-anthracite;
   }
+}
 
-  [popovertarget='approve-menu'] { anchor-name: --approve-menu; }
-  #approve-menu {
-    position-anchor: --approve-menu;
-    inset: auto;
-    top: anchor(bottom);
-    right: anchor(right);
-    margin-top: 4px;
-  }
+/* Adapt existing surface and hardcoded light-only utilities in main content & modals */
+main .bg-white,
+dialog.bg-white,
+dialog .bg-white {
+  background-color: var(--color-surface);
+}
+
+main .bg-white\/80 {
+  background-color: light-dark(rgb(255 255 255 / 0.8), rgb(27 27 32 / 0.85));
+}
+
+main .bg-\[\#fee2e2\],
+dialog.bg-\[\#fef2f2\],
+dialog .bg-\[\#fee2e2\] {
+  background-color: var(--color-red-light);
+}
+
+main .bg-\[\#fee2e2\]\/40 {
+  background-color: light-dark(rgb(254 226 226 / 0.4), rgb(59 23 27 / 0.65));
+}
+
+main .border-\[\#1c1c1f\] {
+  border-color: var(--color-anthracite);
+}
+
+main .border-\[\#e3e3e8\] {
+  border-color: var(--color-line-grey);
+}
+
+main .bg-\[\#ffcecb\] {
+  background-color: light-dark(#ffcecb, #5c2226);
+}
+
+main .bg-\[\#abf2bc\] {
+  background-color: light-dark(#abf2bc, #1b4328);
 }
