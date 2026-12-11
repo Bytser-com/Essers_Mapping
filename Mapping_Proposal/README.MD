@@ -402,7 +402,7 @@ The Home page sends the customer name, proposal type and all chosen XML files in
 
 Checks before anything is stored (`services/upload_files.py`, user story 292):
 
-- Only the allowed file types are accepted (`UPLOAD_ALLOWED_EXTENSIONS`, now `.xml`; JSON and EDI follow with user story 278), and an XML file must be well-formed.
+- Only the allowed file types are accepted (`UPLOAD_ALLOWED_EXTENSIONS`, default `.xml,.json,.edi`), and the content must match the type: well-formed XML, valid JSON, or an EDI interchange that starts with `UNA`/`UNB` (EDIFACT) or `ISA` (X12). The AI pipeline reads only XML until user story 278 adds the JSON and EDI parsers; the upload checks then stay the same.
 - Limits per upload: `UPLOAD_MAX_FILES` (default 50), `UPLOAD_MAX_FILE_BYTES` (default 25 MiB) and `UPLOAD_MAX_TOTAL_BYTES` (default 45 MiB, below the 50 MB of the frontend proxy and the ingress). A file that is too large gives HTTP 413.
 - File names: only the last part of the name is kept; empty, hidden, reserved or too long names, names with characters such as `<>:"|?*`, and the same name twice (upper or lower case) are refused.
 - The files are copied to disk in chunks of 64 KiB, first into a hidden folder in the source folder (the watcher skips it). Only when all checks pass and the proposal exists on SFTP is that folder renamed to the upload folder. A rejected or half-failed upload leaves nothing behind.
