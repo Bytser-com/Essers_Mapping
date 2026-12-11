@@ -254,9 +254,10 @@ def test_trigger_ai_review_accepted_converts_and_saves_package(proposals_root, t
     pkg_file = packages_root / 'nouryon' / 'v1' / 'inbound' / 'MPackage.json'
     assert pkg_file.exists()
     pkg_data = json.loads(pkg_file.read_text(encoding='utf-8'))
+    assert pkg_data['schema_version'] == '3.0'
     assert len(pkg_data['mappings']) == 1
     assert pkg_data['mappings'][0]['target_path'] == '/DEST/HEADER/DOC_NUM'
-    assert pkg_data['mappings'][0]['source_path'] == '/SRC/HEADER/NUMBER'
+    assert pkg_data['mappings'][0]['expression'] == {'type': 'field', 'path': '/SRC/HEADER/NUMBER'}
 
     # Verify proposal files are removed from proposals storage after conversion
     assert not excel_file.exists()

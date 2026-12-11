@@ -1,20 +1,55 @@
-"""Data models for the Mapping Converter: the JSON mapping package and API responses."""
+"""Data models for the Mapping Converter: the v3.0 JSON mapping package and API responses."""
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import Any
+
+from pydantic import BaseModel, Field, model_serializer, model_validator
+
+from scripts.mapping_expressions import DataType, MappingExpression
 
 
 class MappingEntry(BaseModel):
-    """Single mapping rule between a source path and a target path."""
+    """Single normalized mapping rule compatible with the Java Runtime schema v3.0."""
 
-    source_path: str | None = Field(
+    mapping_type: str = Field(
+        default='1:1',
+        description='Rule category: 1:1, LOOP, 0:1, 1:N, CONCAT, COND, FORM, DATE, TIME, DATETIME, LOOKUP or COMPOSITE',
+    )
+    target_path: str | None = Field(
         default=None,
-        description='XPath-like path in the source XML document',
+        description='Single full target XML path in the H.Essers standardized schema',
     )
-    target_path: str = Field(
+    target_paths: list[str] | None = Field(
+        default=None,
+        description='Multiple target XML paths for 1:N / MANY or multi-target COMPOSITE rules',
+    )
+    data_type: DataType | None = Field(
+        default='S',
+        description='Target data type code: S, I or F',
+    )
+    expression: MappingExpression = Field(
         ...,
-        description='Full target path in the H.Essers standardized schema',
+        description='Recursive mapping expression AST',
     )
+
+    @model_validator(mode='after')
+    def _validate_targets(self) -> MappingEntry:
+        if self.target_path is not None and self.target_paths is not None:
+            raise ValueError("MappingEntry must not specify both 'target_path' and 'target_paths'")
+        if self.mapping_type != '1:0' and self.target_path is None and not self.target_paths:
+            raise ValueError("MappingEntry must specify either 'target_path' or non-empty 'target_paths'")
+        return self
+
+    @model_serializer(mode='plain')
+    def _serialize(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {'mapping_type': self.mapping_type}
+        if self.target_paths is not None:
+            payload['target_paths'] = list(self.target_paths)
+        else:
+            payload['target_path'] = self.target_path
+        payload['data_type'] = self.data_type
+        payload['expression'] = self.expression.model_dump()
+        return payload
 
 
 class PackageMeta(BaseModel):
@@ -29,13 +64,13 @@ class PackageMeta(BaseModel):
 
 
 class MappingPackage(BaseModel):
-    """Collection of mapping rules constituting a JSON mapping package."""
+    """Collection of mapping rules constituting a v3.0 JSON mapping package."""
 
-    schema_version: str = Field(default='1.0', description='Schema version of the package')
+    schema_version: str = Field(default='3.0', description='Schema version of the package')
     meta: PackageMeta | None = Field(default=None, description='Package metadata header')
     mappings: list[MappingEntry] = Field(
         default_factory=list,
-        description='List of mapped source and target field pairs',
+        description='List of normalized mapping rules',
     )
 
 

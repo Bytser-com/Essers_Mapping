@@ -1,7 +1,8 @@
-"""Parsing an Excel mapping proposal into a JSON mapping package (story 54).
+"""Parse an Excel mapping proposal into a Java Runtime-compatible v3.0 JSON mapping package.
 
-The Excel layout is the template Mapping_Proposal writes ('Mapping Proposal' sheet, headers
-on row 2). Other layouts work as long as the headers name the source and target paths.
+Supports the standardized v6/v7 Excel template ('Mapping Proposal' sheet, headers on row 2
+with Parent path / Segment name / Field name, Proposed rule type and Transformation logic),
+while preserving fallback support for legacy source/target path layouts.
 """
 from __future__ import annotations
 
@@ -11,17 +12,33 @@ from typing import Any, BinaryIO
 
 import openpyxl
 
+from scripts.errors import MappingConversionError, RowValidationError
+from scripts.mapping_expressions import ConstantExpression, FieldExpression
 from scripts.models import MappingEntry, MappingPackage
+from services.path_builder import extract_paths
+from services.rule_parser import normalize_rule_type, parse_mapping_rule
+
+_HEADER_MARKERS = (
+    'sourceparentpath',
+    'targetparentpath',
+    'proposedruletype',
+    'sourcefullpath',
+    'sourcepath',
+    'targetfield',
+)
 
 
 def parse_mapping_excel(file_source: str | Path | bytes | BinaryIO) -> MappingPackage:
-    """Read an Excel mapping proposal and extract the source and target path pairs.
+    """Read an Excel mapping proposal and convert all mapping rules to schema v3.0.
 
     Args:
         file_source: File path, raw bytes, or readable binary stream.
 
     Returns:
-        MappingPackage containing all extracted MappingEntry items (without metadata).
+        MappingPackage (schema_version='3.0') containing all normalized MappingEntry items.
+
+    Raises:
+        MappingConversionError: If required columns are missing or any mapping row is invalid.
     """
     if isinstance(file_source, bytes):
         file_source = io.BytesIO(file_source)
@@ -31,13 +48,14 @@ def parse_mapping_excel(file_source: str | Path | bytes | BinaryIO) -> MappingPa
         sheet = _select_mapping_sheet(workbook)
         header_row = _find_header_row(sheet)
         columns = _column_mapping(_get_column_indices(sheet, header_row))
-        return MappingPackage(mappings=_read_mapping_rows(sheet, header_row, columns))
+        _validate_required_columns(columns)
+        return MappingPackage(schema_version='3.0', mappings=_read_mapping_rows(sheet, header_row, columns))
     finally:
         workbook.close()
 
 
 def convert_excel_to_json_file(excel_path: str | Path, output_json_path: str | Path) -> MappingPackage:
-    """Convert an Excel proposal file to JSON and save it locally (handy for manual checks)."""
+    """Convert an Excel proposal file to JSON and save it locally."""
     package = parse_mapping_excel(excel_path)
     output_path = Path(output_json_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,7 +83,7 @@ def _select_mapping_sheet(workbook: openpyxl.Workbook) -> Any:
 
     sheet = workbook.active
     if sheet is None:
-        raise ValueError('Workbook contains no readable worksheets')
+        raise MappingConversionError('Workbook contains no readable worksheets')
     return sheet
 
 
@@ -73,7 +91,7 @@ def _find_header_row(sheet: Any) -> int:
     """Locate the row containing the column headers (row 2 in the standard template)."""
     for row in range(1, min(6, sheet.max_row + 1)):
         values = [_normalize_header(sheet.cell(row, col).value) for col in range(1, sheet.max_column + 1)]
-        if any('sourcefullpath' in v or 'sourcepath' in v or 'targetfield' in v for v in values):
+        if any(marker in value for value in values for marker in _HEADER_MARKERS):
             return row
     return 2
 
@@ -97,15 +115,31 @@ def _find_column(col_indices: dict[str, int], *candidates: str) -> int | None:
 
 
 def _column_mapping(col_indices: dict[str, int]) -> dict[str, int | None]:
-    """Resolve the supported source and target column names."""
+    """Resolve v6/v7 and legacy source, target and rule column positions."""
     return {
+        'mapping_id': _find_column(col_indices, 'Mapping ID'),
         'source_full': _find_column(col_indices, 'Source full path', 'Source path'),
-        'source_segment': _find_column(col_indices, 'Source segment path'),
+        'source_parent': _find_column(col_indices, 'Source parent path'),
+        'source_segment_name': _find_column(col_indices, 'Source segment name'),
+        'source_segment_path': _find_column(col_indices, 'Source segment path'),
         'source_field': _find_column(col_indices, 'Source field name', 'Source field'),
         'target_full': _find_column(col_indices, 'Target full path', 'Target path'),
-        'target_segment': _find_column(col_indices, 'Target segment path', 'Target segment'),
+        'target_parent': _find_column(col_indices, 'Target parent path'),
+        'target_segment_name': _find_column(col_indices, 'Target segment name'),
+        'target_segment_path': _find_column(col_indices, 'Target segment path', 'Target segment'),
         'target_field': _find_column(col_indices, 'Target field name', 'Target field'),
+        'rule_type': _find_column(col_indices, 'Proposed rule type', 'Rule type'),
+        'transformation_logic': _find_column(col_indices, 'Transformation logic'),
     }
+
+
+def _validate_required_columns(columns: dict[str, int | None]) -> None:
+    has_target = any(
+        columns[key] is not None
+        for key in ('target_full', 'target_parent', 'target_segment_name', 'target_segment_path', 'target_field')
+    )
+    if not has_target:
+        raise MappingConversionError('Worksheet is missing required target path columns')
 
 
 def _get_cell_text(sheet: Any, row: int, col: int | None) -> str | None:
@@ -117,30 +151,129 @@ def _get_cell_text(sheet: Any, row: int, col: int | None) -> str | None:
     return text or None
 
 
-def _build_path(segment: str | None, field: str | None) -> str | None:
-    """Build a path from segment and field components."""
-    if segment and field:
-        return f"{segment.rstrip('/')}/{field.lstrip('/')}"
-    return segment or field
+def _is_row_empty(sheet: Any, row: int, columns: dict[str, int | None]) -> bool:
+    return all(_get_cell_text(sheet, row, col) is None for col in columns.values() if col is not None)
 
 
-def _extract_path(sheet: Any, row: int, full_col: int | None, segment_col: int | None,
-                  field_col: int | None) -> str | None:
-    """Read a full path or construct one from the segment and field columns."""
-    full_path = _get_cell_text(sheet, row, full_col)
-    if full_path:
-        return full_path
-    return _build_path(_get_cell_text(sheet, row, segment_col), _get_cell_text(sheet, row, field_col))
+def _extract_side_paths(
+    sheet: Any,
+    row: int,
+    columns: dict[str, int | None],
+    side: str,
+) -> list[str]:
+    """Extract ordered XML paths for either 'source' or 'target' columns."""
+    parent_val = _get_cell_text(sheet, row, columns[f'{side}_parent'])
+    seg_name_val = _get_cell_text(sheet, row, columns[f'{side}_segment_name'])
+    field_val = _get_cell_text(sheet, row, columns[f'{side}_field'])
+
+    # Prefer the v6/v7 3-column layout when present in the worksheet.
+    if columns[f'{side}_parent'] is not None:
+        return extract_paths(
+            parent=parent_val,
+            segment=seg_name_val,
+            field=field_val,
+            label=f'{side} path',
+        )
+
+    # Legacy layout fallback: full path, or segment path + field name.
+    full_val = _get_cell_text(sheet, row, columns[f'{side}_full'])
+    seg_path_val = _get_cell_text(sheet, row, columns[f'{side}_segment_path'])
+    return extract_paths(
+        full=full_val,
+        parent=seg_path_val,
+        segment=seg_name_val if seg_path_val is None else None,
+        field=field_val,
+        label=f'{side} path',
+    )
 
 
-def _read_mapping_rows(sheet: Any, header_row: int, columns: dict[str, int | None]) -> list[MappingEntry]:
-    """Extract the mapping entries; rows without a target path are skipped."""
+def _read_mapping_rows(
+    sheet: Any,
+    header_row: int,
+    columns: dict[str, int | None],
+) -> list[MappingEntry]:
+    """Convert all non-empty rows, collecting every validation failure before raising."""
     mappings: list[MappingEntry] = []
+    errors: list[RowValidationError] = []
+    is_standardized_layout = columns['source_parent'] is not None or columns['target_parent'] is not None
+
     for row in range(header_row + 1, sheet.max_row + 1):
-        target_path = _extract_path(sheet, row, columns['target_full'], columns['target_segment'],
-                                    columns['target_field'])
-        source_path = _extract_path(sheet, row, columns['source_full'], columns['source_segment'],
-                                    columns['source_field'])
-        if target_path:
-            mappings.append(MappingEntry(source_path=source_path, target_path=target_path))
+        if _is_row_empty(sheet, row, columns):
+            continue
+
+        mapping_id = _get_cell_text(sheet, row, columns['mapping_id'])
+        try:
+            entry = (
+                _parse_standardized_row(sheet, row, columns)
+                if is_standardized_layout
+                else _parse_legacy_row(sheet, row, columns)
+            )
+            if entry is not None:
+                mappings.append(entry)
+        except ValueError as exc:
+            errors.append(RowValidationError(row=row, mapping_id=mapping_id, message=str(exc)))
+
+    if errors:
+        raise MappingConversionError('Invalid mapping rules in Excel proposal', errors)
     return mappings
+
+
+def _parse_standardized_row(
+    sheet: Any,
+    row: int,
+    columns: dict[str, int | None],
+) -> MappingEntry | None:
+    """Parse a row from a v6/v7 workbook with a Proposed rule type column."""
+    raw_rule_type = _get_cell_text(sheet, row, columns['rule_type'])
+    transformation_logic = _get_cell_text(sheet, row, columns['transformation_logic'])
+
+    canonical = normalize_rule_type(raw_rule_type)
+    if canonical == 'BLANK':
+        # Validate BLANK logic early so ignored rows with empty/partial paths do not fail.
+        parse_mapping_rule(raw_rule_type, transformation_logic, [], [])
+        return None
+
+    source_paths = _extract_side_paths(sheet, row, columns, 'source')
+    target_paths = _extract_side_paths(sheet, row, columns, 'target')
+    parsed = parse_mapping_rule(raw_rule_type, transformation_logic, source_paths, target_paths)
+    if parsed is None:
+        return None
+
+    if len(target_paths) > 1:
+        return MappingEntry(
+            mapping_type=parsed.mapping_type,
+            target_paths=target_paths,
+            data_type=parsed.data_type,
+            expression=parsed.expression,
+        )
+    return MappingEntry(
+        mapping_type=parsed.mapping_type,
+        target_path=target_paths[0],
+        data_type=parsed.data_type,
+        expression=parsed.expression,
+    )
+
+
+def _parse_legacy_row(
+    sheet: Any,
+    row: int,
+    columns: dict[str, int | None],
+) -> MappingEntry | None:
+    """Fallback parser for legacy Excel layouts without a Proposed rule type column."""
+    target_paths = _extract_side_paths(sheet, row, columns, 'target')
+    if not target_paths:
+        return None
+    source_paths = _extract_side_paths(sheet, row, columns, 'source')
+    if source_paths:
+        return MappingEntry(
+            mapping_type='1:1',
+            target_path=target_paths[0],
+            data_type='S',
+            expression=FieldExpression(path=source_paths[0]),
+        )
+    return MappingEntry(
+        mapping_type='0:1',
+        target_path=target_paths[0],
+        data_type='S',
+        expression=ConstantExpression(value='', data_type='S'),
+    )
