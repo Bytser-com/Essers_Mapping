@@ -45,6 +45,11 @@ env:
   OVERLAY: "${{ (github.base_ref || github.ref_name) == 'main' && 'production' || 'testing' }}"
   NAMESPACE: "essers-mapping-${{ (github.base_ref || github.ref_name) == 'main' && 'production' || 'testing' }}"
   METALLB_VERSION: "v0.14.9"
+  LONGHORN_CHART_VERSION: "1.13.0"
+  INGRESS_NGINX_CHART_VERSION: "4.15.1"
+  PROMETHEUS_STACK_CHART_VERSION: "96.0.0"
+  KEDA_CHART_VERSION: "2.21.1"
+  METRICS_SERVER_CHART_VERSION: "3.14.0"
   ARGOCD_CHART_VERSION: "10.20.8"
 
 jobs:
@@ -314,10 +319,12 @@ jobs:
 
           # 2. Longhorn Distributed Block/RWX Storage
           if [ -f "cluster-addons/longhorn/values-single-worker.yaml" ]; then
-            echo "Reconciling Longhorn storage engine via Helm..."
+            echo "Reconciling Longhorn (${LONGHORN_CHART_VERSION}) via Helm..."
             helm repo add longhorn https://charts.longhorn.io --force-update
-            helm repo update
+            helm repo update longhorn
+            echo "Running helm upgrade --install longhorn (${LONGHORN_CHART_VERSION})..."
             helm upgrade --install longhorn longhorn/longhorn \
+              --version "${LONGHORN_CHART_VERSION}" \
               --namespace longhorn-system \
               --create-namespace \
               -f "cluster-addons/longhorn/values-single-worker.yaml" \
@@ -362,10 +369,12 @@ jobs:
           # 4. Ingress NGINX Controller (Binds dedicated LoadBalancer IP .101 or .201)
           INGRESS_VALUES="cluster-addons/ingress-nginx/values-${OVERLAY}.yaml"
           if [ -f "$INGRESS_VALUES" ]; then
-            echo "Reconciling ingress-nginx for ${OVERLAY}..."
+            echo "Reconciling ingress-nginx (${INGRESS_NGINX_CHART_VERSION}) for ${OVERLAY}..."
             helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx --force-update
-            helm repo update
+            helm repo update ingress-nginx
+            echo "Running helm upgrade --install ingress-nginx (${INGRESS_NGINX_CHART_VERSION})..."
             helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
+              --version "${INGRESS_NGINX_CHART_VERSION}" \
               --namespace ingress-nginx \
               --create-namespace \
               -f "$INGRESS_VALUES" \
@@ -411,11 +420,14 @@ jobs:
             fi
 
             helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
-            helm repo update
+            helm repo update prometheus-community
+            echo "Running helm upgrade --install kube-prometheus-stack (${PROMETHEUS_STACK_CHART_VERSION})..."
             helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+              --version "${PROMETHEUS_STACK_CHART_VERSION}" \
               --namespace monitoring \
               --create-namespace \
-              -f "$MONITORING_VALUES"
+              -f "$MONITORING_VALUES" \
+              --timeout 10m
 
             if [ -f "cluster-addons/monitoring/network-policies.yaml" ]; then
               echo "Applying monitoring Calico Zero-Trust NetworkPolicies..."
@@ -460,10 +472,12 @@ jobs:
 
           # 7. KEDA (Kubernetes Event-Driven Autoscaling) for Backlog-Driven Runtime Scaling
           if [ -f "cluster-addons/keda/values.yaml" ]; then
-            echo "Reconciling KEDA autoscaler via Helm..."
+            echo "Reconciling KEDA (${KEDA_CHART_VERSION}) via Helm..."
             helm repo add kedacore https://kedacore.github.io/charts --force-update
-            helm repo update
+            helm repo update kedacore
+            echo "Running helm upgrade --install keda (${KEDA_CHART_VERSION})..."
             helm upgrade --install keda kedacore/keda \
+              --version "${KEDA_CHART_VERSION}" \
               --namespace keda \
               --create-namespace \
               -f "cluster-addons/keda/values.yaml" \
@@ -471,11 +485,26 @@ jobs:
               --timeout 5m
           fi
 
-          # 8. Argo CD (GitOps controller for application workloads)
+          # 8. Kubernetes Metrics Server (enables HPA CPU/memory targets via metrics.k8s.io)
+          if [ -f "cluster-addons/metrics-server/values.yaml" ]; then
+            echo "Reconciling metrics-server (${METRICS_SERVER_CHART_VERSION}) via Helm..."
+            helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/ --force-update
+            helm repo update metrics-server
+            echo "Running helm upgrade --install metrics-server (${METRICS_SERVER_CHART_VERSION})..."
+            helm upgrade --install metrics-server metrics-server/metrics-server \
+              --version "${METRICS_SERVER_CHART_VERSION}" \
+              --namespace kube-system \
+              -f "cluster-addons/metrics-server/values.yaml" \
+              --wait \
+              --timeout 5m
+          fi
+
+          # 9. Argo CD (GitOps controller for application workloads)
           if [ -f "cluster-addons/argocd/values.yaml" ]; then
             echo "Reconciling Argo CD (${ARGOCD_CHART_VERSION}) via Helm..."
             helm repo add argo https://argoproj.github.io/argo-helm --force-update
-            helm repo update
+            helm repo update argo
+            echo "Running helm upgrade --install argocd (${ARGOCD_CHART_VERSION})..."
             helm upgrade --install argocd argo/argo-cd \
               --version "${ARGOCD_CHART_VERSION}" \
               --namespace argocd \
@@ -540,7 +569,8 @@ jobs:
           done
 
           if [ "$READY" != "true" ]; then
-            echo "::error::Argo CD application ${ARGOCD_APP} did not become Synced and Healthy in time."
+            HEALTH_MSG=$(kubectl -n argocd get application "$ARGOCD_APP" -o jsonpath='{.status.health.message}' 2>/dev/null | tr '\r\n' ' ' | xargs || true)
+            echo "::error::Argo CD application ${ARGOCD_APP} did not become Synced and Healthy in time. ${HEALTH_MSG}"
             kubectl -n argocd describe application "$ARGOCD_APP" || true
             exit 1
           fi
