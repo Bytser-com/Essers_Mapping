@@ -26,9 +26,11 @@ import org.apache.sshd.server.SshServer;
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.server.SftpSubsystemFactory;
+import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -58,6 +60,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * when a customer has no active mapping package.
  */
 class RuntimePipelineSftpIT {
+
+    private static final int HIGH_VOLUME_REPETITIONS = 3;
 
     private static final String RUNTIME_USER = "runtime-it-user";
     private static final String SHARED_USER = "shared-it-user";
@@ -250,9 +254,26 @@ class RuntimePipelineSftpIT {
      * runs SFTPGo on Linux with atomic POSIX renames; CI (ubuntu) and Docker run this test.
      */
     @Test
+    @XrayTest(key = "IT2627T06-356")
     @EnabledOnOs(value = OS.LINUX, disabledReason = "Needs atomic POSIX renames like SFTPGo on Linux; run in CI or Docker")
     @DisplayName("3 pods x 8 workers drain 120 XMLs across 3 customers on real SFTP with zero duplicates, cached packages and date partitioning")
     void multiPodHighVolumeRealSftpBurstProcessesEveryFileExactlyOnce() throws Exception {
+        drainHighVolumeBurstWithThreePods();
+    }
+
+    /**
+     * The same burst a few times in a row: race conditions between the pods only show up now and then,
+     * so a single green run proves little. Every repetition starts with fresh SFTP servers (setUp).
+     */
+    @RepeatedTest(value = HIGH_VOLUME_REPETITIONS, name = "{displayName} ({currentRepetition}/{totalRepetitions})")
+    @XrayTest(key = "IT2627T06-357")
+    @EnabledOnOs(value = OS.LINUX, disabledReason = "Needs atomic POSIX renames like SFTPGo on Linux; run in CI or Docker")
+    @DisplayName("Repeated 120-file burst over 3 pods shows no timing problems")
+    void repeatedHighVolumeBurstHasNoTimingProblems() throws Exception {
+        drainHighVolumeBurstWithThreePods();
+    }
+
+    private void drainHighVolumeBurstWithThreePods() throws Exception {
         List<String> customers = List.of("nouryon", "brunos", "brevalis");
         int filesPerCustomer = 40;
         int totalFiles = customers.size() * filesPerCustomer;

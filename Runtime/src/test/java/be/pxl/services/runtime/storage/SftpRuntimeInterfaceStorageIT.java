@@ -37,6 +37,7 @@ import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.server.SftpFileSystemAccessor;
 import org.apache.sshd.sftp.server.SftpSubsystemFactory;
 import org.apache.sshd.sftp.server.SftpSubsystemProxy;
+import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -327,6 +328,7 @@ class SftpRuntimeInterfaceStorageIT {
 
     @Test
     @DisplayName("Real SFTP bounded stale-claim recovery streams processing/ in capped chunks across customers")
+    @XrayTest(key = "IT2627T06-354")
     void realSftpBoundedStaleRecoveryRecoversAllInCappedBatches() throws Exception {
         long staleEpoch = testClock.instant().minus(Duration.ofMinutes(10)).toEpochMilli();
         Path procA = Files.createDirectories(sftpHome.resolve("processing/alpha/inbound"));
@@ -377,6 +379,7 @@ class SftpRuntimeInterfaceStorageIT {
 
     @Test
     @DisplayName("Real SFTP server restart evicts broken pooled session (testSession=false) and retries seamlessly")
+    @XrayTest(key = "IT2627T06-353")
     void realSftpServerRestartRecoversPooledSessionAutomatically() throws Exception {
         Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/inbound"));
         Path file = incomingDir.resolve("after_restart.xml");
@@ -399,6 +402,7 @@ class SftpRuntimeInterfaceStorageIT {
 
     @Test
     @DisplayName("Real SFTP deliverConvertedToProcessed writes converted XML atomically, avoids overwrites, and removes source claim")
+    @XrayTest(key = "IT2627T06-354")
     void realSftpDeliverConvertedToProcessedWritesCollisionFreeAndCleansProcessing() throws Exception {
         Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/inbound"));
         Instant oldTime = testClock.instant().minus(Duration.ofSeconds(30));
@@ -518,6 +522,7 @@ class SftpRuntimeInterfaceStorageIT {
 
     @Test
     @DisplayName("Real SFTP concurrent deliverConvertedToProcessed with identical filename preserves all outputs without overwrite")
+    @XrayTest(key = "IT2627T06-355")
     void realSftpConcurrentDeliverConvertedWithIdenticalFilenamePreservesAllOutputs() throws Exception {
         Path processingDir = Files.createDirectories(sftpHome.resolve("processing/nouryon/inbound"));
         int workers = 4;

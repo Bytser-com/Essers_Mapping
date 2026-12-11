@@ -36,6 +36,7 @@ import org.apache.sshd.server.SshServer;
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.server.SftpSubsystemFactory;
+import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -312,6 +313,7 @@ class RuntimeConversionPipelineIT {
 
     @Test
     @DisplayName("E2E Transient Delivery Failure: retains claim in processing/, increments storage errors, and delivers on recovery")
+    @XrayTest(key = "IT2627T06-353")
     void endToEndPipelineRetainsClaimOnTransientDeliveryFailureAndRecoversAfterStaleRecovery() throws Exception {
         EmbeddedSftpServer sharedServer = startSftpServer("sftp-shared-transient", SHARED_SFTP_USER);
         seedActiveNouryonV3Package(sharedServer, false);
