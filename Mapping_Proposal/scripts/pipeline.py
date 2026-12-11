@@ -166,11 +166,12 @@ def _prepare(settings: MappingSettings) -> _Inputs:
         raise InputDataError(f'No new-customer XML files in {source_dir}.')
     try:
         history_root = HISTORICAL_DIR / settings.history_direction
-        if not history_root.is_dir() and settings.history_direction == 'outbound':
-            # Existing legacy data was outbound, kept available during migration.
-            if any(path.is_dir() for path in HISTORICAL_DIR.iterdir() if
-                   path.name not in {'inbound', 'outbound'}):
-                history_root = HISTORICAL_DIR
+        # Small legacy fixture datasets predate the direction folders. Never
+        # fall back when either direction has been configured.
+        if not history_root.is_dir() and not any(
+            (HISTORICAL_DIR / name).is_dir() for name in ('inbound', 'outbound')
+        ):
+            history_root = HISTORICAL_DIR
         pairs = discover_historical_pairs(history_root)
         converted_files = [pair['converted_file'] for pair in pairs]
         source_fields = parse_xml_files(source_files)
