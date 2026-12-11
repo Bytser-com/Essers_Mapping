@@ -7,7 +7,7 @@ import iconSuccess from "../assets/home/icon-success.svg";
 import ApproveProposalDialog from "../components/ApproveProposalDialog";
 import { useTranslation } from "../i18n";
 import { POLL_INTERVAL_MS } from "../services/proposalOverviewService";
-import { EXCEL_ONLY_MESSAGE, isExcelFile } from "../services/proposalService";
+import { isExcelFile } from "../services/proposalService";
 import type { StepStatus } from "../types/proposal";
 
 // One line of the REVIEW card; a failed step is red so it stands out (story IT2627T06-63)
@@ -281,7 +281,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
       setDeleteConfirmText("");
       void navigate("/", {
         state: {
-          deleteSuccessMessage: `Voorstel voor ${company} (${versionStr}) is succesvol verwijderd.`,
+          deleteSuccessMessage: t("approvalMessages.deleteSuccess", { company, version: versionStr }),
         },
       });
     } else {
@@ -299,7 +299,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   function chooseFile(file: File | null) {
     if (file && !isExcelFile(file)) {
       setSelectedFile(null);
-      setFileError(EXCEL_ONLY_MESSAGE);
+      setFileError(t("errors.excelOnly"));
       return;
     }
     setFileError(null);

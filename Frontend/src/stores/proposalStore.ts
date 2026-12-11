@@ -75,7 +75,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
         : await getProposal(company);
       set({ proposal: proposal, loading: false });
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : "Onbekende fout", loading: false });
+      set({ error: err instanceof Error ? err.message : t("errors.unknown"), loading: false });
     }
   },
 
@@ -88,7 +88,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
         : await getProposal(company);
       set({ proposal });
     } catch (err) {
-      set({ proposal: null, error: err instanceof Error ? err.message : "Onbekende fout" });
+      set({ proposal: null, error: err instanceof Error ? err.message : t("errors.unknown") });
     }
   },
 
@@ -99,7 +99,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       return await getProposalFile(company, version, proposalType);
     } catch (err) {
       console.error("Failed to download proposal Excel file:", err);
-      set({ actionError: err instanceof Error ? err.message : "Onbekende fout" });
+      set({ actionError: err instanceof Error ? err.message : t("errors.unknown") });
       return null;
     }
   },
@@ -116,7 +116,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       }
       return true;
     } catch (err) {
-      set({ actionError: err instanceof Error ? err.message : "Onbekende fout" });
+      set({ actionError: err instanceof Error ? err.message : t("errors.unknown") });
       return false;
     }
   },
@@ -132,7 +132,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       });
       return true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Onbekende fout";
+      const msg = err instanceof Error ? err.message : t("errors.unknown");
       set({
         actionError: msg,
         approvalMessage: buildApprovalMessage(false, override, msg),
@@ -152,7 +152,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       });
       return true;
     } catch (err) {
-      set({ actionError: err instanceof Error ? err.message : "Onbekende fout" });
+      set({ actionError: err instanceof Error ? err.message : t("errors.unknown") });
       return false;
     }
   },

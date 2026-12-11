@@ -223,6 +223,19 @@ const nl = {
     title: 'AI processen opnieuw opstarten…',
     body: 'Vastgelopen voorstellen worden opnieuw gestart. Je wordt doorgestuurd naar de voorstellenpagina.',
   },
+  errors: {
+    unknown: 'Onbekende fout',
+    filesUnavailable: 'De bestanden zijn tijdelijk niet bereikbaar (status {{status}})',
+    noMappingFound: 'geen mapping gevonden (status {{status}})',
+    fileFetchFailed: 'Bestand kon niet worden opgehaald (status {{status}})',
+    excelOnly: 'Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard',
+    fileUploadFailed: 'Bestand kon niet worden geüpload (status {{status}})',
+    approveFailed: 'Voorstel kon niet worden goedgekeurd (status {{status}})',
+    deleteFailed: 'Voorstel kon niet worden verwijderd (status {{status}})',
+    uploadServerUnreachable: 'Upload mislukt: de server is niet bereikbaar.',
+    uploadFailedStatus: 'Upload mislukt (status {{status}}).',
+    uploadFailed: 'Upload mislukt.',
+  },
 } as const
 
 export type Translations = typeof nl

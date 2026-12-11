@@ -229,6 +229,19 @@ const en: DeepStringRecord<Translations> = {
     title: 'Restarting AI processes…',
     body: 'Stuck proposals are being restarted. You will be redirected to the proposals page.',
   },
+  errors: {
+    unknown: 'Unknown error',
+    filesUnavailable: 'The files are temporarily unavailable (status {{status}})',
+    noMappingFound: 'no mapping found (status {{status}})',
+    fileFetchFailed: 'File could not be retrieved (status {{status}})',
+    excelOnly: 'Upload failed: only Excel files (.xlsx) are accepted',
+    fileUploadFailed: 'File could not be uploaded (status {{status}})',
+    approveFailed: 'Proposal could not be approved (status {{status}})',
+    deleteFailed: 'Proposal could not be deleted (status {{status}})',
+    uploadServerUnreachable: 'Upload failed: the server is unreachable.',
+    uploadFailedStatus: 'Upload failed (status {{status}}).',
+    uploadFailed: 'Upload failed.',
+  },
 }
 
 export default en

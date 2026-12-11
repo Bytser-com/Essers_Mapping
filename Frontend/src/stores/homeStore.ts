@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "../i18n";
 import { fetchProposals as fetchProposalsRequest, type ProposalList } from "../services/proposalOverviewService";
 import { uploadInterface as uploadInterfaceRequest } from "../services/uploadService";
 
@@ -35,7 +36,7 @@ export const useHomeStore = create<HomeState>()((set, get) => ({
       set({
         proposalList: current ? { ...current } : null,
         loading: false,
-        error: current ? null : err instanceof Error ? err.message : "Onbekende fout",
+        error: current ? null : err instanceof Error ? err.message : t("errors.unknown"),
       });
     }
   },
@@ -48,7 +49,7 @@ export const useHomeStore = create<HomeState>()((set, get) => ({
       await get().fetchProposals(true);
       return true;
     } catch (err) {
-      set({ uploadError: err instanceof Error ? err.message : "Upload mislukt." });
+      set({ uploadError: err instanceof Error ? err.message : t("errors.uploadFailed") });
       return false;
     }
   },
