@@ -45,7 +45,12 @@ def parse_mapping_excel(file_source: str | Path | bytes | BinaryIO) -> MappingPa
         MappingConversionError: If required columns are missing or any mapping row is invalid.
     """
     stream = _open_validated_stream(file_source)
-    workbook = openpyxl.load_workbook(stream, data_only=True, read_only=True)
+    try:
+        workbook = openpyxl.load_workbook(stream, data_only=True, read_only=True)
+    except MappingConversionError:
+        raise
+    except Exception as exc:
+        raise MappingConversionError('Failed to parse Excel workbook: invalid or corrupted .xlsx file') from exc
     try:
         sheet = _select_mapping_sheet(workbook)
         sheet.reset_dimensions()

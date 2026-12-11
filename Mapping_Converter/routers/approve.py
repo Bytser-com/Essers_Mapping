@@ -162,7 +162,9 @@ def _convert_and_remove_proposal(
                 if overridden
                 else ProposalStatus.IN_REVIEW.value
             ),
-            "ai_status": "FAILED",
+            # Validation errors are deterministic (analyst must fix the Excel); only technical
+            # failures set ai_status='FAILED' so /ai-retry does not re-run Gemini on invalid rules.
+            "ai_status": None if is_validation_error else "FAILED",
             "conversion_error": str(exc),
             CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
         }

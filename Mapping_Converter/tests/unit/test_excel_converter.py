@@ -395,6 +395,17 @@ def test_unreadable_workbook_raises():
         parse_mapping_excel(b'not a zip or excel')
 
 
+def test_non_xlsx_zip_raises_mapping_conversion_error():
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as zf:
+        zf.writestr('hello.txt', 'not an excel workbook')
+
+    with pytest.raises(MappingConversionError, match='Failed to parse Excel workbook'):
+        parse_mapping_excel(buf.getvalue())
+
+
 def test_parse_mapping_excel_handles_stale_sheet_dimension():
     import re
     import zipfile

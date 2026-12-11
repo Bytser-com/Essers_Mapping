@@ -845,8 +845,14 @@ def test_invalid_mapping_rule_during_approve_returns_422_with_details(client, pr
     assert 'FIXED' in detail
     meta = json.loads(meta_file.read_text(encoding='utf-8'))
     assert meta['status'] == 'IN_REVIEW'
+    assert meta['ai_status'] is None
     assert meta['conversion_status'] == 'FAILED'
     assert 'Row 3 (MP-001)' in meta['conversion_error']
+
+    # Validation errors must not be treated as stuck technical AI failures by /ai-retry
+    retry_response = client.post('/ai-retry')
+    assert retry_response.status_code == 200
+    assert retry_response.json()['retried_count'] == 0
 
 
 # --- Story IT2627T06-155: retry a failed AI run from the proposal overview -----
