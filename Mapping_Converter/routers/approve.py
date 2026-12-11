@@ -112,7 +112,12 @@ def _convert_and_remove_proposal(
     (IN_REVIEW) with conversion_status FAILED, so they see which step went wrong and can
     approve it again.
     """
-    from services.packages import DEFAULT_USER, convert_excel_to_package, format_semver, set_active_version
+    from services.packages import (
+        DEFAULT_USER,
+        convert_excel_to_package,
+        format_semver,
+        set_active_version,
+    )
     from services.proposal_files import delete_proposal_after_conversion, find_proposal
 
     try:
@@ -122,9 +127,14 @@ def _convert_and_remove_proposal(
         with storage.session() as s:
             location = find_proposal(s, company, version, proposal_type)
             meta = read_metadata(s, location)
-            user_created = meta.get('uploadUser') or meta.get('upload_user') or meta.get('createdBy') or DEFAULT_USER
-            package_ver = meta.get('package_version') or format_semver(version)
-            description = meta.get('approval_description') or None
+            user_created = (
+                meta.get("uploadUser")
+                or meta.get("upload_user")
+                or meta.get("createdBy")
+                or DEFAULT_USER
+            )
+            package_ver = meta.get("package_version") or format_semver(version)
+            description = meta.get("approval_description") or None
 
         _, sftp_path = convert_excel_to_package(
             pkg_storage,
@@ -137,7 +147,9 @@ def _convert_and_remove_proposal(
             description=description,
         )
         # The new version becomes the active version of the customer for this type
-        set_active_version(pkg_storage, company, version, proposal_type, updated_by=user_created)
+        set_active_version(
+            pkg_storage, company, version, proposal_type, updated_by=user_created
+        )
     except Exception as exc:
         logger.warning(
             "Conversion of %s/%s/%s failed: %s", company, version, proposal_type, exc
@@ -382,11 +394,22 @@ def find_stuck_proposals(
                     except Exception:
                         continue
 
-                    # A proposal is stuck in AI review if status is AI_CHECKING_REVIEW
+                    # A proposal is stuck in AI review if status is AI_CHECKING_REVIEW,
+                    # or if the AI review failed technically (RETURNED / IN_REVIEW + ai_status FAILED)
                     status = meta.get("status")
                     if (
                         status == ProposalStatus.AI_CHECKING_REVIEW.value
                         or status == "AI_CHECKING_REVIEW"
+                        # The AI review failed on a technical error (story IT2627T06-155);
+                        # a content rejection has no ai_status FAILED and is not retried
+                        or (
+                            status == ProposalStatus.RETURNED.value
+                            and meta.get("ai_status") == "FAILED"
+                        )
+                        or (
+                            status == ProposalStatus.IN_REVIEW.value
+                            and meta.get("ai_status") == "FAILED"
+                        )
                     ):
                         results.append(ProposalLocation(cust, ver, prop_t, meta_path))
     return results
@@ -420,6 +443,7 @@ def ai_retry(
         try:
             with storage.session() as s:
                 meta = read_metadata(s, loc)
+                meta["status"] = ProposalStatus.AI_CHECKING_REVIEW.value
                 meta["ai_status"] = "RUNNING"
                 meta.pop("ai_review_error", None)
                 meta.pop("conversion_error", None)
