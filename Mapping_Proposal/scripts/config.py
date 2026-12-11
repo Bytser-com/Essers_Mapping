@@ -310,3 +310,38 @@ def ai_retry_max_delay_seconds() -> float:
         return max(0.0, float(os.getenv('AI_RETRY_MAX_DELAY_SECONDS', '600')))
     except ValueError:
         return 600.0
+
+
+# ---------------------------------------------------------------------------
+# Limits for POST /upload (user story 292). Defaults: 50 files, 25 MiB per file (same as
+# SFTP_RUNTIME_MAX_FILE_SIZE_BYTES of the Runtime) and 45 MiB per upload, below the 50 MB that
+# the frontend proxy and the ingress let through (client_max_body_size / proxy-body-size).
+# ---------------------------------------------------------------------------
+def upload_max_files() -> int:
+    """Maximum number of files in one upload (UPLOAD_MAX_FILES, default 50)."""
+    return _int_env('UPLOAD_MAX_FILES', 50, 1)
+
+
+def upload_max_file_bytes() -> int:
+    """Maximum size of one uploaded file in bytes (UPLOAD_MAX_FILE_BYTES, default 25 MiB)."""
+    return _int_env('UPLOAD_MAX_FILE_BYTES', 25 * 1024 * 1024, 1)
+
+
+def upload_max_total_bytes() -> int:
+    """Maximum size of all files of one upload together in bytes (UPLOAD_MAX_TOTAL_BYTES, default 45 MiB)."""
+    return _int_env('UPLOAD_MAX_TOTAL_BYTES', 45 * 1024 * 1024, 1)
+
+
+def upload_allowed_extensions() -> tuple[str, ...]:
+    """File extensions accepted by POST /upload (comma-separated UPLOAD_ALLOWED_EXTENSIONS, default .xml).
+
+    Only XML is processed by the pipeline for now; other formats are added with user story 278.
+    """
+    _load_env()
+    configured = os.getenv('UPLOAD_ALLOWED_EXTENSIONS', '.xml')
+    extensions = []
+    for value in configured.split(','):
+        value = value.strip().lower()
+        if value:
+            extensions.append(value if value.startswith('.') else f'.{value}')
+    return tuple(extensions) or ('.xml',)
