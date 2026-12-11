@@ -77,6 +77,20 @@ class ArgoCdConfigTests(unittest.TestCase):
                 self.assertIn("http://kube-prometheus-stack-prometheus.monitoring.svc:9090", scaled)
                 self.assertNotIn(".svc.cluster.local", scaled)
 
+    def test_monitoring_operator_netpol_and_skip_addons_wiring(self):
+        netpol = (ROOT / "Kubernetes/cluster-addons/monitoring/network-policies.yaml").read_text(encoding="utf-8")
+        self.assertIn("app: k8s-mon-operator", netpol)
+        self.assertNotIn("app: kube-prometheus-stack-operator", netpol)
+
+        infra = (ROOT / ".github/workflows/infra-pipeline.yml").read_text(encoding="utf-8")
+        self.assertIn("skip_addons:", infra)
+        self.assertIn("inputs.skip_addons", infra)
+
+        deploy = (ROOT / ".github/workflows/kubernetes-deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("steps.addons.outputs.run == 'true'", deploy)
+        self.assertIn(":(top)Kubernetes/cluster-addons", deploy)
+        self.assertNotIn('git diff --name-only "${EVENT_BEFORE}" "${GITHUB_SHA}" | grep -qE', deploy)
+
     def test_service_accounts_use_public_ghcr_pulls(self):
         manifests = [
             "Kubernetes/base/preparation/frontend.yaml",

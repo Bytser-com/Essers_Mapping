@@ -73,6 +73,10 @@ on:
         type: choice
         options: [apply, validate, restart]
         default: apply
+      skip_addons:
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, KEDA, metrics-server, Argo CD)"
+        type: boolean
+        default: false
 
 # PR checks use their own group; only deployments hold the shared cluster-write lock.
 concurrency:
@@ -127,4 +131,5 @@ jobs:
     uses: ./.github/workflows/kubernetes-deploy.yml
     with:
       mode: ${{ (github.event_name == 'pull_request' && 'validate') || (inputs.kubernetes_mode) || 'apply' }}
+      skip_addons: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_addons || false }}
     secrets: inherit
