@@ -19,6 +19,12 @@ type TreeLevel = {
 }
 
 const VERSION_CONTROL_PATH = '/version-control'
+// Tree in the sidebar: the first line starts below the Version Control icon. Each next level starts
+// on the arrow line of the level above it, so all arrows form one connected path.
+const TREE_FIRST_LINE_X = 18
+const TREE_INDENT = 12
+const TREE_LINE_WIDTH = 18
+const TREE_TEXT_OFFSET = 26
 const PACKAGE_VERSIONS_PATTERN = '/package-versions/:company/:packageType'
 const PACKAGE_VERSION_DETAIL_PATTERN = '/package-versions/:company/:packageType/:version'
 
@@ -129,16 +135,37 @@ function Sidebar() {
                 <ul aria-label="Huidige locatie in Version Control" className="m-0 flex list-none flex-col gap-[2px] p-0">
                   {tree.map((level, index) => {
                     const isCurrent = index === currentLevel
+                    // A line down from the level above (its arrow line, or the Version Control item), then an arrow to the right
+                    const lineX = TREE_FIRST_LINE_X + index * TREE_INDENT
+                    const lineTop = index === 0 ? '-2px' : 'calc(-50% - 2px)'
+                    const lineHeight = index === 0 ? 'calc(50% + 2px)' : 'calc(100% + 2px)'
+                    const lineColor = isCurrent ? 'border-white' : 'border-white/45'
                     return (
-                      <li key={level.to} style={{ paddingLeft: `${20 + index * 14}px` }}>
+                      <li key={level.to} className="relative" style={{ paddingLeft: `${lineX + TREE_TEXT_OFFSET}px` }}>
+                        <span
+                          aria-hidden="true"
+                          data-testid="tree-connector"
+                          className={`pointer-events-none absolute rounded-bl-[5px] border-b-2 border-l-2 ${lineColor}`}
+                          style={{ left: `${lineX}px`, top: lineTop, height: lineHeight, width: `${TREE_LINE_WIDTH}px` }}
+                        />
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 6 10"
+                          width={6}
+                          height={10}
+                          className={`pointer-events-none absolute top-1/2 -translate-y-1/2 ${isCurrent ? 'text-white' : 'text-white/45'}`}
+                          style={{ left: `${lineX + TREE_LINE_WIDTH - 2}px` }}
+                        >
+                          <path d="M1 1l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
                         <Link
                           to={level.to}
                           aria-current={isCurrent ? 'page' : undefined}
                           title={level.label}
-                          className={`flex items-center gap-2 truncate rounded-md border-l-2 px-[10px] py-[6px] text-[13px] ${
+                          className={`flex items-center truncate rounded-md px-[8px] py-[6px] text-[13px] ${
                             isCurrent
-                              ? 'border-white bg-white/[0.12] font-semibold text-white'
-                              : 'border-white/30 font-medium text-white/75 hover:bg-white/10 hover:text-white'
+                              ? 'bg-white/[0.12] font-semibold text-white'
+                              : 'font-medium text-white/75 hover:bg-white/10 hover:text-white'
                           }`}
                         >
                           <span className="truncate">{level.label}</span>
