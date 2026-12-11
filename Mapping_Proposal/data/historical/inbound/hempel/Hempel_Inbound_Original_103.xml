@@ -1,0 +1,92 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000103</AccountNumber>
+    <JournalID>051715</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Adam Martin | Martin Services</AccountName>
+    <OrderAccount>ORD000103</OrderAccount>
+    <InvoiceAccount>INV000103</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Adam Martin</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Molenweg 13, Gebouw L</AccountStreet>
+    <AccountZip>54216</AccountZip>
+    <AccountCity>Bologna</AccountCity>
+    <AccountCountry>IT</AccountCountry>
+    <DeliveryDate>2027-03-05T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2027-03-05T17:11:00</PublishedByAX>
+    <JournalDescription>Inbound 051715 - 2 lines</JournalDescription>
+    <PurchaserName>Adam Martin</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>QC637319</ItemID>
+    <TransDate>2027-03-05T00:00:00</TransDate>
+    <Qty>184.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>822858</InventTransRefId>
+    <InventTransId>27183556</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-03-13T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#97EDE623B23F4A69</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>86983926</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B1030018779</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Robuust Ventiel Kit</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-12-19T00:00:00</ProdDate>
+    <BatchExpiryDate>2030-03-02T00:00:00</BatchExpiryDate>
+  </Line>
+  <Line>
+    <ItemID>BD965006</ItemID>
+    <TransDate>2027-03-05T00:00:00</TransDate>
+    <Qty>356.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>746631</InventTransRefId>
+    <InventTransId>16824132</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>2.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-03-13T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#16BD2DF5227F3F1D</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>95994429</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B1030029338</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Snel Lader X2</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-12-31T00:00:00</ProdDate>
+    <BatchExpiryDate>2029-02-12T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>

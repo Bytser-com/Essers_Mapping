@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<Root>
+	<MessageType>Inbound Delivery</MessageType>
+	<DocHeader>
+		<InboundNumber>PO2605102_03</InboundNumber>
+		<DeliveryType>LF</DeliveryType>
+		<DocumentNumber>PO2605102_03</DocumentNumber>
+		<DeliveryDate>14/06/2027</DeliveryDate>
+	</DocHeader>
+	<DocLine>
+		<OrderLine>1</OrderLine>
+		<Product>JT790668</Product>
+		<Quantity>66</Quantity>
+		<UOM>PAL</UOM>
+		<Status>0</Status>
+		<PalletID />
+		<Batch>B270610201</Batch>
+		<ExpiryDate>23/03/2029</ExpiryDate>
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>3</Pallets>
+	</DocLine>
+	<DocLine>
+		<OrderLine>2</OrderLine>
+		<Product>MV783354</Product>
+		<Quantity>40</Quantity>
+		<UOM>CONT</UOM>
+		<Status>0</Status>
+		<PalletID />
+		<Batch />
+		<ExpiryDate />
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>4</Pallets>
+	</DocLine>
+	<DocLine>
+		<OrderLine>3</OrderLine>
+		<Product>NO330349</Product>
+		<Quantity>47</Quantity>
+		<UOM>CAN</UOM>
+		<Status>0</Status>
+		<PalletID />
+		<Batch>B270610203</Batch>
+		<ExpiryDate>19/08/2028</ExpiryDate>
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>3</Pallets>
+	</DocLine>
+	<DocLine>
+		<OrderLine>4</OrderLine>
+		<Product>XE911016</Product>
+		<Quantity>109</Quantity>
+		<UOM>DRUM</UOM>
+		<Status>1</Status>
+		<PalletID />
+		<Batch />
+		<ExpiryDate />
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>4</Pallets>
+	</DocLine>
+	<DocLine>
+		<OrderLine>5</OrderLine>
+		<Product>QC637319</Product>
+		<Quantity>249</Quantity>
+		<UOM>BOX</UOM>
+		<Status>1</Status>
+		<PalletID />
+		<Batch />
+		<ExpiryDate>18/03/2028</ExpiryDate>
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>1</Pallets>
+	</DocLine>
+	<DocLine>
+		<OrderLine>6</OrderLine>
+		<Product>TV691955</Product>
+		<Quantity>214</Quantity>
+		<UOM>CAN</UOM>
+		<Status>0</Status>
+		<PalletID />
+		<Batch />
+		<ExpiryDate />
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>3</Pallets>
+	</DocLine>
+	<DocLine>
+		<OrderLine>7</OrderLine>
+		<Product>BD064650</Product>
+		<Quantity>212</Quantity>
+		<UOM>DRUM</UOM>
+		<Status>1</Status>
+		<PalletID />
+		<Batch />
+		<ExpiryDate />
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>2</Pallets>
+	</DocLine>
+	<DocLine>
+		<OrderLine>8</OrderLine>
+		<Product>UL312740</Product>
+		<Quantity>83</Quantity>
+		<UOM>PCS</UOM>
+		<Status>0</Status>
+		<PalletID />
+		<Batch />
+		<ExpiryDate />
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>1</Pallets>
+	</DocLine>
+	<DocLine>
+		<OrderLine>9</OrderLine>
+		<Product>OP206335</Product>
+		<Quantity>244</Quantity>
+		<UOM>CAN</UOM>
+		<Status>1</Status>
+		<PalletID />
+		<Batch />
+		<ExpiryDate />
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>1</Pallets>
+	</DocLine>
+</Root>

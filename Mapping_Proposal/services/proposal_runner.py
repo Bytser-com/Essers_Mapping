@@ -98,7 +98,7 @@ def generate_proposal(
     try:
         if not any(Path(source_dir).glob('*.xml')):
             raise InputDataError(f'No customer XML files in {source_dir}.')
-        result = run(replace(settings, source_dir=Path(source_dir)))
+        result = run(replace(settings, source_dir=Path(source_dir), proposal_type=ref.proposal_type))
         store.save_file(ref, result.workbook_path, workbook_name(ref.customer, ref.version))
     except BaseException as error:
         elapsed = time.monotonic() - started

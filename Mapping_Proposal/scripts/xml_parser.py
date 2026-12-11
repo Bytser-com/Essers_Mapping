@@ -66,7 +66,10 @@ def parse_xml_files(xml_files: list[Path]) -> list[dict]:
     ]
 
 
-PAIR_PATTERN = re.compile(r'^(?P<stem>.+)_(?P<role>original|converted)\.xml$', re.IGNORECASE)
+PAIR_PATTERN = re.compile(
+    r'^(?P<stem>.+?)_(?P<role>original|converted)(?:_(?P<number>\d+))?\.xml$',
+    re.IGNORECASE,
+)
 
 
 def _discover_company_pairs(company_dir: Path) -> list[dict]:
@@ -79,6 +82,9 @@ def _discover_company_pairs(company_dir: Path) -> list[dict]:
             raise ValueError(f'Cannot classify historical XML filename: {file}')
 
         stem = match.group('stem')
+
+        if match.group('number'):
+            stem = f"{stem}_{match.group('number')}"
         role = match.group('role').lower()
         record = grouped.setdefault(stem.casefold(), {'stem': stem})
 

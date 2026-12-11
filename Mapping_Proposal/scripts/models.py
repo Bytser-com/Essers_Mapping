@@ -18,8 +18,19 @@ class MappingSettings:
     model: str = ''                 # optional override of configured AI model
     provider: str = ''              # optional override of AI_PROVIDER
     source_dir: Path | None = None  # folder with the new customer's XML (default: data/source)
+    proposal_type: str = 'inbound'  # historical direction used for this proposal
+
+    @property
+    def history_direction(self) -> str:
+        value = self.proposal_type.strip().lower()
+        if value == 'inbound' or value.startswith(('inbound-', 'inboud-')) or value == 'inboud':
+            return 'inbound'
+        if value == 'outbound' or value.startswith('outbound-'):
+            return 'outbound'
+        raise ValueError(f'Unsupported proposal type: {self.proposal_type!r}')
 
     def validate(self) -> None:
+        _ = self.history_direction
         # Same rule as the original main.py: counts may be 0 where that has a
         # meaning ("no history" / "all targets"), all other numbers must be >= 1.
         if (self.history_pairs < 0 or self.source_samples < 1 or self.max_source_chars < 1

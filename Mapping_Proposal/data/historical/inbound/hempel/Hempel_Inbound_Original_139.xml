@@ -1,0 +1,92 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000139</AccountNumber>
+    <JournalID>051751</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Sofia Claes | Claes Supply</AccountName>
+    <OrderAccount>ORD000139</OrderAccount>
+    <InvoiceAccount>INV000139</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Sofia Claes</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Marktplein 225, Afdeling 12</AccountStreet>
+    <AccountZip>93689</AccountZip>
+    <AccountCity>Barcelona</AccountCity>
+    <AccountCountry>ES</AccountCountry>
+    <DeliveryDate>2027-04-10T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2027-04-10T17:23:00</PublishedByAX>
+    <JournalDescription>Inbound 051751 - 2 lines</JournalDescription>
+    <PurchaserName>Sofia Claes</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>XB230784</ItemID>
+    <TransDate>2027-04-10T00:00:00</TransDate>
+    <Qty>140.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>599515</InventTransRefId>
+    <InventTransId>58372434</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-04-14T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#2A0AB547829009D1</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>37146238</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B1390017393</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Ergonomisch Adapter X2</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2027-01-16T00:00:00</ProdDate>
+    <BatchExpiryDate>2030-01-12T00:00:00</BatchExpiryDate>
+  </Line>
+  <Line>
+    <ItemID>PB426900</ItemID>
+    <TransDate>2027-04-10T00:00:00</TransDate>
+    <Qty>157.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>439084</InventTransRefId>
+    <InventTransId>34171027</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>2.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-04-14T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#C832BEF3E27048EE</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>69255982</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B1390021725</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Snel Connector Max</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-12-13T00:00:00</ProdDate>
+    <BatchExpiryDate>2028-07-05T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>
