@@ -21,7 +21,7 @@ flowchart TD
 
     subgraph StorageZone ["Storage Zone (SFTPGo)"]
         SharedSFTP["Shared SFTP (sftp-shared)<br/>Port 2222 (Web: 8081)<br/><code>/Proposals/... &amp; /Packages/...</code>"]
-        RuntimeSFTP["Runtime SFTP (sftp-runtime)<br/>Port 2223 (Web: 8082)<br/><code>/Clients/...</code>"]
+        RuntimeSFTP["Runtime SFTP (sftp-runtime)<br/>Port 2223 (Web: 8082)<br/><code>/incoming, /processing, /processed, /error</code>"]
     end
 
     subgraph RuntimeZone ["Runtime Stage"]

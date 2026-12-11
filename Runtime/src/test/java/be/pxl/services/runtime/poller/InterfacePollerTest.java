@@ -59,7 +59,8 @@ class InterfacePollerTest {
 
     private static final String CUSTOMER = "nouryon";
     private static final String MESSAGE_TYPE = "outbound";
-    private static final String BASE_DIR = "/Clients/nouryon/outbound";
+    private static final String INCOMING_DIR = "/incoming/nouryon/outbound";
+    private static final String PROCESSING_DIR = "/processing/nouryon/outbound";
     private static final String INSTANCE_ID = "pod-test-1";
     private static final byte[] SAMPLE_XML = "<order/>".getBytes(StandardCharsets.UTF_8);
 
@@ -564,13 +565,13 @@ class InterfacePollerTest {
 
     private IncomingInterface incomingFile(String name) {
         return new IncomingInterface(
-                CUSTOMER, MESSAGE_TYPE, name, BASE_DIR + "/incoming/" + name, Instant.EPOCH
+                CUSTOMER, MESSAGE_TYPE, name, INCOMING_DIR + "/" + name, Instant.EPOCH
         );
     }
 
     private ClaimedInterface claimedFile(String name) {
         return new ClaimedInterface(
-                CUSTOMER, MESSAGE_TYPE, name, BASE_DIR + "/processing/" + name + ".processing"
+                CUSTOMER, MESSAGE_TYPE, name, PROCESSING_DIR + "/" + name + ".processing"
         );
     }
 

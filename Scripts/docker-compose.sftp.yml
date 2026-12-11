@@ -18,7 +18,7 @@
 # - Runtime Server (sftp-runtime), one folder per stage:
 #     /incoming/<customer>/<type>/<file>.xml    (customer upload)
 #     /processing/<customer>/<type>/            (claimed by the Runtime)
-#     /processed/<customer>/<type>/<name>_<yyyy-MM-dd_HH-mm-ss>.xml  (converted H. Essers XML)
+#     /processed/<customer>/<type>/<name>_<yyyy-MM-dd_HH-mm-ss>_<hash>.xml  (converted H. Essers XML)
 #     /error/<customer>/<type>/<name>_<yyyy-MM-dd_HH-mm-ss>/  (failed file + .error.txt)
 #
 # ------------------------------------------------------------------------------

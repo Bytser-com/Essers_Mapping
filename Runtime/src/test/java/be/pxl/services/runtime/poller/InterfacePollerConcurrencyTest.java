@@ -38,7 +38,8 @@ class InterfacePollerConcurrencyTest {
 
     private static final String CUSTOMER = "nouryon";
     private static final String MESSAGE_TYPE = "outbound";
-    private static final String BASE_DIR = "/Clients/nouryon/outbound";
+    private static final String INCOMING_DIR = "/incoming/nouryon/outbound";
+    private static final String PROCESSING_DIR = "/processing/nouryon/outbound";
 
     @Test
     @DisplayName("Bounded worker pool fills exact concurrency deterministically and skips scans while busy")
@@ -290,7 +291,7 @@ class InterfacePollerConcurrencyTest {
             return incoming.keySet().stream()
                     .sorted()
                     .map(name -> new IncomingInterface(
-                            CUSTOMER, MESSAGE_TYPE, name, BASE_DIR + "/incoming/" + name, Instant.EPOCH))
+                            CUSTOMER, MESSAGE_TYPE, name, INCOMING_DIR + "/" + name, Instant.EPOCH))
                     .toList();
         }
 
@@ -300,7 +301,7 @@ class InterfacePollerConcurrencyTest {
             if (payload == null) {
                 return Optional.empty();
             }
-            String claimedPath = BASE_DIR + "/processing/" + candidate.filename() + "." + instanceId + ".processing";
+            String claimedPath = PROCESSING_DIR + "/" + candidate.filename() + "." + instanceId + ".processing";
             processing.put(claimedPath, payload);
             notifyProgress();
             return Optional.of(new ClaimedInterface(
