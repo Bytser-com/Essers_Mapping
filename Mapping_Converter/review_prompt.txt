@@ -69,13 +69,23 @@ Return ACCEPTED when the mappings appear internally consistent,
 including cases where unusual mappings have reasonable explanations.
 
 For REJECTED:
-- Explain the actual contradiction.
-- Include the Excel row numbers involved.
-- Mention the relevant target field and conflicting values.
-- Give at most five concise findings.
+- Give one finding per contradiction, at most ten.
+- In each finding:
+  - field: the complete target field involved.
+  - problem: one short sentence with the Excel row numbers and the
+    conflicting values. Do not repeat the target field.
+  - solution: one short sentence with one concrete change in the
+    workbook (which row, which column, which value).
+- In the summary, say in one short sentence why the workbook is
+  rejected, without listing the findings again.
+
+Write the summary, problem and solution in Dutch, so the analyst can
+read them in the application. Keep field names, paths and values
+exactly as they appear in the workbook.
 
 For ACCEPTED:
-- Briefly explain why the workbook is acceptable.
+- Briefly explain why the workbook is acceptable, in Dutch.
+- Return an empty findings list.
 - Do not claim to have verified business correctness.
 - Do not invent checks that you did not perform.
 
