@@ -1,0 +1,96 @@
+"""Checks of services/upload_files.py and the upload settings (user story 292)."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from scripts import config
+from services import upload_files
+from services.upload_files import UploadLimits, UploadRejected, checked_file_names, save_uploaded_files
+
+XML_ONLY = UploadLimits(max_files=5, max_file_bytes=1024, max_total_bytes=4096, allowed_extensions=('.xml',))
+
+
+class FakeUpload:
+    """Stands in for FastAPI's UploadFile and remembers how much was asked per read."""
+
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+        self.position = 0
+        self.read_sizes: list[int] = []
+
+    async def read(self, size: int = -1) -> bytes:
+        self.read_sizes.append(size)
+        if size < 0:
+            size = len(self.content) - self.position
+        chunk = self.content[self.position:self.position + size]
+        self.position += len(chunk)
+        return chunk
+
+
+def test_files_are_read_in_chunks_and_never_at_once(tmp_path):
+    content = b'<root>' + b'x' * (3 * upload_files.CHUNK_BYTES) + b'</root>'
+    file = FakeUpload(content)
+    limits = UploadLimits(5, len(content), len(content), ('.xml',))
+
+    asyncio.run(save_uploaded_files([file], ['big.xml'], tmp_path / 'upload', limits))
+
+    assert (tmp_path / 'upload' / 'big.xml').read_bytes() == content
+    assert set(file.read_sizes) == {upload_files.CHUNK_BYTES}
+    assert len(file.read_sizes) >= 4
+
+
+def test_reading_stops_as_soon_as_a_file_is_too_large(tmp_path):
+    file = FakeUpload(b'<r>' + b'x' * (10 * upload_files.CHUNK_BYTES) + b'</r>')
+    limits = UploadLimits(5, upload_files.CHUNK_BYTES, 100 * upload_files.CHUNK_BYTES, ('.xml',))
+
+    with pytest.raises(UploadRejected) as rejected:
+        asyncio.run(save_uploaded_files([file], ['big.xml'], tmp_path / 'upload', limits))
+
+    assert rejected.value.status_code == 413
+    assert len(file.read_sizes) == 2
+
+
+def test_only_the_last_part_of_a_name_is_kept():
+    assert checked_file_names(['../a.xml', 'dir\\b.xml', 'C:\\data\\c.xml'], XML_ONLY) == ['a.xml', 'b.xml', 'c.xml']
+
+
+def test_no_files_gives_a_clear_message():
+    with pytest.raises(UploadRejected, match='kies eerst een XML-bestand'):
+        checked_file_names([], XML_ONLY)
+
+
+@pytest.mark.parametrize('name', ['', None, 'nul.xml', 'LPT1.xml', 'tab\t.xml'])
+def test_empty_reserved_and_control_character_names_are_invalid(name):
+    with pytest.raises(UploadRejected, match='is ongeldig'):
+        checked_file_names([name], XML_ONLY)
+
+
+def test_other_file_types_can_be_allowed_later_without_changing_the_checks():
+    limits = UploadLimits(5, 1024, 4096, ('.xml', '.json', '.edi'))
+
+    assert checked_file_names(['a.xml', 'b.json', 'c.EDI'], limits) == ['a.xml', 'b.json', 'c.EDI']
+    with pytest.raises(UploadRejected, match='geen XML/JSON/EDI-bestand'):
+        checked_file_names(['d.pdf'], limits)
+
+
+def test_limits_come_from_the_environment(monkeypatch):
+    monkeypatch.setenv('UPLOAD_MAX_FILES', '7')
+    monkeypatch.setenv('UPLOAD_MAX_FILE_BYTES', '1000')
+    monkeypatch.setenv('UPLOAD_MAX_TOTAL_BYTES', '5000')
+    monkeypatch.setenv('UPLOAD_ALLOWED_EXTENSIONS', 'XML, .json ,')
+
+    assert UploadLimits.from_config() == UploadLimits(7, 1000, 5000, ('.xml', '.json'))
+
+
+def test_invalid_or_missing_settings_fall_back_to_the_defaults(monkeypatch):
+    monkeypatch.setenv('UPLOAD_MAX_FILES', 'many')
+    monkeypatch.delenv('UPLOAD_MAX_FILE_BYTES', raising=False)
+    monkeypatch.delenv('UPLOAD_MAX_TOTAL_BYTES', raising=False)
+    monkeypatch.setenv('UPLOAD_ALLOWED_EXTENSIONS', ' , ')
+
+    assert config.upload_max_files() == 50
+    assert config.upload_max_file_bytes() == 25 * 1024 * 1024
+    assert config.upload_max_total_bytes() == 45 * 1024 * 1024
+    assert config.upload_allowed_extensions() == ('.xml',)
