@@ -17,18 +17,13 @@
             "enum": [
               "DIRECT",
               "FIXED",
-              "DEFAULT_IF_EMPTY",
-              "DERIVED",
-              "CONDITIONAL",
-              "LOOKUP",
-              "LOOP",
-              "FORMAT_DATE",
-              "REVIEW_REQUIRED",
-              "NOT_MAPPED"
+              "BLANK"
             ]
           },
           "confidence": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
           },
           "requires_review": {
             "type": "boolean"
@@ -39,14 +34,12 @@
           "reason": {
             "type": "string"
           },
-          "evidence": {
-            "type": "string"
-          },
           "fixed_value": {
             "type": "string"
           },
           "transformation": {
-            "type": "string"
+            "type": "string",
+            "description": "Empty for DIRECT/BLANK. For FIXED, typed FIXED(value,type) expression only."
           },
           "condition": {
             "type": "string"
@@ -55,18 +48,11 @@
             "type": "string"
           },
           "loop": {
-            "type": "string"
+            "type": "string",
+            "description": "Empty, or JSON string with source_segment_path and target_segment_path for one structurally verified repeating segment correspondence; not executable code."
           },
           "review_question": {
             "type": "string"
-          },
-          "risk_category": {
-            "type": "string",
-            "enum": [
-              "LOW",
-              "MEDIUM",
-              "HIGH"
-            ]
           }
         },
         "required": [
@@ -77,19 +63,19 @@
           "requires_review",
           "review_priority",
           "reason",
-          "evidence",
           "fixed_value",
           "transformation",
           "condition",
           "lookup",
           "loop",
-          "review_question",
-          "risk_category"
-        ]
+          "review_question"
+        ],
+        "additionalProperties": false
       }
     }
   },
   "required": [
     "mappings"
-  ]
+  ],
+  "additionalProperties": false
 }

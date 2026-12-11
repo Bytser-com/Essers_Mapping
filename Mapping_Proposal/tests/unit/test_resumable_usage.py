@@ -74,19 +74,18 @@ class UsageTrackingTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertIn('execution_input_tokens', rows[1])
 
-    def test_risk_severity_normalization_and_unknown_category_review(self):
+    def test_legacy_risk_metadata_is_not_part_of_v8_mapping(self):
         source = [{'path': '/Source/A'}]
         target = [{'path': '/Target/B'}]
-        def proposal(risk):
-            return {'source_path':'/Source/A','target_path':'/Target/B',
-                    'rule_type':'DIRECT','risk_category':risk,'confidence':80,
-                    'requires_review':False, 'review_priority':'LOW'}
-        for risk, expected, review in [('Low','LOW',False), ('NONE','LOW',False),
-                                      ('DATA_INTEGRITY','HIGH',True)]:
-            accepted, _, issues = validate_mappings([proposal(risk)], source, target)
-            self.assertEqual(accepted[0]['risk_category'], expected)
-            self.assertEqual(bool(accepted[0]['requires_review']), review)
-            self.assertEqual(bool(issues), review)
+        proposal = {'source_path': '/Source/A', 'target_path': '/Target/B',
+                    'rule_type': 'DIRECT', 'risk_category': 'HIGH',
+                    'evidence': 'Old metadata', 'confidence': 80,
+                    'requires_review': False, 'review_priority': 'LOW'}
+        accepted, rejected, issues = validate_mappings([proposal], source, target)
+        self.assertFalse(rejected)
+        self.assertFalse(issues)
+        self.assertNotIn('risk_category', accepted[0])
+        self.assertNotIn('evidence', accepted[0])
 
 
 if __name__ == '__main__':

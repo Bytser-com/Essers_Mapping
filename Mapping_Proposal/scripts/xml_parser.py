@@ -45,6 +45,7 @@ def parse_xml_files(xml_files: list[Path]) -> list[dict]:
     """Return the full field inventory for exactly the specified XML files."""
     found = defaultdict(lambda: {'count': 0, 'files': set(), 'examples': []})
 
+    repeated_by_file: dict[Path, set[str]] = {}
     for file in sorted(Path(p) for p in xml_files):
         try:
             root = SafeET.parse(file).getroot()
@@ -52,7 +53,20 @@ def parse_xml_files(xml_files: list[Path]) -> list[dict]:
             raise ValueError(f'Invalid XML file {file}: {error}') from error
 
         _visit_xml_node(root, '', file, found)
+        # Repetition must be measured WITHIN one XML file. Counting the same
+        # element across many independent customer files is not a loop.
+        occurrences = defaultdict(int)
 
+        def count_segments(node: ET.Element, parent: str = '') -> None:
+            path = f'{parent}/{_local(node.tag)}'
+            occurrences[path] += 1
+            for child in node:
+                count_segments(child, path)
+
+        count_segments(root)
+        repeated_by_file[file] = {path for path, count in occurrences.items() if count > 1}
+
+    repeated = set().union(*repeated_by_file.values()) if repeated_by_file else set()
     return [
         {
             'path': path,
@@ -61,6 +75,10 @@ def parse_xml_files(xml_files: list[Path]) -> list[dict]:
             'count': info['count'],
             'files': sorted(info['files']),
             'examples': info['examples'],
+            'repeating_ancestors': sorted(
+                ancestor for ancestor in repeated
+                if path.startswith(ancestor + '/')
+            ),
         }
         for (path, kind), info in sorted(found.items())
     ]

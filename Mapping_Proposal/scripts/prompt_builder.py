@@ -24,12 +24,14 @@ def build_mapping_contents(
         {
             'path': f['path'], 'kind': f['kind'], 'count': f['count'],
             'files_count': len(f.get('files', [])), 'examples': f.get('examples', []),
+            'repeating_ancestors': f.get('repeating_ancestors', []),
         }
         for f in source_fields
     ]
     target_index = [
         {'path': f['path'], 'kind': f.get('kind', 'element'),
-         'examples': f.get('examples', [])}
+         'examples': f.get('examples', []),
+         'repeating_ancestors': f.get('repeating_ancestors', [])}
         for f in target_fields
     ]
     context = {
@@ -59,6 +61,8 @@ def build_mapping_contents(
     chunks.append(
         '\n\nFINAL REQUEST: Return precisely one proposal per requested target_path. '
         'Use only valid new-customer source paths; historical source paths are not valid. '
-        'Do not omit uncertain targets. Produce ONLY the structured JSON response.'
+        'Do not omit uncertain targets. Generate DIRECT, FIXED or BLANK only. '
+        'Put loop context only in the structured loop string, not executable logic. '
+        'Produce ONLY the structured JSON response.'
     )
     return '\n'.join(chunks)

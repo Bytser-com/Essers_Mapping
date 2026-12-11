@@ -146,8 +146,12 @@ def test_fc2_excel_proposal_is_saved_in_the_proposals_folder_of_that_customer(in
     sheet = load_workbook(excel)['Mapping Proposal']
     headers = [cell.value for cell in sheet[2]]
     first_row = dict(zip(headers, (cell.value for cell in sheet[3])))
-    assert first_row['Source full path'] == '/OutboundOrder/Head/OrderNumber'  # from order_ostavel.xml
+    # v8 stores the source path in three separate columns.
+    assert first_row['Source parent path'] == '/OutboundOrder'
+    assert first_row['Source segment name'] == 'Head'
+    assert first_row['Source field name'] == 'OrderNumber'
     assert first_row['Proposed rule type'] == 'DIRECT'
+    assert first_row['Transformation logic'] in ('', None)
     # Only the Excel goes to SFTP, only in the folder of this customer; the XML stays off SFTP.
     on_sftp = [p.relative_to(sftp.root).as_posix() for p in sftp.root.rglob('*') if p.is_file()]
     assert sorted(on_sftp) == ['ostavel/v1/inbound/MProposal-Ostavel_V1.xlsx', 'ostavel/v1/inbound/proposal.json']

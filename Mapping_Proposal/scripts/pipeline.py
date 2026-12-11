@@ -120,7 +120,7 @@ def unresolved(target: str) -> dict:
     """Clearly labelled placeholder when AI omits a target."""
     return {
         'source_path': '', 'target_path': target,
-        'rule_type': 'REVIEW_REQUIRED', 'confidence': 0,
+        'rule_type': 'BLANK', 'confidence': 0,
         'requires_review': True, 'review_priority': 'High',
         'reason': 'AI did not produce a valid mapping proposal for this target.',
         'evidence': '', 'fixed_value': '', 'transformation': '',
