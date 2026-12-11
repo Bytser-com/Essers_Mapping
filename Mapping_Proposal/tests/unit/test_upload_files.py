@@ -30,6 +30,7 @@ class FakeUpload:
 
 
 def test_files_are_read_in_chunks_and_never_at_once(tmp_path):
+    """TC-292-04: files are read in chunks, never at once."""
     content = b'<root>' + b'x' * (3 * upload_files.CHUNK_BYTES) + b'</root>'
     file = FakeUpload(content)
     limits = UploadLimits(5, len(content), len(content), ('.xml',))
@@ -42,6 +43,7 @@ def test_files_are_read_in_chunks_and_never_at_once(tmp_path):
 
 
 def test_reading_stops_as_soon_as_a_file_is_too_large(tmp_path):
+    """TC-292-04: reading stops as soon as a file is too large."""
     file = FakeUpload(b'<r>' + b'x' * (10 * upload_files.CHUNK_BYTES) + b'</r>')
     limits = UploadLimits(5, upload_files.CHUNK_BYTES, 100 * upload_files.CHUNK_BYTES, ('.xml',))
 
@@ -53,21 +55,25 @@ def test_reading_stops_as_soon_as_a_file_is_too_large(tmp_path):
 
 
 def test_only_the_last_part_of_a_name_is_kept():
+    """TC-292-03: only the last part of a name is kept."""
     assert checked_file_names(['../a.xml', 'dir\\b.xml', 'C:\\data\\c.xml'], XML_ONLY) == ['a.xml', 'b.xml', 'c.xml']
 
 
 def test_no_files_gives_a_clear_message():
+    """TC-292-05: no files gives a clear message."""
     with pytest.raises(UploadRejected, match='kies eerst een XML-bestand'):
         checked_file_names([], XML_ONLY)
 
 
 @pytest.mark.parametrize('name', ['', None, 'nul.xml', 'LPT1.xml', 'tab\t.xml'])
 def test_empty_reserved_and_control_character_names_are_invalid(name):
+    """TC-292-03: empty, reserved and control character names are invalid."""
     with pytest.raises(UploadRejected, match='is ongeldig'):
         checked_file_names([name], XML_ONLY)
 
 
 def test_several_file_types_give_one_clear_message():
+    """TC-292-01: XML, JSON and EDI are accepted, others refused."""
     limits = UploadLimits(5, 1024, 4096, ('.xml', '.json', '.edi'))
 
     assert checked_file_names(['a.xml', 'b.json', 'c.EDI'], limits) == ['a.xml', 'b.json', 'c.EDI']
@@ -76,17 +82,20 @@ def test_several_file_types_give_one_clear_message():
 
 
 def test_xml_json_and_edi_are_allowed_by_default(monkeypatch):
+    """TC-292-02: XML, JSON and EDI are allowed by default."""
     monkeypatch.delenv('UPLOAD_ALLOWED_EXTENSIONS', raising=False)
 
     assert config.upload_allowed_extensions() == ('.xml', '.json', '.edi')
 
 
 def test_a_single_allowed_type_gives_a_short_message():
+    """TC-292-05: one allowed type gives a short message."""
     with pytest.raises(UploadRejected, match='^Upload mislukt: dit is geen XML-bestand.$'):
         checked_file_names(['a.json'], XML_ONLY)
 
 
 def test_limits_come_from_the_environment(monkeypatch):
+    """TC-292-02: the limits come from the settings."""
     monkeypatch.setenv('UPLOAD_MAX_FILES', '7')
     monkeypatch.setenv('UPLOAD_MAX_FILE_BYTES', '1000')
     monkeypatch.setenv('UPLOAD_MAX_TOTAL_BYTES', '5000')
@@ -96,6 +105,7 @@ def test_limits_come_from_the_environment(monkeypatch):
 
 
 def test_invalid_or_missing_settings_fall_back_to_the_defaults(monkeypatch):
+    """TC-292-02: invalid or missing settings use the defaults."""
     monkeypatch.setenv('UPLOAD_MAX_FILES', 'many')
     monkeypatch.delenv('UPLOAD_MAX_FILE_BYTES', raising=False)
     monkeypatch.delenv('UPLOAD_MAX_TOTAL_BYTES', raising=False)

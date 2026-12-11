@@ -47,6 +47,7 @@ def assert_nothing_stored(incoming, store):
 
 
 def test_a_correct_upload_within_the_limits_is_accepted(client, incoming, store, monkeypatch):
+    """TC-292-02: an upload within the limits is accepted."""
     monkeypatch.setenv('UPLOAD_MAX_FILES', '2')
     monkeypatch.setenv('UPLOAD_MAX_FILE_BYTES', '100')
 
@@ -60,6 +61,7 @@ def test_a_correct_upload_within_the_limits_is_accepted(client, incoming, store,
 
 
 def test_more_files_than_allowed_are_refused(client, incoming, store, monkeypatch):
+    """TC-292-02: more files than allowed are refused."""
     monkeypatch.setenv('UPLOAD_MAX_FILES', '2')
 
     response = upload(client, xml('a.xml'), xml('b.xml'), xml('c.xml'))
@@ -70,6 +72,7 @@ def test_more_files_than_allowed_are_refused(client, incoming, store, monkeypatc
 
 
 def test_a_file_larger_than_allowed_is_refused(client, incoming, store, monkeypatch):
+    """TC-292-02: a file larger than allowed is refused with 413."""
     monkeypatch.setenv('UPLOAD_MAX_FILE_BYTES', '20')
 
     response = upload(client, xml('small.xml', b'<a />'), xml('big.xml', b'<root>' + b'x' * 50 + b'</root>'))
@@ -80,6 +83,7 @@ def test_a_file_larger_than_allowed_is_refused(client, incoming, store, monkeypa
 
 
 def test_files_that_are_together_larger_than_allowed_are_refused(client, incoming, store, monkeypatch):
+    """TC-292-02: files that are together too large are refused with 413."""
     monkeypatch.setenv('UPLOAD_MAX_FILE_BYTES', str(1024 * 1024))
     monkeypatch.setenv('UPLOAD_MAX_TOTAL_BYTES', str(1024 * 1024))
     half = b'<root>' + b'x' * (600 * 1024) + b'</root>'
@@ -92,6 +96,7 @@ def test_files_that_are_together_larger_than_allowed_are_refused(client, incomin
 
 
 def test_the_same_file_name_twice_is_refused_also_with_other_case(client, incoming, store):
+    """TC-292-03: the same name twice is refused, also in other case."""
     response = upload(client, xml('Order.xml'), xml('order.XML'))
 
     assert response.status_code == 400
@@ -109,6 +114,7 @@ def test_the_same_file_name_twice_is_refused_also_with_other_case(client, incomi
     'x' * 200 + '.xml',
 ])
 def test_an_invalid_file_name_is_refused(client, incoming, store, name):
+    """TC-292-03: an invalid file name is refused."""
     response = upload(client, xml(name))
 
     assert response.status_code == 400
@@ -117,6 +123,7 @@ def test_an_invalid_file_name_is_refused(client, incoming, store, name):
 
 
 def test_a_path_with_backslashes_cannot_leave_the_upload_folder(client, incoming):
+    """TC-292-03: a path with backslashes stays in the upload folder."""
     response = upload(client, xml('..\\..\\evil.xml'))
 
     assert response.status_code == 201
@@ -126,6 +133,7 @@ def test_a_path_with_backslashes_cannot_leave_the_upload_folder(client, incoming
 
 
 def test_a_file_of_another_type_is_refused(client, incoming, store):
+    """TC-292-01: a file that is not XML, JSON or EDI is refused."""
     response = upload(client, ('files', ('order.pdf', b'%PDF-1.7', 'application/pdf')))
 
     assert response.status_code == 400
@@ -139,6 +147,7 @@ def test_a_file_of_another_type_is_refused(client, incoming, store):
     ('order_x12.EDI', b'ISA*00*          *00*          *ZZ*SENDER         *ZZ*ESSERS         *261211*1200*U*00401*000000001*0*P*>~'),
 ])
 def test_json_and_edi_files_are_accepted(client, incoming, name, content):
+    """TC-292-01: valid JSON, EDIFACT and X12 files are accepted."""
     response = upload(client, ('files', (name, content, 'application/octet-stream')))
 
     assert response.status_code == 201
@@ -152,6 +161,7 @@ def test_json_and_edi_files_are_accepted(client, incoming, name, content):
     ('order.edi', b'UNB\x00\x01binary', 'geen geldig EDI-bestand (EDIFACT of X12)'),
 ])
 def test_json_and_edi_files_with_wrong_content_are_refused(client, incoming, store, name, content, message):
+    """TC-292-01: JSON and EDI files with wrong content are refused."""
     response = upload(client, ('files', (name, content, 'application/octet-stream')))
 
     assert response.status_code == 400
@@ -160,6 +170,7 @@ def test_json_and_edi_files_with_wrong_content_are_refused(client, incoming, sto
 
 
 def test_an_xml_file_that_is_not_well_formed_is_refused(client, incoming, store):
+    """TC-292-01: XML that is not well-formed is refused."""
     response = upload(client, xml('good.xml'), xml('broken.xml', b'<root><open></root>'))
 
     assert response.status_code == 400
@@ -168,6 +179,7 @@ def test_an_xml_file_that_is_not_well_formed_is_refused(client, incoming, store)
 
 
 def test_an_xml_file_with_entities_is_refused(client, incoming, store):
+    """TC-292-01: XML with entities is refused."""
     bomb = b'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;">]><r>&b;</r>'
 
     response = upload(client, xml('bomb.xml', bomb))
@@ -178,6 +190,7 @@ def test_an_xml_file_with_entities_is_refused(client, incoming, store):
 
 
 def test_an_empty_file_is_refused(client, incoming, store):
+    """TC-292-05: an empty file gives a clear message."""
     response = upload(client, xml('empty.xml', b''))
 
     assert response.status_code == 400
@@ -186,6 +199,7 @@ def test_an_empty_file_is_refused(client, incoming, store):
 
 
 def test_a_refused_upload_after_storing_some_files_leaves_nothing_behind(client, incoming, store, monkeypatch):
+    """TC-292-06: a refusal after some stored files leaves nothing behind."""
     monkeypatch.setenv('UPLOAD_MAX_FILE_BYTES', '30')
 
     response = upload(client, xml('first.xml', b'<a>ok</a>'), xml('second.xml', b'<b>ok</b>'),
@@ -196,6 +210,7 @@ def test_a_refused_upload_after_storing_some_files_leaves_nothing_behind(client,
 
 
 def test_an_active_proposal_refusal_also_removes_the_received_files(client, incoming, store):
+    """TC-292-06: an active proposal refusal removes the received files."""
     assert upload(client, xml('order.xml')).status_code == 201
     [first] = list(incoming.iterdir())
 
@@ -207,6 +222,7 @@ def test_an_active_proposal_refusal_also_removes_the_received_files(client, inco
 
 
 def test_a_disk_error_while_receiving_the_files_leaves_nothing_behind(client, incoming, store, monkeypatch):
+    """TC-292-06: a disk error while receiving leaves nothing behind."""
     original = upload_router.save_uploaded_files
 
     async def failing_save(files, names, folder, limits):
