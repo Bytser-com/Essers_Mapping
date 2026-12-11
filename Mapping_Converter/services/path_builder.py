@@ -11,48 +11,55 @@ from __future__ import annotations
 
 import re
 
-_NUMBERED_LINE_RE = re.compile(r'^\s*(\d+)\.\s*(.+?)\s*$')
+_NUMBERED_LINE_RE = re.compile(r'^\s*(\d+)\.\s*(.*)$')
 _PREDICATE_RE = re.compile(
-    r'^([^\[\]]+)\[\s*(@?[^\s=\[\]]+)\s*=\s*(?:\'([^\']*)\'|"([^"]*)"|([^\s\[\]]+))\s*\]$'
+    r"""^([^\[\]]+)\[\s*(@?[^\s=\[\]'"]+)\s*=\s*(?:'([^']*)'|"([^"]*)"|([^\s\[\]'"=]+))\s*\]$"""
 )
 
 
 def validate_xml_path(raw_path: str, label: str = 'XML path') -> str:
     """Validate and normalize an XML element or attribute path."""
-    if not raw_path or not raw_path.strip():
+    trimmed = (raw_path or '').strip()
+    if not trimmed:
         raise ValueError(f'{label} must not be blank')
 
-    trimmed = raw_path.strip()
     without_leading = trimmed[1:] if trimmed.startswith('/') else trimmed
     if not without_leading or without_leading.endswith('/'):
         raise ValueError(f"Invalid {label} '{raw_path}'")
 
     parts = without_leading.split('/')
-    elements: list[str] = []
-    attribute: str | None = None
-
-    for idx, raw_segment in enumerate(parts):
-        segment = raw_segment.strip()
-        is_last = idx == len(parts) - 1
-        if not segment or segment in ('.', '..'):
-            raise ValueError(f"Invalid segment in {label} '{raw_path}'")
-        if segment.startswith('@'):
-            if not is_last or len(segment) == 1:
-                raise ValueError(f"Attribute segment must be non-empty and last in {label} '{raw_path}'")
-            attr_name = _validate_qname(segment[1:], raw_path, label)
-            if attr_name.split(':', 1)[-1] == 'xmlns':
-                raise ValueError(f"Reserved namespace attribute 'xmlns' is not allowed in {label} '{raw_path}'")
-            attribute = attr_name
-        else:
-            elements.append(_validate_element_segment(segment, raw_path, label))
-
+    elements, attribute = _parse_path_segments(parts, raw_path, label)
     if not elements:
         raise ValueError(f"{label} must contain at least one element segment: '{raw_path}'")
 
     normalized = '/' + '/'.join(elements)
-    if attribute is not None:
-        normalized = f'{normalized}/@{attribute}'
-    return normalized
+    return f'{normalized}/@{attribute}' if attribute is not None else normalized
+
+
+def _parse_path_segments(parts: list[str], raw_path: str, label: str) -> tuple[list[str], str | None]:
+    elements: list[str] = []
+    attribute: str | None = None
+    last_idx = len(parts) - 1
+
+    for idx, raw_segment in enumerate(parts):
+        segment = raw_segment.strip()
+        if not segment or segment in ('.', '..'):
+            raise ValueError(f"Invalid segment in {label} '{raw_path}'")
+        if segment.startswith('@'):
+            attribute = _validate_attribute_segment(segment, is_last=(idx == last_idx), full_path=raw_path, label=label)
+        else:
+            elements.append(_validate_element_segment(segment, raw_path, label))
+
+    return elements, attribute
+
+
+def _validate_attribute_segment(segment: str, *, is_last: bool, full_path: str, label: str) -> str:
+    if not is_last or len(segment) == 1:
+        raise ValueError(f"Attribute segment must be non-empty and last in {label} '{full_path}'")
+    attr_name = _validate_qname(segment[1:], full_path, label)
+    if attr_name.split(':', 1)[-1] == 'xmlns':
+        raise ValueError(f"Reserved namespace attribute 'xmlns' is not allowed in {label} '{full_path}'")
+    return attr_name
 
 
 def _validate_element_segment(segment: str, full_path: str, label: str) -> str:
@@ -116,42 +123,31 @@ def extract_paths(
     field: str | None = None,
     label: str = 'path',
 ) -> list[str]:
-    """Extract and validate one or more ordered XML paths from Excel path columns.
+    """Extract and validate one or more ordered XML paths from Excel path columns."""
+    if full and full.strip():
+        return [validate_xml_path(path, label) for path in _parse_cell_lines(full, label)]
 
-    Supports:
-    - Single path built from ``full`` OR ``(parent, segment, field)``.
-    - Numbered multi-line paths (``1. ...``, ``2. ...``) in a single column or split
-      across ``parent``, ``segment`` and ``field`` (a single unnumbered value in one
-      column is broadcast across all numbered entries in the other columns).
-    """
-    if full:
-        raw_paths = _parse_cell_lines(full, label)
-        return [validate_xml_path(path, label) for path in raw_paths]
-
-    components = (parent, segment, field)
-    if not any(components):
-        return []
-
-    parsed_cols = [_parse_cell_lines(value, label) for value in components]
-    max_count = max(len(col) for col in parsed_cols)
+    parsed_cols = [_parse_cell_lines(value, label) for value in (parent, segment, field)]
+    max_count = max((len(col) for col in parsed_cols), default=0)
     if max_count == 0:
         return []
 
-    if max_count == 1:
-        joined = _join_path_parts(
-            parsed_cols[0][0] if parsed_cols[0] else None,
-            parsed_cols[1][0] if parsed_cols[1] else None,
-            parsed_cols[2][0] if parsed_cols[2] else None,
-        )
-        return [validate_xml_path(joined, label)] if joined else []
-
     resolved_cols = _broadcast_columns(parsed_cols, max_count, label)
+    return _join_and_validate_rows(resolved_cols, max_count, label)
+
+
+def _join_and_validate_rows(
+    resolved_cols: list[list[str | None]],
+    max_count: int,
+    label: str,
+) -> list[str]:
     paths: list[str] = []
     for idx in range(max_count):
         joined = _join_path_parts(resolved_cols[0][idx], resolved_cols[1][idx], resolved_cols[2][idx])
         if not joined:
             raise ValueError(f'Empty {label} at entry {idx + 1}')
-        paths.append(validate_xml_path(joined, f'{label} #{idx + 1}'))
+        entry_label = label if max_count == 1 else f'{label} #{idx + 1}'
+        paths.append(validate_xml_path(joined, entry_label))
     return paths
 
 
@@ -187,16 +183,18 @@ def _parse_cell_lines(value: str | None, label: str) -> list[str]:
     if not lines:
         return []
 
-    matches = [_NUMBERED_LINE_RE.match(line) for line in lines]
-    numbered_count = sum(1 for match in matches if match is not None)
-    if numbered_count == 0:
+    matched = [match for line in lines if (match := _NUMBERED_LINE_RE.match(line)) is not None]
+    if not matched:
         return lines
-    if numbered_count != len(lines):
+    if len(matched) != len(lines):
         raise ValueError(f'Mixed numbered and unnumbered lines in {label}')
 
+    return _order_numbered_matches(matched, label)
+
+
+def _order_numbered_matches(matched: list[re.Match[str]], label: str) -> list[str]:
     indexed: dict[int, str] = {}
-    for match in matches:
-        assert match is not None
+    for match in matched:
         num = int(match.group(1))
         content = match.group(2).strip()
         if num < 1:
@@ -217,13 +215,5 @@ def _parse_cell_lines(value: str | None, label: str) -> list[str]:
 
 def _join_path_parts(parent: str | None, segment: str | None, field: str | None) -> str:
     """Join non-empty parent, segment and field parts into a single slash-delimited path."""
-    pieces: list[str] = []
-    for raw in (parent, segment, field):
-        if raw is None:
-            continue
-        cleaned = raw.strip().strip('/')
-        if cleaned:
-            pieces.append(cleaned)
-    if not pieces:
-        return ''
-    return '/' + '/'.join(pieces)
+    pieces = [cleaned for raw in (parent, segment, field) if raw and (cleaned := raw.strip().strip('/'))]
+    return '/' + '/'.join(pieces) if pieces else ''

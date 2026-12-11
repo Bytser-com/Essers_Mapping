@@ -234,6 +234,59 @@ def test_parse_mapping_excel_missing_target_columns_raises():
         parse_mapping_excel(content)
 
 
+def test_parse_mapping_excel_v7_missing_rule_type_column_raises():
+    content = workbook_bytes([
+        ['IDENTIFICATION', 'SOURCE', '', '', 'TARGET', '', ''],
+        [
+            'Mapping ID',
+            'Source parent path', 'Source segment name', 'Source field name',
+            'Target parent path', 'Target segment name', 'Target field name',
+        ],
+        ['MP-001', '/A', 'B', 'C', '/D', 'E', 'F'],
+    ])
+    with pytest.raises(MappingConversionError, match='Proposed rule type'):
+        parse_mapping_excel(content)
+
+
+def test_parse_mapping_excel_v7_all_blank_rules_raises():
+    content = v7_workbook_bytes([
+        ['MP-001', None, None, None, '/T', 'S', 'F', 'BLANK', None, 50, 'No', '', None],
+    ])
+    with pytest.raises(MappingConversionError, match='no executable mapping rules'):
+        parse_mapping_excel(content)
+
+
+def test_parse_mapping_excel_v7_composite_many_and_form():
+    content = v7_workbook_bytes([
+        [
+            'MP-100',
+            '/DELVRY03/IDOC/E1EDL20', 'E1ADRM1', '1. PARTNER_ID\n2. PARTNER_Q',
+            '/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA',
+            '1. E1BPADR1\n2. E1BPDLVPARTNER',
+            '1. ADDR_NO\n2. PARTNER_NO',
+            'MANY', "CONCAT('ID'%'-', FALLBACK($1, $2, 'UNKNOWN')%'_', 'NOURYON')",
+            90, 'No', '', None,
+        ],
+        [
+            'MP-101',
+            '1. /DELVRY03/IDOC/E1EDL20\n2. /DELVRY03/IDOC/E1EDL20\n3. /DELVRY03/IDOC/E1EDL20/E1EDL24',
+            '1. E1EDL24\n2. E1EDL24\n3. E1EDL26',
+            '1. NTGEW\n2. BRGEW\n3. UMVKZ',
+            '/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA', 'E1BPOBDLVITEM', 'NET_WEIGHT_CALC',
+            'FORM', '(FALLBACK($1, $2, 0.0) * $3) + 1.25, F',
+            90, 'No', '', None,
+        ],
+    ])
+    package = parse_mapping_excel(content)
+    dumped = json.loads(package.model_dump_json())
+    assert [m['mapping_type'] for m in dumped['mappings']] == ['COMPOSITE', 'COMPOSITE']
+    assert dumped['mappings'][0]['target_paths'] == [
+        '/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPADR1/ADDR_NO',
+        '/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPDLVPARTNER/PARTNER_NO',
+    ]
+    assert dumped['mappings'][1]['expression']['formula'] == '(expr1 * v3) + 1.25'
+
+
 def test_parse_mapping_excel_from_nouryon_proposal():
     if not SAMPLE_PROPOSAL.exists():
         pytest.skip(f'Sample proposal not found at {SAMPLE_PROPOSAL}')

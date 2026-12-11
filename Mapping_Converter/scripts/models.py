@@ -36,6 +36,8 @@ class MappingEntry(BaseModel):
     def _validate_targets(self) -> MappingEntry:
         if self.target_path is not None and self.target_paths is not None:
             raise ValueError("MappingEntry must not specify both 'target_path' and 'target_paths'")
+        if self.target_path is not None and not self.target_path.strip():
+            raise ValueError("MappingEntry 'target_path' must not be blank")
         if self.mapping_type != '1:0' and self.target_path is None and not self.target_paths:
             raise ValueError("MappingEntry must specify either 'target_path' or non-empty 'target_paths'")
         return self

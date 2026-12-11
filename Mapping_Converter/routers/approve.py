@@ -69,7 +69,7 @@ ERROR_RESPONSES: dict[int | str, dict] = {
     409: {
         "description": "Proposal cannot be approved in its current status (e.g. AI review running)"
     },
-    422: {"description": "Proposal rejected by AI review"},
+    422: {"description": "Proposal rejected by AI review or contains invalid mapping rules"},
     502: {
         "description": "The shared SFTP storage is not reachable, the AI review could not complete or the conversion failed"
     },

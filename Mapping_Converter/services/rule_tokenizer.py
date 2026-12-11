@@ -79,21 +79,14 @@ def split_top_level_args(tokens: list[Token]) -> list[list[Token]]:
     depth = 0
 
     for tok in real:
-        if tok.kind == 'LPAREN':
-            depth += 1
-            current.append(tok)
-        elif tok.kind == 'RPAREN':
-            depth -= 1
-            if depth < 0:
-                raise ValueError(f'Unexpected closing parenthesis at position {tok.pos}')
-            current.append(tok)
-        elif tok.kind == 'COMMA' and depth == 0:
+        if tok.kind == 'COMMA' and depth == 0:
             if not current:
                 raise ValueError(f'Empty argument before comma at position {tok.pos}')
             args.append([*current, Token('EOF', '', tok.pos)])
             current = []
-        else:
-            current.append(tok)
+            continue
+        depth = _update_paren_depth(depth, tok)
+        current.append(tok)
 
     if depth != 0:
         raise ValueError('Unclosed parenthesis in transformation logic')
@@ -103,22 +96,20 @@ def split_top_level_args(tokens: list[Token]) -> list[list[Token]]:
     return args
 
 
+def _update_paren_depth(depth: int, tok: Token) -> int:
+    if tok.kind == 'LPAREN':
+        return depth + 1
+    if tok.kind == 'RPAREN':
+        if depth <= 0:
+            raise ValueError(f'Unexpected closing parenthesis at position {tok.pos}')
+        return depth - 1
+    return depth
+
+
 def split_percent_suffix(tokens: list[Token], *, expect_string: bool) -> tuple[list[Token], str]:
     """Split a top-level ``<expr>%<suffix>`` token slice into ``(expr_tokens, suffix)``."""
     real = [tok for tok in tokens if tok.kind != 'EOF']
-    depth = 0
-    percent_idx: int | None = None
-
-    for idx, tok in enumerate(real):
-        if tok.kind == 'LPAREN':
-            depth += 1
-        elif tok.kind == 'RPAREN':
-            depth -= 1
-        elif tok.kind == 'PERCENT' and depth == 0:
-            if percent_idx is not None:
-                raise ValueError(f"Multiple '%' separators in single argument at position {tok.pos}")
-            percent_idx = idx
-
+    percent_idx = _find_top_level_percent(real)
     if percent_idx is None:
         return tokens, ''
 
@@ -136,6 +127,18 @@ def split_percent_suffix(tokens: list[Token], *, expect_string: bool) -> tuple[l
     if suffix_tok.kind != 'IDENT':
         raise ValueError(f"Date/time component after '%' must be a component code (got '{suffix_tok.value}')")
     return left, suffix_tok.value
+
+
+def _find_top_level_percent(real: list[Token]) -> int | None:
+    depth = 0
+    percent_idx: int | None = None
+    for idx, tok in enumerate(real):
+        depth = _update_paren_depth(depth, tok)
+        if tok.kind == 'PERCENT' and depth == 0:
+            if percent_idx is not None:
+                raise ValueError(f"Multiple '%' separators in single argument at position {tok.pos}")
+            percent_idx = idx
+    return percent_idx
 
 
 def _read_string(text: str, start: int) -> tuple[Token, int]:

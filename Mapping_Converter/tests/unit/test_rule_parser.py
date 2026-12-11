@@ -253,3 +253,24 @@ def test_lookup_rule_with_and_without_default():
 def test_invalid_rules_raise_clear_errors(rule_type, logic, sources, targets, expected_error):
     with pytest.raises(ValueError, match=expected_error):
         parse_mapping_rule(rule_type, logic, sources, targets)
+
+
+def test_many_empty_parens_and_nested_current_in_date():
+    many_empty = parse_mapping_rule('MANY', 'MANY()', [SRC1], [TGT1, TGT2])
+    assert many_empty is not None
+    assert many_empty.mapping_type == '1:N'
+    assert many_empty.expression.model_dump() == {'type': 'field', 'path': SRC1}
+
+    nested_cur = parse_mapping_rule('DATE', 'FALLBACK($1, $Cur)%Y, $1%m, $1%d', [SRC1], [TGT1])
+    assert nested_cur is not None
+    assert nested_cur.mapping_type == 'COMPOSITE'
+    assert nested_cur.expression.model_dump()['parts'][0]['source']['candidates'][1] == {
+        'priority': 2,
+        'source': {'type': 'current'},
+    }
+
+
+def test_form_enforces_maximum_nesting_depth():
+    deeply_nested = '(' * 40 + '$1' + ')' * 40
+    with pytest.raises(ValueError, match='maximum nesting depth'):
+        parse_mapping_rule('FORM', deeply_nested, [SRC1], [TGT1])

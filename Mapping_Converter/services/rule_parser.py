@@ -185,6 +185,13 @@ def _parse_many_rule(logic: str, source_paths: list[str], target_paths: list[str
 
     tokens = tokenize(logic)
     inner = _unwrap_outer_operator('MANY', tokens, allow_any_nested=True)
+    if not any(tok.kind != 'EOF' for tok in inner):
+        if len(source_paths) != 1:
+            raise ValueError(
+                f'MANY() requires exactly 1 source path (got {len(source_paths)})'
+            )
+        return ParsedRule(mapping_type='1:N', data_type='S', expression=FieldExpression(path=source_paths[0]))
+
     parser = _ExpressionParser(source_paths)
     expr, data_type = parser.parse_single_value(inner, depth=0)
 
@@ -252,6 +259,7 @@ class _ExpressionParser:
         tokens: list[Token],
         *,
         depth: int,
+        allow_current: bool = False,
     ) -> tuple[MappingExpression, DataType, bool]:
         if depth > MAX_EXPRESSION_DEPTH:
             raise ValueError(f'Expression exceeds maximum nesting depth of {MAX_EXPRESSION_DEPTH}')
@@ -260,13 +268,13 @@ class _ExpressionParser:
             expr, dtype = self._parse_fixed(tokens)
             return expr, dtype, False
         if canonical == 'CONCAT':
-            return self._parse_concat(tokens, depth)
+            return self._parse_concat(tokens, depth, allow_current=allow_current)
         if canonical == 'FALLBACK':
-            return self._parse_fallback(tokens, depth)
+            return self._parse_fallback(tokens, depth, allow_current=allow_current)
         if canonical in _TEMPORAL_COMPONENTS:
             return self._parse_temporal(canonical, tokens, depth)
         if canonical == 'LOOKUP':
-            return self._parse_lookup(tokens, depth)
+            return self._parse_lookup(tokens, depth, allow_current=allow_current)
         if canonical == 'FORM':
             return self._parse_form(tokens, depth)
         raise ValueError(f"Unsupported rule operator '{canonical}'")
@@ -301,7 +309,9 @@ class _ExpressionParser:
                 raise ValueError(f"Unsupported nested operator '{real[0].value}'")
             canonical = _RULE_ALIASES[op_name]
             inner = [*tokens[2:close_idx], Token('EOF', '', tokens[close_idx].pos)]
-            expr, dtype, _ = self.parse_rule_body(canonical, inner, depth=depth + 1)
+            expr, dtype, _ = self.parse_rule_body(
+                canonical, inner, depth=depth + 1, allow_current=allow_current
+            )
             return expr, dtype
 
         raise ValueError(f"Invalid expression syntax near '{real[0].value}'")
@@ -371,7 +381,13 @@ class _ExpressionParser:
             return int(f'{sign}{num_tok.value}')
         return float(f'{sign}{num_tok.value}')
 
-    def _parse_concat(self, tokens: list[Token], depth: int) -> tuple[ConcatExpression, DataType, bool]:
+    def _parse_concat(
+        self,
+        tokens: list[Token],
+        depth: int,
+        *,
+        allow_current: bool = False,
+    ) -> tuple[ConcatExpression, DataType, bool]:
         args = split_top_level_args(tokens)
         if not args:
             raise ValueError('CONCAT requires at least 1 argument')
@@ -380,14 +396,20 @@ class _ExpressionParser:
         has_nested = False
         for position, arg_tokens in enumerate(args, start=1):
             value_tokens, separator = split_percent_suffix(arg_tokens, expect_string=True)
-            source_expr, _ = self.parse_single_value(value_tokens, depth=depth + 1)
+            source_expr, _ = self.parse_single_value(value_tokens, depth=depth + 1, allow_current=allow_current)
             if not _is_leaf_expression(source_expr):
                 has_nested = True
             parts.append(ConcatPart(position=position, separator=separator, source=source_expr))
 
         return ConcatExpression(parts=parts), 'S', has_nested
 
-    def _parse_fallback(self, tokens: list[Token], depth: int) -> tuple[FallbackExpression, DataType, bool]:
+    def _parse_fallback(
+        self,
+        tokens: list[Token],
+        depth: int,
+        *,
+        allow_current: bool = False,
+    ) -> tuple[FallbackExpression, DataType, bool]:
         args = split_top_level_args(tokens)
         if len(args) < 2:
             raise ValueError('FALLBACK requires at least 2 candidates')
@@ -396,7 +418,7 @@ class _ExpressionParser:
         has_nested = False
         dtypes: set[DataType] = set()
         for priority, arg_tokens in enumerate(args, start=1):
-            source_expr, dtype = self.parse_single_value(arg_tokens, depth=depth + 1)
+            source_expr, dtype = self.parse_single_value(arg_tokens, depth=depth + 1, allow_current=allow_current)
             if not _is_leaf_expression(source_expr):
                 has_nested = True
             dtypes.add(dtype)
@@ -440,12 +462,18 @@ class _ExpressionParser:
         expr_cls = {'DATE': DateExpression, 'TIME': TimeExpression, 'DATETIME': DateTimeExpression}[canonical]
         return expr_cls(parts=parts), 'S', has_nested
 
-    def _parse_lookup(self, tokens: list[Token], depth: int) -> tuple[LookupExpression, DataType, bool]:
+    def _parse_lookup(
+        self,
+        tokens: list[Token],
+        depth: int,
+        *,
+        allow_current: bool = False,
+    ) -> tuple[LookupExpression, DataType, bool]:
         args = split_top_level_args(tokens)
         if len(args) not in (2, 3):
             raise ValueError("LOOKUP requires 2 or 3 arguments: <source>, '<table_name>'[, '<default>']")
 
-        source_expr, _ = self.parse_single_value(args[0], depth=depth + 1)
+        source_expr, _ = self.parse_single_value(args[0], depth=depth + 1, allow_current=allow_current)
         has_nested = not _is_leaf_expression(source_expr)
 
         table_tokens = [tok for tok in args[1] if tok.kind != 'EOF']

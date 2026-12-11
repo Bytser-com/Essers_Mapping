@@ -106,6 +106,9 @@ def test_extract_paths_returns_empty_for_blank_cells():
         '/ROOT/E1EDT13[QUALF=001',
         '/ROOT/E1EDT13[]',
         '/ROOT/E1EDT13[QUALF=]',
+        "/ROOT/E1EDT13[QUALF='001]/NTANF",
+        "/ROOT/E1EDT13[QUALF=001']/NTANF",
+        '/ROOT/E1EDT13[QUALF=a=b]/NTANF',
     ],
 )
 def test_validate_xml_path_rejects_invalid_paths(bad_path):
@@ -123,8 +126,14 @@ def test_extract_paths_rejects_gaps_duplicates_mixed_and_mismatched_counts():
     with pytest.raises(ValueError, match='Mixed'):
         extract_paths(parent='/R', segment='S', field='1. A\nB')
 
+    with pytest.raises(ValueError, match='Empty path for entry 2'):
+        extract_paths(parent='/R', segment='S', field='1. A\n2. ')
+
     with pytest.raises(ValueError, match='Mismatched'):
         extract_paths(parent='/R', segment='1. S1\n2. S2', field='1. A\n2. B\n3. C')
 
     with pytest.raises(ValueError, match='start at 1'):
         extract_paths(parent='/R', segment='S', field='0. A\n1. B')
+
+    # Whitespace-only full falls back to parent/segment/field cleanly
+    assert extract_paths(full='   ', parent='/R', segment='S', field='F') == ['/R/S/F']
