@@ -27,6 +27,7 @@ const en: DeepStringRecord<Translations> = {
     settingsAriaLabel: 'Analist A, settings',
   },
   settings: {
+    closeBackdropAriaLabel: 'Close settings',
     darkModeAriaLabel: 'Dark mode',
     switchToLight: 'Switch to light mode',
     switchToDark: 'Switch to dark mode',
