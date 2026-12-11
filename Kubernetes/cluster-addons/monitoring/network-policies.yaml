@@ -126,7 +126,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app: kube-prometheus-stack-operator
+      app: k8s-mon-operator
   policyTypes:
     - Ingress
   ingress:

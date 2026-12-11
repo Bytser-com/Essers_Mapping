@@ -11,7 +11,7 @@ on:
         type: string
         default: apply
       skip_addons:
-        description: "Skip cluster addons (MetalLB & Longhorn) installation/reconciliation"
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, KEDA, metrics-server, Argo CD)"
         type: boolean
         default: false
 
@@ -23,7 +23,7 @@ on:
         options: [apply, validate, restart]
         default: validate
       skip_addons:
-        description: "Skip cluster addons (MetalLB & Longhorn) installation/reconciliation"
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, KEDA, metrics-server, Argo CD)"
         type: boolean
         default: false
 
@@ -108,6 +108,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
 
       - name: Check Kubernetes manifests exist
         id: manifests
@@ -287,8 +289,51 @@ jobs:
             perl -pi -e '$e = $ENV{ACME_EMAIL}; s/your-email\@example\.com/$e/g' "$ISSUERS_FILE"
           fi
 
-      - name: Reconcile cluster addons (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, cloudflared)
-        if: steps.manifests.outputs.exists == 'true' && env.MODE == 'apply' && env.SKIP_ADDONS != 'true'
+      - name: Determine whether cluster addons need reconciliation
+        id: addons
+        if: steps.manifests.outputs.exists == 'true' && env.MODE == 'apply'
+        shell: bash
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "${SKIP_ADDONS}" = "true" ]; then
+            echo "Skipping cluster addons (skip_addons=true)."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${GITHUB_EVENT_NAME}" != "push" ]; then
+            echo "Manual deployment: reconciling cluster addons."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! kubectl get deployment argocd-server -n argocd >/dev/null 2>&1; then
+            echo "Argo CD not installed yet on cluster: reconciling cluster addons."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "${EVENT_BEFORE}" ] || [ "${EVENT_BEFORE}" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
+            echo "Previous commit unavailable: reconciling cluster addons."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "$(git diff --name-only "${EVENT_BEFORE}" "${GITHUB_SHA}" -- \
+            ':(top)Kubernetes/cluster-addons' \
+            ':(top)Kubernetes/overlays/*/metallb-ippool.yaml' \
+            ':(top).github/workflows/kubernetes-deploy.yml')" ]; then
+            echo "Cluster-addon config or chart versions changed: reconciling cluster addons."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No cluster-addon config or chart version changes detected: skipping addon reconciliation (run workflow_dispatch with skip_addons=false to force)."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Reconcile cluster addons (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, cloudflared, KEDA, metrics-server, Argo CD)
+        if: steps.manifests.outputs.exists == 'true' && env.MODE == 'apply' && steps.addons.outputs.run == 'true'
         shell: bash
         run: |
           set -euo pipefail

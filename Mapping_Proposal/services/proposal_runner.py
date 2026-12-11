@@ -27,7 +27,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from scripts.config import SOURCE_DIR
-from scripts.errors import AIProviderError, InputDataError
+from scripts.errors import AIProviderError, InputDataError, UploadTakenOver
 from scripts.models import MappingResult, MappingSettings
 
 from .metrics import metrics
@@ -69,10 +69,17 @@ def _default_run() -> RunMapping:
     return run_mapping
 
 
-def start_proposal(customer: str, store: ProposalStore, proposal_type: str = 'inbound') -> ProposalRef:
-    """Step 1: the new row appears in the overview: "AI maakt voorstel" / "Bezig"."""
+def start_proposal(customer: str, store: ProposalStore, proposal_type: str = 'inbound',
+                   reuse_guard: Callable[[str], bool] | None = None) -> ProposalRef:
+    """Step 1: the new row appears in the overview: "AI maakt voorstel" / "Bezig".
+
+    ``reuse_guard``: see ProposalStore.create_proposal (only one upload reuses a failed version).
+    """
     try:
-        ref = store.create_proposal(customer, proposal_type=proposal_type)
+        if reuse_guard is None:
+            ref = store.create_proposal(customer, proposal_type=proposal_type)
+        else:
+            ref = store.create_proposal(customer, proposal_type=proposal_type, reuse_guard=reuse_guard)
     except TypeError:
         ref = store.create_proposal(customer)
     logger.info(f'Proposal {ref.id} created for {ref.customer} ({ref.proposal_type}); AI status: running.')
@@ -99,10 +106,17 @@ def generate_proposal(
         if not any(Path(source_dir).glob('*.xml')):
             raise InputDataError(f'No customer XML files in {source_dir}.')
         result = run(replace(settings, source_dir=Path(source_dir), proposal_type=ref.proposal_type))
+        still_owner = getattr(settings, 'still_owner', None)
+        if still_owner is not None and not still_owner():
+            # Several replicas: another worker took the upload over while the AI ran
+            raise UploadTakenOver('Another worker took the upload over; its result is not saved.')
         store.save_file(ref, result.workbook_path, workbook_name(ref.customer, ref.version))
     except BaseException as error:
         elapsed = time.monotonic() - started
-        if retry_temporary and is_retryable_ai_error(error):
+        if isinstance(error, UploadTakenOver):
+            # The proposal belongs to the new owner now: leave its status alone
+            logger.warning('Proposal %s: %s', ref.id, error)
+        elif retry_temporary and is_retryable_ai_error(error):
             metrics.record_ai_run('retrying', elapsed)
             logger.warning('Proposal %s: temporary AI provider failure; keeping it in progress.', ref.id)
         else:

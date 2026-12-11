@@ -129,7 +129,7 @@ export function toProposal(item: CompanyProposalOverview | Proposal): Proposal {
     }
   }
   const ov = item as CompanyProposalOverview
-  const versionNum = parseInt(String(ov.latestVersion ?? '').replace(/^v/i, ''), 10) || 1
+  const versionNum = Number.parseInt(String(ov.latestVersion ?? '').replace(/^v/i, ''), 10) || 1
   const status: ProposalStatus = normalizeStatus(ov.status)
   const aiStatus: AiStatus | null = (ov.aiStatus as AiStatus) || null
 

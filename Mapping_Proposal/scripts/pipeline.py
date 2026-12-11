@@ -11,6 +11,7 @@ import json
 import logging
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,7 +29,7 @@ from .config import (
     TEMPLATE_PATH,
     load_settings,
 )
-from .errors import ConfigError, InputDataError, QuotaExceededError
+from .errors import ConfigError, InputDataError, QuotaExceededError, UploadTakenOver
 from .excel_generator import export_excel
 from .experiment_tracker import ExperimentTracker
 from .historical_evidence import extract_reference_evidence
@@ -36,6 +37,7 @@ from .mapping_validator import find_proposals_needing_retry, validate_mappings
 from .models import MappingResult, MappingSettings, PreviewResult
 from .prompt_builder import build_mapping_contents
 from .safe_files import atomic_writer, confined_path
+from .upload_names import upload_base_name
 from .xml_parser import (
     discover_historical_pairs,
     parse_xml_files,
@@ -85,16 +87,15 @@ def read_json(path: Path):
     return json.loads(_run_file(path).read_text(encoding='utf-8'))
 
 
-def fingerprint_files(files: list[Path]) -> str:
+def fingerprint_files(files: list[Path], source_dir: Path | None = None) -> str:
     """Private, content-based dataset version; never stores XML in the experiment log."""
     digest = hashlib.sha256()
     for file in sorted(set(files), key=str):
         # Paths inside the project are stored relative to it; files on the shared
-        # storage (e.g. /mnt/sftp-shared in Kubernetes) are outside it.
-        try:
-            name = file.relative_to(ROOT).as_posix()
-        except ValueError:
-            name = file.as_posix()
+        # storage (e.g. /mnt/sftp-shared in Kubernetes) are outside it. Files of an upload
+        # count by upload id and file name: the upload folder is renamed every time a worker
+        # claims it (story IT2627T06-288), and a resumed upload must still find its checkpoints.
+        name = _fingerprint_name(file, source_dir)
         digest.update(name.encode('utf-8'))
         digest.update(b'\0')
         with file.open('rb') as handle:
@@ -102,6 +103,18 @@ def fingerprint_files(files: list[Path]) -> str:
                 digest.update(block)
         digest.update(b'\0')
     return digest.hexdigest()
+
+
+def _fingerprint_name(file: Path, source_dir: Path | None) -> str:
+    if source_dir is not None:
+        try:
+            return f'{upload_base_name(source_dir.name)}/{file.relative_to(source_dir).as_posix()}'
+        except ValueError:
+            pass
+    try:
+        return file.relative_to(ROOT).as_posix()
+    except ValueError:
+        return file.as_posix()
 
 
 def code_fingerprint() -> str:
@@ -295,7 +308,7 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     data_files = [
         *inputs.source_files, *inputs.converted_files, *[p['original_file'] for p in inputs.pairs],
     ]
-    dataset_hash = fingerprint_files(data_files)
+    dataset_hash = fingerprint_files(data_files, settings.source_dir)
     prompt_hash = hashlib.sha256(PROMPT_PATH.read_bytes()).hexdigest()
     code_hash = code_fingerprint()
     signature = job_signature(run_settings, dataset_hash, prompt_hash, code_hash)
@@ -343,6 +356,7 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     try:
         proposals = _run_batches(
             inputs, checkpoints, signature, tracker, provider, model, ai_settings, progress,
+            still_owner=settings.still_owner,
         )
         return _finish_mapping(inputs, proposals, tracker, run_dir, progress)
     except BaseException as error:
@@ -360,6 +374,7 @@ def _run_batches(
     inputs: _Inputs, checkpoints: Path, signature: str,
     tracker: ExperimentTracker, provider: str, model: str,
     ai_settings: object, progress: _RunProgress,
+    still_owner: Callable[[], bool] | None = None,
 ) -> list[dict]:
     """Reuse one AI client while restoring and generating mapping batches."""
     active_adapter: AIProvider | None = None
@@ -380,6 +395,9 @@ def _run_batches(
                 logger.info(f'Batch {index}/{len(inputs.batches)} restored from checkpoint.')
                 continue
 
+            if still_owner is not None and not still_owner():
+                # The batches done so far are checkpointed; the new owner of the upload continues
+                raise UploadTakenOver(f'Stopped before batch {index}: another worker took the upload over.')
             logger.info(f'Mapping batch {index}/{len(inputs.batches)}: {len(batch)} target fields')
             try:
                 if active_adapter is None:

@@ -400,6 +400,16 @@ The frontend refreshes the list every 2 seconds while a proposal is "Bezig" and 
 
 The Home page sends the customer name, proposal type and all chosen XML files in one request (`customer_name` + `proposal_type` + `files`, multipart). `routers/upload.py` stores them together in a new folder in the source folder (`data/source/<YYYYMMDD-HHMMSS>_<customer>_<random>/`) and writes `upload.json` last, so the watcher below starts the AI. The `proposal_type` parameter is case-insensitive, normalized to lowercase, and stored on the SFTP server in lowercase (e.g. `/Proposals/<customer>/<version>/<proposal_type>/`).
 
+Checks before anything is stored (`services/upload_files.py`, user story 292):
+
+- Only the allowed file types are accepted (`UPLOAD_ALLOWED_EXTENSIONS`, default `.xml,.json,.edi`), and the content must match the type: well-formed XML, valid JSON, or an EDI interchange that starts with `UNA`/`UNB` (EDIFACT) or `ISA` (X12). The AI pipeline reads only XML until user story 278 adds the JSON and EDI parsers; the upload checks then stay the same.
+- Limits per upload: `UPLOAD_MAX_FILES` (default 50), `UPLOAD_MAX_FILE_BYTES` (default 25 MiB) and `UPLOAD_MAX_TOTAL_BYTES` (default 45 MiB, below the 50 MB of the frontend proxy and the ingress). A file that is too large gives HTTP 413.
+- File names: only the last part of the name is kept; empty, hidden, reserved or too long names, names with characters such as `<>:"|?*`, and the same name twice (upper or lower case) are refused.
+- The files are copied to disk in chunks of 64 KiB, first into a hidden folder in the source folder (the watcher skips it). Only when all checks pass and the proposal exists on SFTP is that folder renamed to the upload folder. A rejected or half-failed upload leaves nothing behind.
+- Every refusal gives HTTP 400 or 413 with a message that starts with `Upload mislukt:`; the frontend shows it on the Home page.
+- The extension is stored in lower case (`ORDER.XML` becomes `ORDER.xml`), because the pipeline looks for `*.xml`. A staging folder that a crashed upload left behind is removed by the next upload after one hour.
+- Until user story 278 adds the JSON and EDI parsers, an upload with only JSON or EDI files is moved to `failed/` by the watcher and its proposal is shown as failed, so the customer and type are not blocked.
+
 ### Automatic AI start for uploads
 
 While the API runs (`uvicorn api:app`), a watcher checks the source folder (`data/source/`) every second and starts the AI for every complete upload, without any command. Agreement with the upload story:
@@ -412,8 +422,25 @@ data/source/<upload-id>/           one new folder per upload (INCOMING_DIR overr
 
 - All XML files of one upload together give one proposal for that customer. The row appears on Home at once ("AI maakt voorstel"); the AI handles uploads one after another (a queue, oldest first). Uploads that arrive while the AI is busy get their row right away and join the end of the queue.
 - When the proposal is ready, uploaded files are deleted (the Excel is on SFTP). An upload that exhausts retries or fails permanently is moved to `failed/` with an `error.txt` for diagnosis.
-- On restart, eligible `.processing` folders with proposal references can be resumed. Temporary AI failures may be retried with their existing checkpoints; permanent failures are marked failed.
-- Settings in `.env`: `INCOMING_DIR`, `WATCH_INCOMING=0` (turn off), `INCOMING_POLL_SECONDS` (default 1), `AI_LIMIT_TARGETS` (target fields per proposal, default 10, 0 = all).
+- Temporary AI failures are retried with their existing checkpoints (the upload waits as `<upload-id>.retry`); permanent failures are marked failed.
+- Settings in `.env`: `INCOMING_DIR`, `WATCH_INCOMING=0` (turn off), `INCOMING_POLL_SECONDS` (default 1), `AI_LIMIT_TARGETS` (target fields per proposal, default 10, 0 = all), `UPLOAD_HEARTBEAT_SECONDS` (default 15) and `UPLOAD_STALE_SECONDS` (default 120, at least 60 because a shared NFS volume may show changes up to a minute late; see below).
+
+**Several replicas (story IT2627T06-288).** Every replica runs a watcher on the same shared folder. The folder name says who may touch an upload, and every change of owner is one atomic rename, so exactly one worker wins:
+
+| Folder | Meaning |
+| :--- | :--- |
+| `<upload-id>` | complete upload, free to claim |
+| `<upload-id>.<token>.processing` | owned by the worker that claimed it (new token per claim) |
+| `<upload-id>.retry` | waiting for a retry; any worker may claim it when it is due |
+
+- A worker claims only the upload it starts now, not the whole queue: replicas share a burst of uploads, and a worker whose AI call hangs keeps no other upload waiting. New uploads still get their row on Home at once.
+- The owner writes `worker_heartbeat.json` into its uploads every `UPLOAD_HEARTBEAT_SECONDS`. Another worker never starts an upload whose heartbeat still changes.
+- A worker that sees the heartbeat of a `.processing` folder unchanged for `UPLOAD_STALE_SECONDS` (measured with its own clock, so the clocks of the pods do not matter) assumes the owner crashed or restarted, takes the upload over and resumes it from its checkpoints. That counts as an attempt (`AI_RETRY_MAX_ATTEMPTS`), so an upload that keeps crashing a worker ends in `failed/`.
+- Checkpoints are found again after a new claim: the pipeline identifies upload files by upload id and file name, not by the folder name.
+- Only one upload may reuse the version of a failed proposal: the first one leaves a marker in `<INCOMING_DIR>/.reuse-claims/`; another upload at the same moment gets a new version.
+- The incoming folder must be shared by all replicas and support atomic renames (in Kubernetes the RWX staging volume, Linux). On Windows two renames of the same folder can both succeed; a worker then notices at its first heartbeat that its folder is gone and gives the upload up, so local tests with several workers still handle every upload once.
+- A worker that lost its upload (it stood still longer than `UPLOAD_STALE_SECONDS` and another worker took over) stops before its next AI batch and saves nothing; the new owner continues from the checkpoints.
+- A worker never keeps an upload it is not working on: after an unexpected error its claimed uploads become `.retry` again. A `<upload-id>.processing` folder of the previous version (without heartbeat) becomes a `.retry` with its schedule kept.
 - Without the API: `python -m services.incoming_watcher` (keep watching) or `--once`.
 
 **Kubernetes:** the container's root filesystem is read-only, so `INCOMING_DIR` is set to `/tmp/source` in `mapping-proposal.yaml`.
