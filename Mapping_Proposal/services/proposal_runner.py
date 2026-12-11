@@ -105,7 +105,7 @@ def generate_proposal(
     try:
         if not any(Path(source_dir).glob('*.xml')):
             raise InputDataError(f'No customer XML files in {source_dir}.')
-        result = run(replace(settings, source_dir=Path(source_dir)))
+        result = run(replace(settings, source_dir=Path(source_dir), proposal_type=ref.proposal_type))
         still_owner = getattr(settings, 'still_owner', None)
         if still_owner is not None and not still_owner():
             # Several replicas: another worker took the upload over while the AI ran

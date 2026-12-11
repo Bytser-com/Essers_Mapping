@@ -6,7 +6,7 @@ import {
 import { formatUploadedAt } from '../services/proposalOverviewService'
 import { filterBySearchQuery } from '../services/searchFilter'
 import { useMappingPackageStore } from '../stores/mappingPackageStore'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 
 // Column widths 280 / 150 / 150 / rest / 160 px with a 12 px gap; the row has 16 px side padding
 // (Figma "Lijst – mapping packages"). Each cell's width includes its padding.
@@ -37,7 +37,35 @@ function getPackageSearchFields(pkg: MappingPackageOverview): string[] {
 // Version Control overview (Figma "07 · Version Control"): all customers and their mapping packages
 export default function VersionControl() {
   const navigate = useNavigate()
-  const [searchTerm, setSearchTerm] = useState('')
+  // ?klant=<name> (customer level in the sidebar) opens the overview filtered on that customer
+  const [searchParams, setSearchParams] = useSearchParams()
+  const customerFilter = searchParams.get('klant') ?? ''
+  const [searchTerm, setSearchTerm] = useState(customerFilter)
+  const [appliedFilter, setAppliedFilter] = useState(customerFilter)
+
+  // Clicking a customer in the sidebar while on this page updates the search
+  if (customerFilter !== appliedFilter) {
+    setAppliedFilter(customerFilter)
+    if (customerFilter) {
+      setSearchTerm(customerFilter)
+    }
+  }
+
+  function handleSearchChange(value: string) {
+    setSearchTerm(value)
+    // Editing or clearing the search box clears ?klant= so the sidebar tree stays in sync
+    if (customerFilter) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete('klant')
+          return next
+        },
+        { replace: true },
+      )
+    }
+  }
+
   const fetchPackages = useMappingPackageStore((state) => state.fetchPackages)
 
   useEffect(() => {
@@ -66,7 +94,7 @@ export default function VersionControl() {
         <input
           type="search"
           value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
+          onChange={(e) => handleSearchChange(e.target.value)}
           placeholder="Waar ben je naar op zoek?..."
           aria-label="Zoek een klant op naam"
           className="flex-1 bg-transparent text-[13px] text-anthracite placeholder:text-grey focus:outline-none"

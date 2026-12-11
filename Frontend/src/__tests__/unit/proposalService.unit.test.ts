@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { approveProposal, CONVERTER_API, deleteProposal, EXCEL_ONLY_MESSAGE, getProposal, getProposalFile, isExcelFile, uploadProposalFile, VERSION_CONTROL_API } from '../../services/proposalService'
+import { approveProposal, CONVERTER_API, deleteProposal, EXCEL_ONLY_MESSAGE, getProposal, getProposalFile, isExcelFile, retryAiReview, uploadProposalFile, VERSION_CONTROL_API } from '../../services/proposalService'
 // Fake fetch response: only the fields proposalService reads
 function respond(status: number, body?: unknown) {
   return vi.fn().mockResolvedValue({ ok: status >= 200 && status < 300, status, json: async () => body })
@@ -379,6 +379,59 @@ describe('proposalService', () => {
       // Act + Assert
       await expect(deleteProposal('vanroey', 'v2', 'inbound', 'vanroey')).rejects.toThrow(
         'De bestanden zijn tijdelijk niet bereikbaar (status 502)'
+      )
+    })
+  })
+
+  // Story IT2627T06-155: start a failed AI review again
+  describe('retryAiReview', () => {
+    it('TC-155 posts company, version and proposalType to the converter', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, { status: 'ok', retried_count: 1 }))
+
+      // Act
+      await retryAiReview('brunos', 'v3', 'inbound')
+
+      // Assert
+      expect(fetch).toHaveBeenCalledWith(
+        `${CONVERTER_API}/ai-retry?company=brunos&version=v3&proposalType=inbound`,
+        { method: 'POST' },
+      )
+    })
+
+    it('TC-155 throws a clear message when the server cannot be reached', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+
+      // Act + Assert
+      await expect(retryAiReview('brunos', 'v3', 'inbound')).rejects.toThrow(
+        'Opnieuw proberen mislukt: de server is niet bereikbaar.'
+      )
+    })
+
+    it('TC-155 throws the backend detail on an error response', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(500, { detail: 'Storage niet bereikbaar' }))
+
+      // Act + Assert
+      await expect(retryAiReview('brunos', 'v3', 'inbound')).rejects.toThrow('Storage niet bereikbaar')
+    })
+
+    it('TC-155 throws a message with the status when the error has no detail', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(503, {}))
+
+      // Act + Assert
+      await expect(retryAiReview('brunos', 'v3', 'inbound')).rejects.toThrow('Opnieuw proberen mislukt (status 503).')
+    })
+
+    it('TC-155 throws when nothing was retried', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, { status: 'ok', retried_count: 0 }))
+
+      // Act + Assert
+      await expect(retryAiReview('brunos', 'v3', 'inbound')).rejects.toThrow(
+        'Opnieuw proberen mislukt: het voorstel werd niet gevonden.'
       )
     })
   })

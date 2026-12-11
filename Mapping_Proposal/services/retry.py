@@ -8,7 +8,7 @@ from pathlib import Path
 
 from scripts.config import incoming_dir
 from services.incoming_watcher import FAILED_DIR, PROPOSAL_REF, RETRY_STATE, RETRY_SUFFIX, upload_base_name
-from services.proposals import AiStatus, ProposalRef, ProposalStatus, ProposalStore
+from services.proposals import AiStatus, ProposalRef, ProposalStatus, ProposalStore, customer_folder_name
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,8 @@ def retry_failed_proposals(
     retried: list[dict] = []
     seen_refs: set[str] = set()
 
-    customer_filter = customer.strip().lower() if customer else None
+    # The overview sends the folder name; metadata keeps the original display name.
+    customer_filter = customer_folder_name(customer) if customer and customer.strip() else None
     type_filter = proposal_type.strip().lower() if proposal_type else None
 
     # 1. Check incoming / failed directory for aborted/failed upload folders
@@ -51,7 +52,7 @@ def retry_failed_proposals(
 
             # Check if this matches filters if any
             if ref:
-                if customer_filter and ref.customer.lower() != customer_filter:
+                if customer_filter and customer_folder_name(ref.customer) != customer_filter:
                     continue
                 if version is not None and ref.version != version:
                     continue
@@ -114,7 +115,7 @@ def retry_failed_proposals(
                     pass
 
             if ref:
-                if customer_filter and ref.customer.lower() != customer_filter:
+                if customer_filter and customer_folder_name(ref.customer) != customer_filter:
                     continue
                 if version is not None and ref.version != version:
                     continue
@@ -152,7 +153,7 @@ def retry_failed_proposals(
         if prop.id in seen_refs:
             continue
         if prop.ai_status is AiStatus.FAILED or (prop.status is ProposalStatus.AI_GENERATING and prop.ai_status != AiStatus.RUNNING):
-            if customer_filter and prop.customer.lower() != customer_filter:
+            if customer_filter and customer_folder_name(prop.customer) != customer_filter:
                 continue
             if version is not None and prop.version != version:
                 continue

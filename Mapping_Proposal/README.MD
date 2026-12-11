@@ -435,3 +435,12 @@ data/source/<upload-id>/           one new folder per upload (INCOMING_DIR overr
 **Kubernetes:** the container's root filesystem is read-only, so `INCOMING_DIR` is set to `/tmp/source` in `mapping-proposal.yaml`.
 
 `python main.py` only reads the XML files directly in `data/source/`, not the uploads in its subfolders. The upload must be written by this same service (the folder is local to each pod).
+
+
+### Inbound/outbound historical reference sets
+
+The frontend sends `proposal_type` during upload, and the watcher carries it into the AI mapping settings. The pipeline reads matched examples from `data/historical/inbound/<company>/` for inbound or `data/historical/outbound/<company>/` for outbound. There are no separate order or delivery directories. Existing historical company folders have been moved into `outbound/`.
+
+Place inbound XML pairs into `inbound/<company>/`, using the existing `*_Original.xml` and `*_Converted.xml` naming convention. An inbound upload without valid inbound reference pairs fails with an input-data error instead of silently consuming outbound examples. The earlier flat `historical/<company>/` layout is still recognized for small legacy test datasets only when neither direction folder exists.
+
+For local runs, choose the direction using `python main.py --proposal-type inbound --preview` or `--proposal-type outbound --preview`. Proposal subtypes beginning with `inbound-` or `outbound-` share the corresponding historical dataset.

@@ -79,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
         history_pairs=args.history_pairs, source_samples=args.source_samples,
         max_source_chars=args.max_source_chars, limit_targets=args.limit_targets,
         batch_size=args.batch_size, target_segment=args.target_segment, model=args.model, provider=args.provider,
+        proposal_type=args.proposal_type,
     )
     # Invalid numbers (e.g. --batch-size 0) are reported as a normal argparse error.
     try:

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from routers import upload as upload_router
 from scripts.errors import StorageError
 from services.incoming_watcher import IncomingWatcher
-from services.proposals import AiStatus, ProposalStatus, ProposalStore
+from services.proposals import AiStatus, ProposalRef, ProposalStatus, ProposalStore
 
 
 @pytest.fixture
@@ -321,3 +321,91 @@ def test_ai_retry_resets_stuck_proposal_in_store_without_failed_dir(client, stor
     [p] = store.list_proposals()
     assert p.ai_status is AiStatus.RUNNING
 
+
+
+# --- Story IT2627T06-155: retry a failed AI run from the proposal overview -----
+
+@pytest.fixture
+def no_watcher(monkeypatch):
+    calls = []
+    monkeypatch.setattr(upload_router, 'trigger_watcher_retry', lambda s: calls.append(s))
+    return calls
+
+
+def failed(store, customer, proposal_type='inbound'):
+    ref = store.create_proposal(customer, proposal_type)
+    store.set_status(ref, ProposalStatus.AI_GENERATING, AiStatus.FAILED, error='Gemini 503')
+    return ref
+
+
+def test_tc_155_ai_retry_with_filters_resets_only_that_proposal(client, store, no_watcher):
+    ref = failed(store, 'Ostavel', 'inbound')
+    failed(store, 'Ostavel', 'outbound')
+    failed(store, 'Brunos', 'inbound')
+
+    response = client.post('/ai-retry', params={'customer': 'ostavel', 'version': 1, 'proposalType': 'INBOUND'})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        'status': 'ok',
+        'retried_count': 1,
+        'retried_proposals': [{'customer': 'Ostavel', 'version': 1, 'proposal_type': 'inbound',
+                               'folder': ref.folder, 'status': 'reset-status'}],
+    }
+    rows = {(p.customer, p.proposal_type): p.ai_status for p in store.list_proposals(all_versions=True)}
+    assert rows == {('Ostavel', 'inbound'): AiStatus.RUNNING, ('Ostavel', 'outbound'): AiStatus.FAILED,
+                    ('Brunos', 'inbound'): AiStatus.FAILED}
+    assert len(no_watcher) == 1
+
+
+def test_tc_155_ai_retry_keeps_the_same_version(client, store, no_watcher):
+    ref = failed(store, 'Ostavel')
+
+    client.post('/ai-retry', params={'customer': 'Ostavel', 'version': 1, 'proposalType': 'inbound'})
+
+    [proposal] = store.list_proposals(all_versions=True)
+    assert (proposal.id, proposal.version) == (ref.folder, 1)
+    assert proposal.status is ProposalStatus.AI_GENERATING
+    assert proposal.ai_status is AiStatus.RUNNING
+
+
+def test_tc_155_ai_retry_accepts_the_customer_folder_from_the_overview(client, incoming, store, no_watcher):
+    uploaded = client.post('/upload', data={'customer_name': 'Klant B', 'proposal_type': 'inbound'},
+                           files=[xml('order.xml')])
+    assert uploaded.status_code == 201
+    [row] = store.list_proposals()
+    ref = ProposalRef(customer=row.customer, version=row.version, folder=row.id, proposal_type=row.proposal_type)
+    store.set_status(ref, ProposalStatus.AI_GENERATING, AiStatus.FAILED, error='Gemini 503')
+    upload_folder = incoming / uploaded.json()['upload_id']
+    (incoming / 'failed').mkdir()
+    failed_folder = upload_folder.rename(incoming / 'failed' / upload_folder.name)
+
+    response = client.post('/ai-retry', params={
+        'customer': row.id.split('/')[0], 'version': row.version, 'proposalType': row.proposal_type,
+    })
+
+    assert response.status_code == 200
+    assert response.json()['retried_count'] == 1
+    [proposal] = store.list_proposals(all_versions=True)
+    assert (proposal.id, proposal.version, proposal.customer) == (ref.folder, 1, 'Klant B')
+    assert proposal.ai_status is AiStatus.RUNNING
+    assert not failed_folder.exists()
+    assert (incoming / upload_folder.name / 'order.xml').is_file()
+    assert len(no_watcher) == 1
+
+
+def test_tc_155_ai_retry_with_other_version_finds_nothing(client, store, no_watcher):
+    failed(store, 'Ostavel')
+
+    response = client.post('/ai-retry', params={'customer': 'Ostavel', 'version': 2, 'proposalType': 'inbound'})
+
+    assert response.json()['retried_count'] == 0
+    [proposal] = store.list_proposals()
+    assert proposal.ai_status is AiStatus.FAILED
+
+
+def test_tc_155_ai_retry_with_invalid_version_returns_422(client, store, no_watcher):
+    response = client.post('/ai-retry', params={'customer': 'Ostavel', 'version': 'v1'})
+
+    assert response.status_code == 422
+    assert no_watcher == []
