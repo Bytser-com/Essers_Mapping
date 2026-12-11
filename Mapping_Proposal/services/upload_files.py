@@ -9,8 +9,11 @@ The caller removes the folder when an upload is rejected or fails halfway.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
@@ -26,7 +29,11 @@ from scripts.config import (
 )
 
 CHUNK_BYTES = 64 * 1024
-MAX_NAME_LENGTH = 200
+STAGING_PREFIX = '.upload-'
+# A staging folder older than this is left over from a crash; no upload takes an hour
+STALE_STAGING_SECONDS = 60 * 60
+# Most file systems allow 255 bytes per name; this leaves room for the suffixes of the watcher
+MAX_NAME_BYTES = 200
 # Characters that are not allowed in file names on Windows, SFTP servers or in URLs of the app
 _INVALID_CHARACTERS = re.compile(r'[<>:"|?*\x00-\x1f\x7f]')
 # Names Windows reserves for devices; a file with such a name cannot be opened there
@@ -70,7 +77,7 @@ def _megabytes(size: int) -> str:
 def _is_invalid_name(name: str) -> bool:
     return (
         not name
-        or len(name) > MAX_NAME_LENGTH
+        or len(name.encode('utf-8')) > MAX_NAME_BYTES
         or name != name.strip()
         or name.startswith('.')
         or name.endswith('.')
@@ -79,13 +86,19 @@ def _is_invalid_name(name: str) -> bool:
     )
 
 
+def _lower_suffix(name: str) -> str:
+    suffix = Path(name).suffix
+    return name[:-len(suffix)] + suffix.lower() if suffix else name
+
+
 def checked_file_names(raw_names: list[str | None], limits: UploadLimits) -> list[str]:
     """The file names to store, or UploadRejected when the names break a rule.
 
     Only the last part of a name is kept (also with backslashes), so "../x.xml" cannot
-    leave the upload folder.
+    leave the upload folder. The extension is stored in lower case ("ORDER.XML" becomes
+    "ORDER.xml"), because the pipeline looks for "*.xml" and Linux is case-sensitive.
     """
-    names = [PureWindowsPath(raw or '').name for raw in raw_names]
+    names = [_lower_suffix(PureWindowsPath(raw or '').name) for raw in raw_names]
     if not names:
         raise UploadRejected(f'Upload mislukt: kies eerst een {limits.file_type_label}.')
     if len(names) > limits.max_files:
@@ -136,6 +149,19 @@ def _check_edi(path: Path, name: str) -> None:
 _CONTENT_CHECKS = {'.xml': _check_xml, '.json': _check_json, '.edi': _check_edi}
 
 
+def remove_stale_staging(incoming: Path, now: float | None = None) -> None:
+    """Remove staging folders that a crashed upload left behind (older than one hour)."""
+    if not incoming.is_dir():
+        return
+    limit = (time.time() if now is None else now) - STALE_STAGING_SECONDS
+    for folder in incoming.glob(f'{STAGING_PREFIX}*'):
+        try:
+            if folder.is_dir() and folder.stat().st_mtime < limit:
+                shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            continue
+
+
 async def save_uploaded_files(files: list[UploadFile], names: list[str], folder: Path, limits: UploadLimits) -> None:
     """Copy the files to ``folder`` in chunks and check their size and content."""
     folder.mkdir(parents=True)
@@ -159,4 +185,5 @@ async def save_uploaded_files(files: list[UploadFile], names: list[str], folder:
             raise UploadRejected(f'Upload mislukt: "{name}" is leeg.')
         check = _CONTENT_CHECKS.get(path.suffix.lower())
         if check:
-            check(path, name)
+            # Parsing a large file takes a moment; do it outside the event loop so other requests go on
+            await asyncio.to_thread(check, path, name)

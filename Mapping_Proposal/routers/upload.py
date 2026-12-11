@@ -41,7 +41,14 @@ from services.metrics import metrics
 from services.proposals import AiStatus, ProposalStatus, ProposalStore, customer_folder_name
 from services.reuse_claims import claim_failed_version
 from services.storage import proposal_storage
-from services.upload_files import UploadLimits, UploadRejected, checked_file_names, save_uploaded_files
+from services.upload_files import (
+    STAGING_PREFIX,
+    UploadLimits,
+    UploadRejected,
+    checked_file_names,
+    remove_stale_staging,
+    save_uploaded_files,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +78,8 @@ async def upload_xml(
 
     # File types, number of files, sizes and names (user story 292); nothing is stored otherwise
     limits = UploadLimits.from_config()
-    staging = incoming_dir() / f'.upload-{uuid.uuid4().hex}'
+    remove_stale_staging(incoming_dir())
+    staging = incoming_dir() / f'{STAGING_PREFIX}{uuid.uuid4().hex}'
     try:
         names = checked_file_names([file.filename for file in files], limits)
         await save_uploaded_files(files, names, staging, limits)
@@ -84,7 +92,8 @@ async def upload_xml(
     except Exception as error:
         metrics.record_upload('error')
         logger.error('Failed to receive the uploaded files for %r: %s', customer, error)
-        raise HTTPException(status_code=500, detail=f'Upload mislukt: {error}') from None
+        # The details stay in the log; the analist gets a message without internal paths
+        raise HTTPException(status_code=500, detail='Upload mislukt: de bestanden konden niet ontvangen worden. Probeer het opnieuw.') from None
     finally:
         # A rejected or half-failed upload leaves nothing behind (after success the folder was moved)
         shutil.rmtree(staging, ignore_errors=True)
