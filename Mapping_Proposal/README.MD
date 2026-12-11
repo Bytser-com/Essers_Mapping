@@ -407,6 +407,8 @@ Checks before anything is stored (`services/upload_files.py`, user story 292):
 - File names: only the last part of the name is kept; empty, hidden, reserved or too long names, names with characters such as `<>:"|?*`, and the same name twice (upper or lower case) are refused.
 - The files are copied to disk in chunks of 64 KiB, first into a hidden folder in the source folder (the watcher skips it). Only when all checks pass and the proposal exists on SFTP is that folder renamed to the upload folder. A rejected or half-failed upload leaves nothing behind.
 - Every refusal gives HTTP 400 or 413 with a message that starts with `Upload mislukt:`; the frontend shows it on the Home page.
+- The extension is stored in lower case (`ORDER.XML` becomes `ORDER.xml`), because the pipeline looks for `*.xml`. A staging folder that a crashed upload left behind is removed by the next upload after one hour.
+- Until user story 278 adds the JSON and EDI parsers, an upload with only JSON or EDI files is moved to `failed/` by the watcher and its proposal is shown as failed, so the customer and type are not blocked.
 
 ### Automatic AI start for uploads
 
