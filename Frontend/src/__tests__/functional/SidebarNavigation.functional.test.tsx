@@ -31,20 +31,20 @@ function treeLinks() {
 }
 
 describe('Sidebar navigation (story 319)', () => {
-  it('opens the home page from the Essers logo', () => {
+  it('TC-319-04 opens the home page from the Essers logo', () => {
     renderSidebar('/package-versions/nouryon/inbound/v2')
 
     expect(screen.getByRole('link', { name: 'Naar de hoofdpagina' })).toHaveAttribute('href', '/')
   })
 
-  it('shows no Version Control levels on Home', () => {
+  it('TC-319-02 shows no Version Control levels on Home', () => {
     renderSidebar('/')
 
     expect(screen.queryByRole('list', { name: 'Huidige locatie in Version Control' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('shows customer, type and version as clickable levels on a version page', () => {
+  it('TC-319-02 shows customer, type and version as clickable levels on a version page', () => {
     renderSidebar('/package-versions/nouryon/inbound/v2')
 
     const links = treeLinks()
@@ -56,7 +56,7 @@ describe('Sidebar navigation (story 319)', () => {
     expect(links[1]).not.toHaveAttribute('aria-current')
   })
 
-  it('marks the type as current page on the version history', () => {
+  it('TC-319-02 marks the type as current page on the version history', () => {
     renderSidebar('/package-versions/nouryon/outbound')
 
     const links = treeLinks()
@@ -64,7 +64,7 @@ describe('Sidebar navigation (story 319)', () => {
     expect(links[1]).toHaveAttribute('aria-current', 'page')
   })
 
-  it('keeps names with special characters intact in the links', () => {
+  it('TC-319-02 keeps names with special characters intact in the links', () => {
     renderSidebar('/package-versions/Van%20Roey%20%26%20Co/inbound')
 
     const links = treeLinks()
@@ -73,7 +73,7 @@ describe('Sidebar navigation (story 319)', () => {
     expect(links[1]).toHaveAttribute('href', '/package-versions/Van%20Roey%20%26%20Co/inbound')
   })
 
-  it('shows the customer level when Version Control is filtered on a customer', () => {
+  it('TC-319-02 shows the customer level when Version Control is filtered on a customer', () => {
     renderSidebar('/version-control?klant=nouryon')
 
     const links = treeLinks()
@@ -94,7 +94,7 @@ describe('Version Control filtered from the sidebar (story 319)', () => {
     fetchMock.mockResolvedValue(packages)
   })
 
-  it('opens the overview with the search set to the customer', async () => {
+  it('TC-319-02 opens the overview with the search set to the customer', async () => {
     render(
       <MemoryRouter initialEntries={['/version-control?klant=nouryon']}>
         <VersionControl />
@@ -131,7 +131,7 @@ describe('Backspace navigation (story 319)', () => {
     )
   }
 
-  it('goes back to the previous page outside input fields', async () => {
+  it('TC-319-03 goes back to the previous page outside input fields', async () => {
     renderPages()
     await userEvent.click(screen.getByRole('link', { name: 'Naar tweede' }))
     expect(screen.getByRole('heading', { name: 'Tweede' })).toBeInTheDocument()
@@ -141,7 +141,7 @@ describe('Backspace navigation (story 319)', () => {
     expect(await screen.findByRole('heading', { name: 'Eerste' })).toBeInTheDocument()
   })
 
-  it('keeps normal text editing in input fields and text areas', async () => {
+  it('TC-319-03 keeps normal text editing in input fields and text areas', async () => {
     renderPages()
     await userEvent.click(screen.getByRole('link', { name: 'Naar tweede' }))
 
@@ -155,7 +155,7 @@ describe('Backspace navigation (story 319)', () => {
     expect(screen.getByRole('heading', { name: 'Tweede' })).toBeInTheDocument()
   })
 
-  it('does nothing on the first page of the tab', () => {
+  it('TC-319-03 does nothing on the first page of the tab', () => {
     renderPages()
 
     fireEvent.keyDown(document.body, { key: 'Backspace' })
@@ -163,7 +163,7 @@ describe('Backspace navigation (story 319)', () => {
     expect(screen.getByRole('heading', { name: 'Eerste' })).toBeInTheDocument()
   })
 
-  it('ignores Backspace with a modifier key', async () => {
+  it('TC-319-03 ignores Backspace with a modifier key', async () => {
     renderPages()
     await userEvent.click(screen.getByRole('link', { name: 'Naar tweede' }))
 
