@@ -1,13 +1,10 @@
-"""Convert endpoint: Excel mapping proposal -> JSON mapping package on SFTP.
+"""Convert an Excel mapping proposal to a JSON mapping package on SFTP.
 
-POST /convert               multipart 'file' + form fields: parses proposal and stores MPackage.json on shared SFTP
-                            (/convert-and-upload and /convert/save are kept as hidden aliases)
+Not exposed as an HTTP endpoint: a package may only be created through POST /approve
+(analyst approval + AI review). The code is kept so it can be reused or registered
+again later; the conversion used by /approve lives in services/packages.py.
 
-The parsing and storing live in services/excel_converter.py and services/packages.py; this
-route checks the upload and translates errors to HTTP:
-
-    400  not an Excel file, empty file, workbook cannot be read, or missing form fields
-    502  the shared SFTP storage is not reachable
+The parsing and storing live in services/excel_converter.py and services/packages.py.
 """
 from __future__ import annotations
 
@@ -45,11 +42,7 @@ UPLOAD_RESPONSES: dict[int | str, dict] = {
 def get_packages_storage() -> Storage:
     return packages_storage()
 
-
-@router.post('/convert', status_code=status.HTTP_201_CREATED, responses=UPLOAD_RESPONSES,
-             summary='Convert an Excel mapping proposal and store the JSON package on the shared storage')
-@router.post('/convert-and-upload', status_code=status.HTTP_201_CREATED, include_in_schema=False)
-@router.post('/convert/save', status_code=status.HTTP_201_CREATED, include_in_schema=False)
+# No @router.post: not reachable from outside (only POST /approve creates packages)
 async def convert_and_upload_proposal(
     file: Annotated[UploadFile, File()],
     storage: Annotated[Storage, Depends(get_packages_storage)],

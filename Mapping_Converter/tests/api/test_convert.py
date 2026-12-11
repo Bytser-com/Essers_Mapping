@@ -1,16 +1,21 @@
+"""routers/convert.py is no longer an HTTP endpoint: only POST /approve creates packages.
+
+The conversion function is kept for reuse, so it is tested directly here instead of via
+POST /convert, /convert-and-upload or /convert/save.
+"""
+import asyncio
 import io
 import json
 
 import openpyxl
 import pytest
+from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
 
 from api import app
 from routers import convert as convert_router
 from scripts.errors import StorageError
 from services.storage import LocalStorage
-
-XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 
 def proposal_xlsx():
@@ -31,15 +36,20 @@ def packages_root(tmp_path):
 
 
 @pytest.fixture
-def client(packages_root, monkeypatch):
+def storage(packages_root, monkeypatch):
     monkeypatch.setenv('SFTP_SHARED_PACKAGES_DIR', '/Packages')
-    app.dependency_overrides[convert_router.get_packages_storage] = lambda: LocalStorage(packages_root)
-    yield TestClient(app)
-    app.dependency_overrides.clear()
+    return LocalStorage(packages_root)
 
 
 FORM = {'company': 'Nouryon', 'version': 'v4', 'proposal_type': 'outbound',
         'user_created': 'analist_a', 'package_version': '1.0.0'}
+
+
+def convert(storage, filename='proposal.xlsx', content=None, **overrides):
+    """Call convert_and_upload_proposal directly, as the (removed) route did."""
+    upload = UploadFile(file=io.BytesIO(proposal_xlsx() if content is None else content), filename=filename)
+    return asyncio.run(convert_router.convert_and_upload_proposal(
+        file=upload, storage=storage, **{**FORM, **overrides}))
 
 
 @pytest.mark.parametrize(('filename', 'content', 'detail'), [
@@ -47,49 +57,49 @@ FORM = {'company': 'Nouryon', 'version': 'v4', 'proposal_type': 'outbound',
     ('empty.xlsx', b'', 'empty'),
     ('corrupt.xlsx', b'not a zip or excel', 'Failed to parse Excel workbook'),
 ])
-def test_convert_rejects_unusable_files(client, filename, content, detail):
-    response = client.post('/convert', files={'file': (filename, content, XLSX)}, data=FORM)
-    assert response.status_code == 400
-    assert detail in response.json()['detail']
+def test_convert_rejects_unusable_files(storage, filename, content, detail):
+    with pytest.raises(HTTPException) as error:
+        convert(storage, filename=filename, content=content)
+    assert error.value.status_code == 400
+    assert detail in error.value.detail
 
 
-def test_convert_stores_the_package(client, packages_root):
-    response = client.post('/convert', files={'file': ('proposal.xlsx', proposal_xlsx(), XLSX)}, data=FORM)
+def test_convert_stores_the_package(storage, packages_root):
+    result = convert(storage)
 
-    assert response.status_code == 201
-    body = response.json()
-    assert body['status'] == 'success'
-    assert body['sftp_path'] == '/Packages/nouryon/v4/outbound/MPackage.json'
-    assert (body['company'], body['version'], body['proposal_type']) == ('nouryon', 'v4', 'outbound')
-    assert body['mapping_count'] == 1
-    assert body['package']['meta']['package_version'] == '1.0.0'
+    assert result.status == 'success'
+    assert result.sftp_path == '/Packages/nouryon/v4/outbound/MPackage.json'
+    assert (result.company, result.version, result.proposal_type) == ('nouryon', 'v4', 'outbound')
+    assert result.mapping_count == 1
+    assert result.package.meta.package_version == '1.0.0'
     stored = json.loads((packages_root / 'nouryon/v4/outbound/MPackage.json').read_text(encoding='utf-8'))
     assert stored['mappings'][0]['target_path'] == '/DEST/HEADER/DOC_NUM'
 
 
-def test_convert_upload_and_save_aliases_still_work(client):
-    res1 = client.post('/convert-and-upload', files={'file': ('proposal.xlsx', proposal_xlsx(), XLSX)}, data=FORM)
-    assert res1.status_code == 201
-    res2 = client.post('/convert/save', files={'file': ('proposal.xlsx', proposal_xlsx(), XLSX)}, data=FORM)
-    assert res2.status_code == 201
-
-
 @pytest.mark.parametrize('field', ['company', 'version', 'proposal_type'])
-def test_convert_requires_the_form_fields(client, field):
-    response = client.post('/convert', files={'file': ('proposal.xlsx', proposal_xlsx(), XLSX)},
-                           data={**FORM, field: '  '})
-    assert response.status_code == 400
+def test_convert_requires_the_form_fields(storage, field):
+    with pytest.raises(HTTPException) as error:
+        convert(storage, **{field: '  '})
+    assert error.value.status_code == 400
 
 
-def test_convert_returns_502_when_storage_fails(client, monkeypatch):
+def test_convert_returns_502_when_storage_fails(storage, monkeypatch):
     def broken(*args, **kwargs):
         raise StorageError('Cannot connect to SFTP')
 
     monkeypatch.setattr(convert_router, 'save_mapping_package', broken)
-    response = client.post('/convert', files={'file': ('proposal.xlsx', proposal_xlsx(), XLSX)}, data=FORM)
+    with pytest.raises(HTTPException) as error:
+        convert(storage)
 
-    assert response.status_code == 502
-    assert response.json()['detail'] == 'De bestanden zijn tijdelijk niet bereikbaar'
+    assert error.value.status_code == 502
+    assert error.value.detail == 'De bestanden zijn tijdelijk niet bereikbaar'
+
+
+@pytest.mark.parametrize('path', ['/convert', '/convert-and-upload', '/convert/save'])
+def test_convert_routes_are_not_exposed(path):
+    """Story 318: packages are only created through POST /approve."""
+    response = TestClient(app).post(path, files={'file': ('proposal.xlsx', proposal_xlsx())}, data=FORM)
+    assert response.status_code in (404, 405)
 
 
 def test_packages_storage_dependency(monkeypatch):

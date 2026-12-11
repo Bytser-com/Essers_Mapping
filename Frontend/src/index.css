@@ -72,4 +72,13 @@
   .status--review {
     @apply border-anthracite bg-white text-anthracite;
   }
+
+  [popovertarget='approve-menu'] { anchor-name: --approve-menu; }
+  #approve-menu {
+    position-anchor: --approve-menu;
+    inset: auto;
+    top: anchor(bottom);
+    right: anchor(right);
+    margin-top: 4px;
+  }
 }

@@ -178,7 +178,7 @@ describe('proposalStore', () => {
             title: 'Voorstel goedgekeurd.',
             message: 'Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.',
         })
-        expect(approveProposal).toHaveBeenCalledWith('brunos', 'v1', 'inbound', 'Valid change')
+        expect(approveProposal).toHaveBeenCalledWith('brunos', 'v1', 'inbound', 'Valid change', false)
     })
 
     it('sets actionError and approvalMessage error when approveProposal fails', async () => {
@@ -197,6 +197,41 @@ describe('proposalStore', () => {
             type: 'error',
             title: 'Goedkeuren mislukt.',
             message: 'Approve failed',
+        })
+    })
+
+    it('IT2627T06-318 passes override true and shows the override message', async () => {
+        // Arrange
+        useProposalStore.setState({ proposal: PROPOSAL, approvalMessage: null })
+        approveProposal.mockResolvedValue(true)
+
+        // Act
+        const result = await useProposalStore.getState().approveProposal('brunos', 'v1', 'Bewust afgeweken', true)
+
+        // Assert
+        expect(result).toBe(true)
+        expect(approveProposal).toHaveBeenCalledWith('brunos', 'v1', 'inbound', 'Bewust afgeweken', true)
+        expect(useProposalStore.getState().approvalMessage).toEqual({
+            type: 'success',
+            title: 'Voorstel goedgekeurd na overschrijving.',
+            message: 'De AI-controle is overschreven en het voorstel is geconverteerd naar een Mapping Package.',
+        })
+    })
+
+    it('IT2627T06-318 shows "Overschrijven mislukt." when the override fails', async () => {
+        // Arrange
+        useProposalStore.setState({ proposal: PROPOSAL, approvalMessage: null })
+        approveProposal.mockRejectedValue(new Error('Omzetting mislukt'))
+
+        // Act
+        const result = await useProposalStore.getState().approveProposal('brunos', 'v1', 'Ok', true)
+
+        // Assert
+        expect(result).toBe(false)
+        expect(useProposalStore.getState().approvalMessage).toEqual({
+            type: 'error',
+            title: 'Overschrijven mislukt.',
+            message: 'Omzetting mislukt',
         })
     })
 

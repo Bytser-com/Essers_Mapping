@@ -35,3 +35,6 @@ LEGACY_IN_REVIEW = 'In review'
 
 # Statuses in which an analyst may approve a proposal.
 APPROVABLE_STATUSES = frozenset({ProposalStatus.READY_FOR_REVIEW, ProposalStatus.IN_REVIEW, LEGACY_IN_REVIEW})
+
+# Statuses in which an analyst may approve a proposal despite the AI rejection (story IT2627T06-318).
+OVERRIDABLE_STATUSES = frozenset({ProposalStatus.RETURNED})
