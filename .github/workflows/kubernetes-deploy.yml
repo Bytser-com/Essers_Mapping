@@ -569,7 +569,7 @@ jobs:
           done
 
           if [ "$READY" != "true" ]; then
-            HEALTH_MSG=$(kubectl -n argocd get application "$ARGOCD_APP" -o jsonpath='{.status.health.message}' 2>/dev/null || true)
+            HEALTH_MSG=$(kubectl -n argocd get application "$ARGOCD_APP" -o jsonpath='{.status.health.message}' 2>/dev/null | tr '\r\n' ' ' | xargs || true)
             echo "::error::Argo CD application ${ARGOCD_APP} did not become Synced and Healthy in time. ${HEALTH_MSG}"
             kubectl -n argocd describe application "$ARGOCD_APP" || true
             exit 1
