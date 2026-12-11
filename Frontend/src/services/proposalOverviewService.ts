@@ -191,3 +191,14 @@ export function formatUploadedAt(isoDate: string, timeZone?: string): string {
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? ''
   return `${part('day')}/${part('month')}/${part('year')} ${part('hour')}:${part('minute')}`
 }
+
+// Which service retries a failed AI run (story IT2627T06-155)
+export type RetryTarget = 'proposal' | 'converter'
+
+export function retryTarget(status: ProposalStatus | string, aiStatus: AiStatus | null): RetryTarget | null {
+  if (aiStatus !== 'FAILED') return null
+  const normalized = normalizeStatus(status)
+  if (normalized === 'AI_GENERATING') return 'proposal'
+  if (normalized === 'RETURNED' || normalized === 'IN_REVIEW') return 'converter'
+  return null
+}
