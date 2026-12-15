@@ -62,6 +62,8 @@ class EnvoyGatewayConfigTests(unittest.TestCase):
         proxy_np = _load_yaml_docs(EG_DIR / "base" / "network-policy.yaml")[0]
         self.assertEqual(proxy_np["kind"], "NetworkPolicy")
         self.assertEqual(proxy_np["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/component"], "proxy")
+        open_ports = {p["port"] for r in proxy_np["spec"]["ingress"] if "from" not in r for p in r.get("ports", [])}
+        self.assertTrue({10080, 10443, 19003}.issubset(open_ports), f"Expected 10080, 10443, 19003 in {open_ports}")
         ports_19001 = [r for r in proxy_np["spec"]["ingress"] if any(p["port"] == 19001 for p in r.get("ports", []))]
         self.assertEqual(len(ports_19001), 1)
         self.assertEqual(ports_19001[0]["from"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"], "monitoring")
