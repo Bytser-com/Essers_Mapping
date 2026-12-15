@@ -11,7 +11,7 @@ on:
         type: string
         default: apply
       skip_addons:
-        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, KEDA, metrics-server, Argo CD)"
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, envoy-gateway, monitoring, KEDA, metrics-server, Argo CD)"
         type: boolean
         default: false
 
@@ -23,7 +23,7 @@ on:
         options: [apply, validate, restart]
         default: validate
       skip_addons:
-        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, KEDA, metrics-server, Argo CD)"
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, envoy-gateway, monitoring, KEDA, metrics-server, Argo CD)"
         type: boolean
         default: false
 
@@ -46,7 +46,7 @@ env:
   NAMESPACE: "essers-mapping-${{ (github.base_ref || github.ref_name) == 'main' && 'production' || 'testing' }}"
   METALLB_VERSION: "v0.14.9"
   LONGHORN_CHART_VERSION: "1.13.0"
-  INGRESS_NGINX_CHART_VERSION: "4.15.1"
+  ENVOY_GATEWAY_CHART_VERSION: "v1.10.1"
   PROMETHEUS_STACK_CHART_VERSION: "96.0.0"
   KEDA_CHART_VERSION: "2.21.1"
   METRICS_SERVER_CHART_VERSION: "3.14.0"
@@ -182,6 +182,17 @@ jobs:
             test -f "cluster-addons/argocd/values.yaml"
             test -f "cluster-addons/argocd/applications/testing.yaml"
             test -f "cluster-addons/argocd/applications/production.yaml"
+          fi
+
+          if [ -d "cluster-addons/envoy-gateway" ]; then
+            for env_dir in testing production; do
+              if [ -f "cluster-addons/envoy-gateway/${env_dir}/kustomization.yaml" ]; then
+                echo "Validating Kustomize build for cluster addon: envoy-gateway (${env_dir})..."
+                kubectl kustomize "cluster-addons/envoy-gateway/${env_dir}" > "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+                grep -q "kind: Gateway" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+                grep -q "kind: EnvoyProxy" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+              fi
+            done
           fi
 
           if [ -d "cluster-addons/cloudflared" ]; then
@@ -332,7 +343,7 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Reconcile cluster addons (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, cloudflared, KEDA, metrics-server, Argo CD)
+      - name: Reconcile cluster addons (MetalLB, Longhorn, cert-manager, envoy-gateway, monitoring, cloudflared, KEDA, metrics-server, Argo CD)
         if: steps.manifests.outputs.exists == 'true' && env.MODE == 'apply' && steps.addons.outputs.run == 'true'
         shell: bash
         run: |
@@ -411,23 +422,48 @@ jobs:
             fi
           fi
 
-          # 4. Ingress NGINX Controller (Binds dedicated LoadBalancer IP .101 or .201)
-          INGRESS_VALUES="cluster-addons/ingress-nginx/values-${OVERLAY}.yaml"
-          if [ -f "$INGRESS_VALUES" ]; then
-            echo "Reconciling ingress-nginx (${INGRESS_NGINX_CHART_VERSION}) for ${OVERLAY}..."
-            helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx --force-update
-            helm repo update ingress-nginx
-            echo "Running helm upgrade --install ingress-nginx (${INGRESS_NGINX_CHART_VERSION})..."
-            helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
-              --version "${INGRESS_NGINX_CHART_VERSION}" \
-              --namespace ingress-nginx \
+          # 4. Envoy Gateway (Replaces legacy ingress-nginx; binds MetalLB IP .101 or .201)
+          # Clean up any legacy ingress-nginx installation first so MetalLB releases .101/.201
+          if helm status ingress-nginx -n ingress-nginx >/dev/null 2>&1; then
+            echo "Removing legacy ingress-nginx Helm release before Envoy Gateway cutover..."
+            helm uninstall ingress-nginx -n ingress-nginx --wait --timeout 3m || true
+          fi
+          if kubectl get namespace ingress-nginx >/dev/null 2>&1; then
+            echo "Removing legacy ingress-nginx namespace..."
+            kubectl delete namespace ingress-nginx --ignore-not-found --wait=true --timeout=120s || true
+          fi
+          kubectl delete ingressclass nginx --ignore-not-found || true
+
+          ENVOY_VALUES="cluster-addons/envoy-gateway/values-${OVERLAY}.yaml"
+          if [ -f "$ENVOY_VALUES" ]; then
+            echo "Reconciling Envoy Gateway (${ENVOY_GATEWAY_CHART_VERSION}) for ${OVERLAY}..."
+            helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
+              --version "${ENVOY_GATEWAY_CHART_VERSION}" \
+              --namespace envoy-gateway-system \
               --create-namespace \
-              -f "$INGRESS_VALUES" \
+              -f "$ENVOY_VALUES" \
               --wait \
               --timeout 5m
+
+            if [ -f "cluster-addons/envoy-gateway/${OVERLAY}/kustomization.yaml" ]; then
+              echo "Applying Envoy Gateway GatewayClass, EnvoyProxy, Certificates, Gateway & Policies for ${OVERLAY}..."
+              kubectl apply -k "cluster-addons/envoy-gateway/${OVERLAY}"
+              kubectl rollout status deployment/envoy-gateway -n envoy-gateway-system --timeout=180s
+            fi
           fi
 
           # 5. Cloudflare Tunnel (cloudflared) for Secure Public Access (No Port Forwarding)
+          if [ -d "cluster-addons/envoy-gateway" ]; then
+            for env_dir in testing production; do
+              if [ -f "cluster-addons/envoy-gateway/${env_dir}/kustomization.yaml" ]; then
+                echo "Validating Kustomize build for cluster addon: envoy-gateway (${env_dir})..."
+                kubectl kustomize "cluster-addons/envoy-gateway/${env_dir}" > "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+                grep -q "kind: Gateway" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+                grep -q "kind: EnvoyProxy" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+              fi
+            done
+          fi
+
           if [ -d "cluster-addons/cloudflared" ]; then
             echo "Reconciling Cloudflare Tunnel (cloudflared)..."
             kubectl apply -f "cluster-addons/cloudflared/namespace.yaml"
@@ -480,8 +516,14 @@ jobs:
             fi
 
             if [ -d "cluster-addons/monitoring/service-monitors" ]; then
-              echo "Applying monitoring ServiceMonitors..."
+              echo "Applying monitoring ServiceMonitors & PodMonitors..."
+              kubectl delete servicemonitor ingress-nginx-monitor -n monitoring --ignore-not-found || true
               kubectl apply -f "cluster-addons/monitoring/service-monitors/"
+            fi
+
+            if [ -f "cluster-addons/monitoring/gateway/httproute-${OVERLAY}.yaml" ]; then
+              echo "Applying Grafana Envoy Gateway HTTPRoute & TrafficPolicy for ${OVERLAY}..."
+              kubectl apply -f "cluster-addons/monitoring/gateway/httproute-${OVERLAY}.yaml"
             fi
 
             if [ -d "cluster-addons/monitoring/alerts" ]; then
