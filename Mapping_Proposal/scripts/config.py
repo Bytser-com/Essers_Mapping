@@ -289,6 +289,28 @@ def ai_max_attempts(provider: str) -> int:
     return _int_env('AI_MAX_ATTEMPTS', default, 1)
 
 
+def upload_heartbeat_seconds() -> float:
+    """How often a worker marks the uploads it is handling as still alive (UPLOAD_HEARTBEAT_SECONDS, default 15)."""
+    _load_env()
+    try:
+        return max(1.0, float(os.getenv('UPLOAD_HEARTBEAT_SECONDS', '15')))
+    except ValueError:
+        return 15.0
+
+
+def upload_stale_seconds() -> float:
+    """After how long without a heartbeat another worker takes over an upload (UPLOAD_STALE_SECONDS,
+    default 120). At least three heartbeats and at least 60 s, so a slow heartbeat or a shared volume
+    that shows changes a little late (NFS caches file lookups for up to a minute) is never mistaken
+    for a crash."""
+    _load_env()
+    try:
+        value = float(os.getenv('UPLOAD_STALE_SECONDS', '120'))
+    except ValueError:
+        value = 120.0
+    return max(value, 3 * upload_heartbeat_seconds(), 60.0)
+
+
 def ai_retry_max_attempts() -> int:
     """Maximum whole-job attempts by the upload watcher (default 3)."""
     return _int_env('AI_RETRY_MAX_ATTEMPTS', 3, 1)
@@ -310,3 +332,39 @@ def ai_retry_max_delay_seconds() -> float:
         return max(0.0, float(os.getenv('AI_RETRY_MAX_DELAY_SECONDS', '600')))
     except ValueError:
         return 600.0
+
+
+# ---------------------------------------------------------------------------
+# Limits for POST /upload (user story 292). Defaults: 50 files, 25 MiB per file (same as
+# SFTP_RUNTIME_MAX_FILE_SIZE_BYTES of the Runtime) and 45 MiB per upload, below the 50 MB that
+# the frontend proxy and the ingress let through (client_max_body_size / proxy-body-size).
+# XML, JSON and EDI are accepted; the pipeline reads JSON and EDI once user story 278 is done.
+# ---------------------------------------------------------------------------
+DEFAULT_UPLOAD_EXTENSIONS = '.xml,.json,.edi'
+
+
+def upload_max_files() -> int:
+    """Maximum number of files in one upload (UPLOAD_MAX_FILES, default 50)."""
+    return _int_env('UPLOAD_MAX_FILES', 50, 1)
+
+
+def upload_max_file_bytes() -> int:
+    """Maximum size of one uploaded file in bytes (UPLOAD_MAX_FILE_BYTES, default 25 MiB)."""
+    return _int_env('UPLOAD_MAX_FILE_BYTES', 25 * 1024 * 1024, 1)
+
+
+def upload_max_total_bytes() -> int:
+    """Maximum size of all files of one upload together in bytes (UPLOAD_MAX_TOTAL_BYTES, default 45 MiB)."""
+    return _int_env('UPLOAD_MAX_TOTAL_BYTES', 45 * 1024 * 1024, 1)
+
+
+def upload_allowed_extensions() -> tuple[str, ...]:
+    """File extensions accepted by POST /upload (comma-separated UPLOAD_ALLOWED_EXTENSIONS, default .xml,.json,.edi)."""
+    _load_env()
+    configured = os.getenv('UPLOAD_ALLOWED_EXTENSIONS', DEFAULT_UPLOAD_EXTENSIONS)
+    extensions = []
+    for value in configured.split(','):
+        value = value.strip().lower()
+        if value:
+            extensions.append(value if value.startswith('.') else f'.{value}')
+    return tuple(extensions) or tuple(DEFAULT_UPLOAD_EXTENSIONS.split(','))

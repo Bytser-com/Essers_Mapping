@@ -1,0 +1,112 @@
+# ==============================================================================
+# PREPARATION STAGE: ENVOY GATEWAY HTTPROUTE & TRAFFIC POLICY
+# - Attached to the central `Gateway/essers-gateway` (`envoy-gateway-system`):
+#     * Testing:    192.168.100.101 (Ports 80 -> 443 redirect, TLS on 443)
+#     * Production: 192.168.100.201 (Ports 80 -> 443 redirect, TLS on 443)
+# - Forwards decrypted HTTPS traffic as plain HTTP to `frontend:8080`.
+# - `BackendTrafficPolicy` overrides Envoy's 15s default timeout to 300s so
+#   large uploads (50 MB) and long-running AI proposal requests succeed.
+# ==============================================================================
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: essers-frontend-route
+  labels:
+    app.kubernetes.io/name: frontend
+    app.kubernetes.io/component: gateway-route
+    app.kubernetes.io/tier: frontend
+    essers.io/zone: preparation
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: essers-gateway
+      namespace: envoy-gateway-system
+      sectionName: https-frontend
+  hostnames:
+    - your-domain.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /auth/callback
+      backendRefs:
+        - name: frontend
+          port: 8080
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /auth
+      backendRefs:
+        - name: keycloak
+          port: 8080
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: frontend
+          port: 8080
+---
+# Fallback route for direct LAN IP access (https://192.168.100.101 or .201)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: essers-frontend-lan-route
+  labels:
+    app.kubernetes.io/name: frontend
+    app.kubernetes.io/component: gateway-route
+    app.kubernetes.io/tier: frontend
+    essers.io/zone: preparation
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: essers-gateway
+      namespace: envoy-gateway-system
+      sectionName: https-lan-fallback
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /auth/callback
+      backendRefs:
+        - name: frontend
+          port: 8080
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /auth
+      backendRefs:
+        - name: keycloak
+          port: 8080
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: frontend
+          port: 8080
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: essers-frontend-traffic-policy
+  labels:
+    app.kubernetes.io/name: frontend
+    app.kubernetes.io/component: gateway-policy
+    essers.io/zone: preparation
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: essers-frontend-route
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: essers-frontend-lan-route
+  timeout:
+    tcp:
+      connectTimeout: 60s
+    http:
+      requestTimeout: 300s
+      streamIdleTimeout: 300s

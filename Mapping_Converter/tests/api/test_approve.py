@@ -291,9 +291,10 @@ def test_trigger_ai_review_accepted_converts_and_saves_package(proposals_root, t
     pkg_file = packages_root / 'nouryon' / 'v1' / 'inbound' / 'MPackage.json'
     assert pkg_file.exists()
     pkg_data = json.loads(pkg_file.read_text(encoding='utf-8'))
+    assert pkg_data['schema_version'] == '3.0'
     assert len(pkg_data['mappings']) == 1
     assert pkg_data['mappings'][0]['target_path'] == '/DEST/HEADER/DOC_NUM'
-    assert pkg_data['mappings'][0]['source_path'] == '/SRC/HEADER/NUMBER'
+    assert pkg_data['mappings'][0]['expression'] == {'type': 'field', 'path': '/SRC/HEADER/NUMBER'}
 
     # Verify proposal files are removed from proposals storage after conversion
     assert not excel_file.exists()
@@ -815,6 +816,43 @@ def test_normal_approval_is_logged_as_info_without_warning(client, proposals_roo
         assert part in approved[0].getMessage()
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert all(SECRET_DESCRIPTION not in r.getMessage() for r in caplog.records)
+
+
+def test_invalid_mapping_rule_during_approve_returns_422_with_details(client, proposals_root, monkeypatch):
+    """Story IT2627T06-287: invalid rules in v7 Excel fail with clear 422 message."""
+    from tests.conftest import make_v7_workbook
+
+    content = make_v7_workbook([[
+        'MP-001', None, None, None,
+        '/SHP_OBDLV_SAVE_REPLICA05/IDOC', 'E1BPOBDLVHDR', 'TEMPERATURE',
+        'FIXED', '15.5',  # missing ', F' type code
+    ]])
+
+    folder = proposals_root / 'nouryon' / 'v1' / 'inbound'
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'proposal.xlsx').write_bytes(content)
+    meta_file = folder / 'metadata.json'
+    meta_file.write_text(json.dumps({'customer': 'Nouryon', 'status': 'In review', 'filename': 'proposal.xlsx'}),
+                         encoding='utf-8')
+
+    monkeypatch.setattr('scripts.pipeline.run_review', accepted_review)
+
+    response = client.post(URL, json={'description': 'Test v7 validation'})
+
+    assert response.status_code == 422
+    detail = response.json()['detail']
+    assert 'Row 3 (MP-001)' in detail
+    assert 'FIXED' in detail
+    meta = json.loads(meta_file.read_text(encoding='utf-8'))
+    assert meta['status'] == 'IN_REVIEW'
+    assert meta['ai_status'] is None
+    assert meta['conversion_status'] == 'FAILED'
+    assert 'Row 3 (MP-001)' in meta['conversion_error']
+
+    # Validation errors must not be treated as stuck technical AI failures by /ai-retry
+    retry_response = client.post('/ai-retry')
+    assert retry_response.status_code == 200
+    assert retry_response.json()['retried_count'] == 0
 
 
 # --- Story IT2627T06-155: retry a failed AI run from the proposal overview -----

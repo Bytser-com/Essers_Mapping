@@ -79,18 +79,22 @@ The project uses a unified environment file located in the parent directory (`..
 
 ---
 
-### Step 2: Start Local SFTP Storage Servers
+### Step 2: Start Local SFTP Storage Servers & Keycloak (OIDC)
 
-Launch the multi-tenant SFTPGo containers (`sftp-shared` on port `2222` and `sftp-runtime` on port `2223`):
+Launch the multi-tenant SFTPGo containers (`sftp-shared` on port `2222`, `sftp-runtime` on port `2223`) and **Keycloak** (port `8090`, auto-importing the `essers-mapping` realm from `Scripts/keycloak/essers-mapping-realm.json`):
 
 ```bash
 docker compose -f Scripts/docker-compose.sftp.yml up -d
 ```
 
-* Verify both containers are running:
+* Verify all containers are running:
   ```bash
   docker compose -f Scripts/docker-compose.sftp.yml ps
   ```
+
+* Pre-seeded local Keycloak accounts (password: `devpassword`, see `docs/AUTH_CONTRACT.md`):
+  * **`jan.janssens`** (role: `analyst`) — full access to the application and APIs
+  * **`bezoeker`** (role: `viewer`) — authenticated user without `analyst` role (`403` testing)
 
 * *(Optional)* Seed mapping packages and proposals onto the SFTP server:
   ```bash
@@ -193,10 +197,11 @@ The Vite development server automatically reverse-proxies `/api/proposal/*` to p
 
 | Service | Port | Description | URL / Interface | Default Credentials |
 | :--- | :--- | :--- | :--- | :--- |
-| **Frontend UI** | `5173` | React web application | [http://localhost:5173](http://localhost:5173) | — |
-| **Mapping Proposal API** | `8000` | FastAPI mapping & upload service | [http://localhost:8000/docs](http://localhost:8000/docs) | — |
-| **Mapping Converter API** | `8001` | FastAPI approval, AI review & package converter | [http://localhost:8001/docs](http://localhost:8001/docs) | — |
-| **Version Control API** | `8085` | Spring Boot proposal history | [http://localhost:8085/proposals](http://localhost:8085/proposals) | — |
+| **Frontend UI** | `5173` | React web application (OIDC PKCE protected) | [http://localhost:5173](http://localhost:5173) | `jan.janssens` / `devpassword` |
+| **Keycloak (OIDC / SSO)** | `8090` | Local Identity Provider (`essers-mapping` realm) | [http://localhost:8090](http://localhost:8090) | `admin` / `devpassword` |
+| **Mapping Proposal API** | `8000` | FastAPI mapping & upload service | [http://localhost:8000/docs](http://localhost:8000/docs) | Bearer JWT (`analyst`) |
+| **Mapping Converter API** | `8001` | FastAPI approval, AI review & package converter | [http://localhost:8001/docs](http://localhost:8001/docs) | Bearer JWT (`analyst`) |
+| **Version Control API** | `8085` | Spring Boot proposal history | [http://localhost:8085/proposals](http://localhost:8085/proposals) | Bearer JWT (`analyst`) |
 | **Shared SFTP (SFTP)** | `2222` | SFTPGo shared proposals server | `sftp://localhost:2222/Proposals` | `shareduser` / `devpassword` |
 | **Shared SFTP (WebUI)**| `8081` | Web file browser for `sftp-shared` | [http://localhost:8081](http://localhost:8081) | `shareduser` / `devpassword` |
 | **Runtime SFTP (SFTP)**| `2223` | SFTPGo runtime packages server | `sftp://localhost:2223/Packages` | `runtimeuser` / `devpassword` |

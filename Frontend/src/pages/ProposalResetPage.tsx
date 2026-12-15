@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useHomeStore } from '../stores/homeStore'
+import { authFetch } from '../services/authFetch'
 import { useTranslation } from '../i18n'
 
 export default function ProposalResetPage() {
@@ -15,8 +16,8 @@ export default function ProposalResetPage() {
     async function executeReset() {
       try {
         await Promise.allSettled([
-          fetch('/api/proposal/ai-retry', { method: 'POST' }),
-          fetch('/api/converter/ai-retry', { method: 'POST' }),
+          authFetch('/api/proposal/ai-retry', { method: 'POST' }),
+          authFetch('/api/converter/ai-retry', { method: 'POST' }),
         ])
         await fetchProposals()
       } catch (err) {

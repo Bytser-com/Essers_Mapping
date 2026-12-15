@@ -1,4 +1,9 @@
 import { expect, test } from '@playwright/test'
+import { seedOidcSession } from './authHelpers'
+
+test.beforeEach(async ({ page }) => {
+  await seedOidcSession(page)
+})
 
 test.use({ timezoneId: 'Europe/Brussels', locale: 'nl-BE' })
 

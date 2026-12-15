@@ -185,7 +185,7 @@ def test_upload_with_a_file_that_is_not_xml_stores_nothing(client, incoming):
                            files=[xml('order.xml'), ('files', ('order.pdf', b'%PDF', 'application/pdf'))])
 
     assert response.status_code == 400
-    assert response.json()['detail'] == 'Upload mislukt: dit is geen XML-bestand.'
+    assert response.json()['detail'] == 'Upload mislukt: dit is geen XML-, JSON- of EDI-bestand.'
     assert not incoming.exists()
 
 

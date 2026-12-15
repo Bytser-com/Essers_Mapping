@@ -1,5 +1,6 @@
 // Mapping packages overview: data retrieved from Version_Control backend (GET /api/version-control/packages).
 
+import { authFetch } from './authFetch'
 import { VERSION_CONTROL_API } from './proposalOverviewService'
 
 // One package in the overview, same fields as MappingPackageOverviewDto in the backend.
@@ -45,7 +46,7 @@ export async function fetchPackages(
   signal?: AbortSignal,
 ): Promise<MappingPackageOverview[]> {
   const query = company ? `?${new URLSearchParams({ company }).toString()}` : ''
-  const response = await fetch(`${VERSION_CONTROL_API}/packages${query}`, { signal: signal ?? null })
+  const response = await authFetch(`${VERSION_CONTROL_API}/packages${query}`, { signal: signal ?? null })
   if (!response.ok) {
     throw new Error(`Loading mapping packages failed (HTTP ${response.status})`)
   }
@@ -60,7 +61,7 @@ export async function fetchPackageVersions(
   signal?: AbortSignal,
 ): Promise<PackageVersion[]> {
   const query = new URLSearchParams({ company, packageType }).toString()
-  const response = await fetch(`${VERSION_CONTROL_API}/packages/versions?${query}`, { signal: signal ?? null })
+  const response = await authFetch(`${VERSION_CONTROL_API}/packages/versions?${query}`, { signal: signal ?? null })
   if (!response.ok) {
     throw new Error(`Loading package versions failed (HTTP ${response.status})`)
   }
@@ -76,7 +77,7 @@ export async function setActivePackage(
   updatedBy?: string,
   signal?: AbortSignal,
 ): Promise<MappingPackageOverview> {
-  const response = await fetch(`${VERSION_CONTROL_API}/packages/active`, {
+  const response = await authFetch(`${VERSION_CONTROL_API}/packages/active`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -103,7 +104,7 @@ export async function fetchVersionChanges(
   signal?: AbortSignal,
 ): Promise<PackageVersionDetail> {
   const query = new URLSearchParams({ company, packageType, version }).toString()
-  const response = await fetch(`${VERSION_CONTROL_API}/packages/versions/changes?${query}`, { signal: signal ?? null })
+  const response = await authFetch(`${VERSION_CONTROL_API}/packages/versions/changes?${query}`, { signal: signal ?? null })
   if (!response.ok) {
     throw new Error(`Loading version changes failed (HTTP ${response.status})`)
   }

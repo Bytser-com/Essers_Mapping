@@ -77,6 +77,9 @@ configMapGenerator:
       - PUBLIC_FRONTEND_IP=192.168.100.201
       - PUBLIC_SFTP_SHARED_IP=192.168.100.202
       - PUBLIC_SFTP_RUNTIME_IP=192.168.100.203
+      - KC_HOSTNAME=https://production-essers.shystack.com/auth
+      - OIDC_ISSUER_URI=https://production-essers.shystack.com/auth/realms/essers-mapping
+      - OIDC_JWKS_URI=http://keycloak:8080/auth/realms/essers-mapping/protocol/openid-connect/certs
 
 # ==============================================================================
 # STRATEGIC MERGE PATCHES FOR PRODUCTION
@@ -84,6 +87,7 @@ configMapGenerator:
 patches:
   - path: patches/resources-patch.yaml
   - path: patches/loadbalancer-ips-patch.yaml
+  - path: patches/auth-config-patch.yaml
   - target:
       kind: Namespace
       name: essers-mapping

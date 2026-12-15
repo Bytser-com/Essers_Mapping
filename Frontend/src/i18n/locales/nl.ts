@@ -18,7 +18,7 @@ const nl = {
   sidebar: {
     appName: 'AI Mapping Engine',
     role: 'Analist',
-    settingsAriaLabel: 'Analist A, instellingen',
+    settingsAriaLabel: '{{name}}, instellingen',
   },
   settings: {
     closeBackdropAriaLabel: 'Instellingen sluiten',
@@ -236,6 +236,29 @@ const nl = {
     uploadServerUnreachable: 'Upload mislukt: de server is niet bereikbaar.',
     uploadFailedStatus: 'Upload mislukt (status {{status}}).',
     uploadFailed: 'Upload mislukt.',
+  },
+  auth: {
+    loading: 'Sessie controleren…',
+    redirectingToLogin: 'Doorsturen naar de loginpagina…',
+    completingLogin: 'Inloggen voltooien…',
+    sessionExpiredTitle: 'Sessie verlopen',
+    sessionExpiredDescription: 'Je sessie is verlopen. Log opnieuw in om verder te gaan.',
+    accessDeniedTitle: 'Geen toegang',
+    accessDeniedDescription:
+      'Je account heeft onvoldoende rechten om deze applicatie te gebruiken. Neem contact op met een beheerder.',
+    callbackErrorTitle: 'Inloggen mislukt',
+    callbackErrorDescription: 'Het aanmelden kon niet worden afgerond. Er is geen actieve sessie aangemaakt.',
+    callbackCancelledDescription:
+      'Het inloggen is geannuleerd of geweigerd. Er is geen actieve sessie aangemaakt.',
+    errorTitle: 'Authenticatie fout',
+    errorDescription: 'De authenticatieservice is momenteel niet bereikbaar.',
+    loginAgain: 'Opnieuw inloggen',
+    logout: 'Uitloggen',
+    roles: {
+      analyst: 'Analist',
+      admin: 'Beheerder',
+      noRole: 'Geen rol',
+    },
   },
 } as const
 

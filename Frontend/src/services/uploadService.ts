@@ -7,6 +7,7 @@
 // Like services/proposalOverviewService.ts the request goes through /api/proposal: in Kubernetes the
 // frontend proxies it to the backend, locally vite.config.js does the same.
 import { t } from '../i18n'
+import { authFetch } from './authFetch'
 
 const API_URL = '/api/proposal'
 
@@ -19,7 +20,7 @@ export async function uploadInterface(customerName: string, proposalType: string
   }
 
   // fetch only fails here when the API cannot be reached (not started, wrong URL)
-  const res = await fetch(`${API_URL}/upload`, { method: 'POST', body }).catch(() => {
+  const res = await authFetch(`${API_URL}/upload`, { method: 'POST', body }).catch(() => {
     throw new Error(t('errors.uploadServerUnreachable'))
   })
   if (!res.ok) {
@@ -32,7 +33,7 @@ export async function uploadInterface(customerName: string, proposalType: string
 // Starts generating a failed proposal again with the same interfaces and version (story IT2627T06-155)
 export async function retryProposalGeneration(customer: string, version: number, proposalType: string): Promise<void> {
   const params = new URLSearchParams({ customer, version: String(version), proposalType })
-  const res = await fetch(`${API_URL}/ai-retry?${params.toString()}`, { method: 'POST' }).catch(() => {
+  const res = await authFetch(`${API_URL}/ai-retry?${params.toString()}`, { method: 'POST' }).catch(() => {
     throw new Error('Opnieuw proberen mislukt: de server is niet bereikbaar.')
   })
   if (!res.ok) {

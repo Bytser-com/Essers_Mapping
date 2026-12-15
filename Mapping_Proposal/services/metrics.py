@@ -146,7 +146,7 @@ class ProposalMetricsCollector:
                         continue
                     if entry.name == 'failed':
                         counts['failed'] = sum(1 for child in entry.iterdir() if child.is_dir())
-                    elif entry.name.endswith('.processing'):
+                    elif entry.name.endswith(('.processing', '.retry')):  # being handled or waiting for a retry
                         counts['processing'] += 1
                     elif (entry / 'upload.json').is_file():
                         counts['pending'] += 1

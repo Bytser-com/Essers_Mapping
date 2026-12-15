@@ -1,4 +1,9 @@
 import { expect, test } from '@playwright/test'
+import { seedOidcSession } from './authHelpers'
+
+test.beforeEach(async ({ page }) => {
+  await seedOidcSession(page)
+})
 
 // E2E tests for the proposal page: scores, REVIEW_REQUIRED, the customer name and the Excel download.
 // User stories 46 (score), 49 (REVIEW_REQUIRED), 85 (download) and 86 (customer name).

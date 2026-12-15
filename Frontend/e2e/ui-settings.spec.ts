@@ -1,4 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
+import { seedOidcSession } from './authHelpers'
+
+test.beforeEach(async ({ page }) => {
+  await seedOidcSession(page)
+})
 
 async function mockEmptyProposals(page: Page) {
   await page.route('**/proposals*', (route) => {

@@ -1,9 +1,9 @@
 # ==============================================================================
 # CALICO ZERO-TRUST NETWORK POLICIES FOR MONITORING NAMESPACE
 # Strict isolation ensuring:
-#   1. External access to Grafana is ONLY permitted through the Ingress Controller.
+#   1. External access to Grafana is ONLY permitted through Envoy Gateway.
 #   2. Prometheus can scrape telemetry from authorized targets (monitoring stack,
-#      nodes, kubelet/cAdvisor, CoreDNS, ingress-nginx, and Essers apps).
+#      nodes, kubelet/cAdvisor, CoreDNS, envoy-gateway-system, and Essers apps).
 #   3. Unauthorized cross-namespace traffic is blocked.
 # ==============================================================================
 
@@ -17,7 +17,7 @@ spec:
   policyTypes:
     - Ingress
 ---
-# 1. GRAFANA INGRESS: Allow TCP 3000 from Ingress-Nginx Controller and Prometheus metrics scrape
+# 1. GRAFANA INGRESS: Allow TCP 3000 from Envoy Gateway and Prometheus metrics scrape
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -33,7 +33,11 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: ingress-nginx
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: prometheus
@@ -126,7 +130,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app: kube-prometheus-stack-operator
+      app: k8s-mon-operator
   policyTypes:
     - Ingress
   ingress:
@@ -167,14 +171,24 @@ spec:
           port: 9153
         - protocol: TCP
           port: 10250
-    # Kube-State-Metrics (8080/8081) & Ingress-Nginx Metrics (10254)
+    # Kube-State-Metrics (8080/8081)
     - ports:
         - protocol: TCP
           port: 8080
         - protocol: TCP
           port: 8081
+    # Envoy Gateway Data-Plane Proxy Metrics (19001)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+      ports:
         - protocol: TCP
-          port: 10254
+          port: 19001
     # Monitoring stack self-scrapes & Alertmanager inside monitoring namespace
     - to:
         - podSelector: {}

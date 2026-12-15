@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from models import MappingEntry, MappingPackage
+from scripts.mapping_expressions import FieldExpression
 from sftp_service import (
     SftpConfig,
     SftpFileNotFoundError,
@@ -121,7 +122,16 @@ def test_save_json_to_sftp_with_mocked_paramiko():
 
 
 def test_save_mapping_package_to_sftp_attaches_metadata():
-    package = MappingPackage(mappings=[MappingEntry(source_path="/A/B", target_path="/C/D")])
+    package = MappingPackage(
+        mappings=[
+            MappingEntry(
+                mapping_type="1:1",
+                target_path="/C/D",
+                data_type="S",
+                expression=FieldExpression(path="/A/B"),
+            )
+        ]
+    )
 
     with patch(
         "sftp_service.save_json_to_sftp", return_value="/Packages/nouryon/v1/inbound/MPackage.json"
@@ -136,7 +146,7 @@ def test_save_mapping_package_to_sftp_attaches_metadata():
         )
         assert res == "/Packages/nouryon/v1/inbound/MPackage.json"
         assert mock_save.called
-        assert package.schema_version == "1.0"
+        assert package.schema_version == "3.0"
         assert package.meta is not None
         assert package.meta.client_name == "nouryon"
         assert package.meta.package_version == "1.0.0"

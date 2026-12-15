@@ -1,6 +1,6 @@
 # H.Essers — Mapping Converter
 
-**Goal:** Take a mapping proposal that an analyst has reviewed and carry it through the rest of the design-time flow: from **approving** the proposal up to storing the **JSON mapping package** on the SFTP server. The package contains the exact `source_path` / `target_path` pairs the Runtime Backend (Java) uses to convert incoming customer XML into the standardized H.Essers schemas. It also includes an automated **AI Review** gate using Gemini to verify mapping consistency before deployment.
+**Goal:** Take a mapping proposal that an analyst has reviewed and carry it through the rest of the design-time flow: from **approving** the proposal up to storing the standardized **v3.0 JSON mapping package** (`schema_version: "3.0"`) on the SFTP server. The package contains the normalized mapping rules and expression ASTs the Runtime Backend (Java) uses to convert incoming customer XML into the standardized H.Essers schemas. It also includes an automated **AI Review** gate using Gemini to verify mapping consistency before deployment.
 
 This service does **not** generate proposals (that is `Mapping_Proposal`) and does **not** convert customer messages at runtime (that is `Runtime`).
 
@@ -49,13 +49,12 @@ flowchart TD
     Runtime -->|"4. Convert customer XML"| Runtime
 ```
 
-1. **Input:** an approved mapping proposal workbook (`.xlsx`, the standard template that Mapping_Proposal writes).
-2. **Extraction** (`services/excel_converter.py`): reads the `Mapping Proposal` sheet (or the first sheet named like it) and takes per row:
-   - **Source path:** `Source full path`, or `Source segment path` + `Source field name`.
-   - **Target path:** `Target full path`, or `Target segment path` + `Target field name`.
-   Rows without a target path are skipped.
-3. **Metadata** (`services/packages.py`): adds `schema_version` and a `meta` header (client name, package version, proposal type, UTC creation date, author).
-4. **Storage:** writes `MPackage.json` atomically to `/Packages/<company>/<version>/<proposal_type>/`.
+1. **Input:** an approved mapping proposal workbook (`.xlsx`, v6/v7 standardized template or legacy layout).
+2. **Extraction & Rule Parsing** (`services/excel_converter.py`, `services/path_builder.py`, `services/rule_parser.py`): reads the `Mapping Proposal` sheet (resetting stale Excel `<dimension>` metadata and enforcing 5 MB / 25 MB zip-bomb limits) and extracts per row:
+   - **Source & Target paths:** v6/v7 `Parent path` + `Segment name` + `Field name` (including `@attribute`, qualifier predicates, and numbered multi-line paths `1. ... / 2. ...`), with fallback for legacy `Full path` / `Segment path` layouts.
+   - **Rule types & ASTs (`schema_version: "3.0"`):** supports all 12 standardized rule types (`DIRECT`/`1:1`, `LOOP`, `FIXED`/`0:1`, `DATE`, `TIME`, `DATETIME`, `MANY`/`1:N`, `CONCAT`, `FALLBACK`/`COND`, `FORM`, `LOOKUP`, and `BLANK`/`IGNORE`/`1:0`). `BLANK` rows are skipped; invalid rules return HTTP `422` with row-level validation details.
+3. **Metadata** (`services/packages.py`): adds `schema_version` (`"3.0"`) and a `meta` header (client name, package version, proposal type, UTC creation date, author, approval description).
+4. **Storage:** writes `MPackage.json` atomically to `/Packages/<company>/<version>/<proposal_type>/` and updates `active.json`.
 
 ## Project folders
 
