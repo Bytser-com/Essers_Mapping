@@ -24,12 +24,12 @@ This directory provides the cluster-native **Keycloak** identity provider backed
 
 Configure these repository/environment secrets before running the Kubernetes Deploy workflow (`.github/workflows/kubernetes-deploy.yml`):
 
-| GitHub Secret | Target K8s Secret | Key | Default Username |
-| :--- | :--- | :--- | :--- |
-| `KEYCLOAK_DB_PASSWORD` | `keycloak-db-credentials` | `POSTGRES_PASSWORD` | `keycloak` (DB: `keycloak`) |
-| `KEYCLOAK_ADMIN_PASSWORD` | `keycloak-admin-credentials` | `KC_BOOTSTRAP_ADMIN_PASSWORD` | `admin` |
-| `GITHUB_SSO_CLIENT_ID` | `keycloak-github-sso-credentials` | `GITHUB_SSO_CLIENT_ID` | — |
-| `GITHUB_SSO_CLIENT_SECRET` | `keycloak-github-sso-credentials` | `GITHUB_SSO_CLIENT_SECRET` | — |
+| GitHub Secret / Variable | Type | Target K8s Secret | Key | Default Username |
+| :--- | :--- | :--- | :--- | :--- |
+| `KEYCLOAK_DB_PASSWORD` | Secret | `keycloak-db-credentials` | `POSTGRES_PASSWORD` | `keycloak` (DB: `keycloak`) |
+| `KEYCLOAK_ADMIN_PASSWORD` | Secret | `keycloak-admin-credentials` | `KC_BOOTSTRAP_ADMIN_PASSWORD` | `admin` |
+| `SSO_GITHUB_CLIENT_ID` | Variable (or Secret) | `keycloak-github-sso-credentials` | `GITHUB_SSO_CLIENT_ID` | — |
+| `SSO_GITHUB_CLIENT_SECRET` | Secret | `keycloak-github-sso-credentials` | `GITHUB_SSO_CLIENT_SECRET` | — |
 
 ---
 

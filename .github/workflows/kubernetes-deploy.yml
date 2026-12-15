@@ -95,8 +95,8 @@ jobs:
       # --- Keycloak OIDC & PostgreSQL Secrets ---
       KEYCLOAK_DB_PASSWORD: ${{ secrets.KEYCLOAK_DB_PASSWORD }}
       KEYCLOAK_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD }}
-      GITHUB_SSO_CLIENT_ID: ${{ secrets.GITHUB_SSO_CLIENT_ID }}
-      GITHUB_SSO_CLIENT_SECRET: ${{ secrets.GITHUB_SSO_CLIENT_SECRET }}
+      GITHUB_SSO_CLIENT_ID: ${{ vars.SSO_GITHUB_CLIENT_ID || secrets.SSO_GITHUB_CLIENT_ID }}
+      GITHUB_SSO_CLIENT_SECRET: ${{ secrets.SSO_GITHUB_CLIENT_SECRET }}
 
       # --- TLS & DNS-01 Challenge Configuration ---
       ACME_EMAIL: ${{ vars.ACME_EMAIL || 'admin@example.com' }}

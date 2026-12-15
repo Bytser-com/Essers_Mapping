@@ -167,8 +167,8 @@ class KeycloakKubernetesConfigTests(unittest.TestCase):
         github_secret = _find_doc(secret_docs, "Secret", "keycloak-github-sso-credentials")
         self.assertEqual(github_secret["stringData"]["GITHUB_SSO_CLIENT_ID"], "CHANGE_ME_GITHUB_SSO_CLIENT_ID")
         self.assertEqual(github_secret["stringData"]["GITHUB_SSO_CLIENT_SECRET"], "CHANGE_ME_GITHUB_SSO_CLIENT_SECRET")
-        self.assertIn("secrets.GITHUB_SSO_CLIENT_ID", workflow_text)
-        self.assertIn("secrets.GITHUB_SSO_CLIENT_SECRET", workflow_text)
+        self.assertIn("vars.SSO_GITHUB_CLIENT_ID", workflow_text)
+        self.assertIn("secrets.SSO_GITHUB_CLIENT_SECRET", workflow_text)
         self.assertIn("CHANGE_ME_GITHUB_SSO_CLIENT_ID", workflow_text)
         self.assertIn("CHANGE_ME_GITHUB_SSO_CLIENT_SECRET", workflow_text)
 
