@@ -347,9 +347,9 @@ spec:
         - alert: GatewayHigh5xxErrorRate
           expr: |
             (
-              sum by (cluster) (rate(envoy_http_downstream_rq_xx{envoy_response_code_class="5"}[5m]))
+              sum by (cluster) (rate(envoy_http_downstream_rq_xx{envoy_response_code_class="5", envoy_http_conn_manager_prefix!~"admin|stats"}[5m]))
               /
-              (sum by (cluster) (rate(envoy_http_downstream_rq_xx[5m])) > 0.05)
+              (sum by (cluster) (rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix!~"admin|stats"}[5m])) > 0.05)
             ) * 100 > 5
           for: 3m
           labels:

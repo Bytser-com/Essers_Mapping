@@ -22,10 +22,6 @@ deployment:
       limits:
         cpu: 300m
         memory: 384Mi
-  pod:
-    annotations:
-      prometheus.io/scrape: "true"
-      prometheus.io/port: "19001"
 
 config:
   envoyGateway:

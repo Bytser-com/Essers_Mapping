@@ -200,9 +200,6 @@ class TestMonitoringConfig(unittest.TestCase):
         self.assertIn("/stats/prometheus", pm_text)
 
         for env in ("testing", "production"):
-            eg_text = (ENVOY_GATEWAY_DIR / f"values-{env}.yaml").read_text(encoding="utf-8")
-            self.assertIn('prometheus.io/scrape: "true"', eg_text)
-            self.assertIn('prometheus.io/port: "19001"', eg_text)
             ep_text = (ENVOY_GATEWAY_DIR / env / "envoy-proxy.yaml").read_text(encoding="utf-8")
             self.assertRegex(ep_text, r"prometheus:\s*\n\s+disable:\s*false")
 

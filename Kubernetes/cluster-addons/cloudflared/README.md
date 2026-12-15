@@ -46,63 +46,78 @@ Log in to [Cloudflare Zero Trust Dashboard](https://one.dash.cloudflare.com/) an
 1. Click **Create a tunnel**.
 2. Name: `essers-k8s-testing` → Click **Save tunnel**.
 3. Select **Docker** environment and copy the tunnel token (string after `--token`).
-4. In the **Public Hostname** tab, add the Testing routes:
+4. In the **Public Hostname** tab, add the Testing routes (use `https://` on port `443` because Envoy Gateway redirects port `80` → `443` with `301`, and set **TLS → Origin Server Name** to match the hostname so SNI matches the Envoy Gateway listener):
    - **Route 1: Application Frontend (and `/api/*` Swagger docs)**
      - **Subdomain**: `testing-essers`
      - **Domain**: `shystack.com`
-     - **Service URL**: `http://192.168.100.101:80`
-     - Under **Additional application settings** → **HTTP Settings**:
-       - **HTTP Host Header**: `testing-essers.shystack.com`
+     - **Service URL**: `https://192.168.100.101:443`
+     - Under **Additional application settings**:
+       - **TLS → Origin Server Name**: `testing-essers.shystack.com`
+       - **HTTP Settings → HTTP Host Header**: `testing-essers.shystack.com`
    - **Route 2: Monitoring (Grafana)**
      - **Subdomain**: `monitor-testing`
      - **Domain**: `shystack.com`
-     - **Service URL**: `http://192.168.100.101:80`
-     - Under **Additional application settings** → **HTTP Settings**:
-       - **HTTP Host Header**: `monitor-testing.shystack.com`
+     - **Service URL**: `https://192.168.100.101:443`
+     - Under **Additional application settings**:
+       - **TLS → Origin Server Name**: `monitor-testing.shystack.com`
+       - **HTTP Settings → HTTP Host Header**: `monitor-testing.shystack.com`
    - **Route 3: Runtime Backend & Swagger UI (Testing ONLY)**
      - **Subdomain**: `runtime-testing-essers`
      - **Domain**: `shystack.com`
-     - **Service URL**: `http://192.168.100.101:80`
-     - Under **Additional application settings** → **HTTP Settings**:
-       - **HTTP Host Header**: `runtime-testing-essers.shystack.com`
+     - **Service URL**: `https://192.168.100.101:443`
+     - Under **Additional application settings**:
+       - **TLS → Origin Server Name**: `runtime-testing-essers.shystack.com`
+       - **HTTP Settings → HTTP Host Header**: `runtime-testing-essers.shystack.com`
    - **Route 4: Shared SFTPGo Web UI (Testing ONLY)**
      - **Subdomain**: `sftp-shared-testing-essers`
      - **Domain**: `shystack.com`
-     - **Service URL**: `http://192.168.100.101:80`
-     - Under **Additional application settings** → **HTTP Settings**:
-       - **HTTP Host Header**: `sftp-shared-testing-essers.shystack.com`
-   - **Route 5: Runtime SFTPGo Web UI (Testing ONLY)**
+     - **Service URL**: `https://192.168.100.101:443`
+     - Under **Additional application settings**:
+       - **TLS → Origin Server Name**: `sftp-shared-testing-essers.shystack.com`
+       - **HTTP Settings → HTTP Host Header**: `sftp-shared-testing-essers.shystack.com`
+   - **Route 5: Runtime SFTPGo Web UI**
      - **Subdomain**: `sftp-runtime-testing-essers`
      - **Domain**: `shystack.com`
-     - **Service URL**: `http://192.168.100.101:80`
-     - Under **Additional application settings** → **HTTP Settings**:
-       - **HTTP Host Header**: `sftp-runtime-testing-essers.shystack.com`
+     - **Service URL**: `https://192.168.100.101:443`
+     - Under **Additional application settings**:
+       - **TLS → Origin Server Name**: `sftp-runtime-testing-essers.shystack.com`
+       - **HTTP Settings → HTTP Host Header**: `sftp-runtime-testing-essers.shystack.com`
 
-   > **Security note:** Never add Routes 4 or 5 (SFTPGo Web UIs) to **Tunnel 2 (`essers-k8s-production`)** — SFTPGo Web UIs must remain private in production/staging.
+   > **Security note:** Never add Route 4 (`sftp-shared` Web UI) to **Tunnel 2 (`essers-k8s-production`)** — `sftp-shared` must remain private in production.
 
 ### Tunnel 2: Production Cluster
 1. Click **Create a tunnel**.
 2. Name: `essers-k8s-production` → Click **Save tunnel**.
 3. Select **Docker** environment and copy the tunnel token (string after `--token`).
-4. In the **Public Hostname** tab, add the Production routes:
+4. In the **Public Hostname** tab, add the Production routes (use `https://` on port `443` with **TLS → Origin Server Name** set to the hostname):
    - **Route 1: Application Frontend**
      - **Subdomain**: `production-essers`
      - **Domain**: `shystack.com`
-     - **Service URL**: `http://192.168.100.201:80`
-     - Under **Additional application settings** → **HTTP Settings**:
-       - **HTTP Host Header**: `production-essers.shystack.com`
+     - **Service URL**: `https://192.168.100.201:443`
+     - Under **Additional application settings**:
+       - **TLS → Origin Server Name**: `production-essers.shystack.com`
+       - **HTTP Settings → HTTP Host Header**: `production-essers.shystack.com`
    - **Route 2: Monitoring (Grafana)**
      - **Subdomain**: `monitor-production`
      - **Domain**: `shystack.com`
-     - **Service URL**: `http://192.168.100.201:80`
-     - Under **Additional application settings** → **HTTP Settings**:
-       - **HTTP Host Header**: `monitor-production.shystack.com`
+     - **Service URL**: `https://192.168.100.201:443`
+     - Under **Additional application settings**:
+       - **TLS → Origin Server Name**: `monitor-production.shystack.com`
+       - **HTTP Settings → HTTP Host Header**: `monitor-production.shystack.com`
    - **Route 3: Runtime Backend (Swagger disabled via `ENVIRONMENT=production`)**
      - **Subdomain**: `runtime-production-essers`
      - **Domain**: `shystack.com`
-     - **Service URL**: `http://192.168.100.201:80`
-     - Under **Additional application settings** → **HTTP Settings**:
-       - **HTTP Host Header**: `runtime-production-essers.shystack.com`
+     - **Service URL**: `https://192.168.100.201:443`
+     - Under **Additional application settings**:
+       - **TLS → Origin Server Name**: `runtime-production-essers.shystack.com`
+       - **HTTP Settings → HTTP Host Header**: `runtime-production-essers.shystack.com`
+   - **Route 4: Runtime SFTPGo Web UI**
+     - **Subdomain**: `sftp-runtime-production-essers`
+     - **Domain**: `shystack.com`
+     - **Service URL**: `https://192.168.100.201:443`
+     - Under **Additional application settings**:
+       - **TLS → Origin Server Name**: `sftp-runtime-production-essers.shystack.com`
+       - **HTTP Settings → HTTP Host Header**: `sftp-runtime-production-essers.shystack.com`
 
 ---
 

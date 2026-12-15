@@ -438,6 +438,10 @@ jobs:
               echo "Applying Envoy Gateway GatewayClass, EnvoyProxy, Certificates, Gateway & Policies for ${OVERLAY}..."
               kubectl apply -k "cluster-addons/envoy-gateway/${OVERLAY}"
               kubectl wait --for=condition=Programmed gateway/essers-gateway -n envoy-gateway-system --timeout=180s
+              echo "Checking Envoy Gateway certificates and listener status..."
+              kubectl wait --for=condition=Ready certificate --all -n envoy-gateway-system --timeout=180s || \
+                echo "::warning::Some Envoy Gateway TLS certificates are still issuing (DNS-01 propagation); check 'kubectl get certificate -n envoy-gateway-system'."
+              kubectl get gateway,certificate -n envoy-gateway-system
             fi
           fi
 

@@ -19,6 +19,17 @@ spec:
           metallb.io/loadBalancerIPs: "192.168.100.201"
       envoyDeployment:
         replicas: 2
+        pod:
+          affinity:
+            podAntiAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    topologyKey: kubernetes.io/hostname
+                    labelSelector:
+                      matchLabels:
+                        app.kubernetes.io/component: proxy
+                        app.kubernetes.io/managed-by: envoy-gateway
         container:
           resources:
             requests:

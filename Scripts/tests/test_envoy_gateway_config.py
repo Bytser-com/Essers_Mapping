@@ -28,6 +28,7 @@ class EnvoyGatewayConfigTests(unittest.TestCase):
         self.assertIn('metallb.io/loadBalancerIPs: "192.168.100.201"', prod_proxy)
         self.assertIn("replicas: 2", prod_proxy)
         self.assertIn("envoyPDB:", prod_proxy)
+        self.assertIn("podAntiAffinity:", prod_proxy)
 
     def test_http_to_https_redirect_and_client_policy(self):
         base_kustomization = (EG_DIR / "base" / "kustomization.yaml").read_text(encoding="utf-8")
@@ -93,6 +94,19 @@ class EnvoyGatewayConfigTests(unittest.TestCase):
 
         prod_grafana = (K8S_DIR / "cluster-addons" / "monitoring" / "gateway" / "httproute-production.yaml").read_text(encoding="utf-8")
         self.assertIn("requestTimeout: 600s", prod_grafana)
+
+    def test_cloudflared_netpol_and_readme_match_envoy_gateway(self):
+        cf_netpol = (K8S_DIR / "cluster-addons" / "cloudflared" / "network-policy.yaml").read_text(encoding="utf-8")
+        self.assertIn("kubernetes.io/metadata.name: envoy-gateway-system", cf_netpol)
+        self.assertIn("port: 10080", cf_netpol)
+        self.assertIn("port: 10443", cf_netpol)
+
+        cf_readme = (K8S_DIR / "cluster-addons" / "cloudflared" / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("http://192.168.100.101:80", cf_readme)
+        self.assertNotIn("http://192.168.100.201:80", cf_readme)
+        self.assertIn("https://192.168.100.101:443", cf_readme)
+        self.assertIn("https://192.168.100.201:443", cf_readme)
+        self.assertIn("sftp-runtime-production-essers.shystack.com", cf_readme)
 
     def test_rollback_procedure_is_documented(self):
         readme = (EG_DIR / "README.md").read_text(encoding="utf-8")
