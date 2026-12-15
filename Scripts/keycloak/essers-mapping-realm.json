@@ -1,0 +1,92 @@
+{
+  "realm": "essers-mapping",
+  "displayName": "H.Essers Mapping Platform",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 28800,
+  "roles": {
+    "realm": [
+      {
+        "name": "analyst",
+        "description": "Mapping analyst with access to the H.Essers Mapping Platform"
+      },
+      {
+        "name": "viewer",
+        "description": "Authenticated user without analyst permissions (used for 403 testing)"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "essers-frontend",
+      "name": "H.Essers Mapping Frontend",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "rootUrl": "http://localhost:5173",
+      "baseUrl": "/",
+      "redirectUris": [
+        "http://localhost:5173/*",
+        "http://127.0.0.1:4173/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5173",
+        "http://127.0.0.1:4173"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/*##http://127.0.0.1:4173/*"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "jan.janssens",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Jan",
+      "lastName": "Janssens",
+      "email": "jan.janssens@essers.com",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "devpassword",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "analyst"
+      ]
+    },
+    {
+      "username": "bezoeker",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Bezoeker",
+      "lastName": "Test",
+      "email": "bezoeker@essers.com",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "devpassword",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "viewer"
+      ]
+    }
+  ]
+}
