@@ -1,5 +1,6 @@
 import { t } from "../i18n";
 import type { Proposal } from "../types/proposal";
+import { authFetch } from "./authFetch";
 import { toStepStatus } from "./stepStatus";
 
 export const VERSION_CONTROL_API = import.meta.env.VITE_VERSION_CONTROL_API || "/api/version-control";
@@ -60,7 +61,7 @@ export type ProposalFileDataDto = {
 
 export async function getProposalFileData(company: string, version: string, proposalType: string): Promise<ProposalFileDataDto> {
   const params = new URLSearchParams({ company, version, proposalType });
-  const res = await fetch(`${VERSION_CONTROL_API}/proposals/filedata?${params.toString()}`);
+  const res = await authFetch(`${VERSION_CONTROL_API}/proposals/filedata?${params.toString()}`);
   if (res.status === 502 || res.status === 503) {
     throw new Error(t("errors.filesUnavailable", { status: res.status }));
   }
@@ -140,7 +141,7 @@ export async function getProposal(company: string, version?: string, proposalTyp
   const overviewUrl = proposalType
     ? `${VERSION_CONTROL_API}/proposals?company=${encodeURIComponent(company)}&proposalType=${encodeURIComponent(proposalType)}`
     : `${VERSION_CONTROL_API}/proposals?company=${encodeURIComponent(company)}`;
-  const res = await fetch(overviewUrl);
+  const res = await authFetch(overviewUrl);
   if (res.status === 502 || res.status === 503) {
     throw new Error(t("errors.filesUnavailable", { status: res.status }));
   }
@@ -246,7 +247,7 @@ export async function getProposal(company: string, version?: string, proposalTyp
 
 export async function getProposalFile(company: string, version: string, proposalType: string): Promise<ProposalFileDetailsDto> {
   const params = new URLSearchParams({ company, version, proposalType });
-  const res = await fetch(`${VERSION_CONTROL_API}/proposals/file?${params.toString()}`);
+  const res = await authFetch(`${VERSION_CONTROL_API}/proposals/file?${params.toString()}`);
   if (!res.ok) {
     throw new Error(t("errors.fileFetchFailed", { status: res.status }));
   }
@@ -264,7 +265,7 @@ export function isExcelFile(file: File): boolean {
 export async function uploadProposalFile(company: string, version: string, proposalType: string, file: File): Promise<void> {
   const params = new URLSearchParams({ company, version, proposalType });
 
-  const res = await fetch(`${VERSION_CONTROL_API}/proposals/file?${params.toString()}`, {
+  const res = await authFetch(`${VERSION_CONTROL_API}/proposals/file?${params.toString()}`, {
     method: "PUT",
     headers: { "Content-Type": file.type || "application/octet-stream" },
     body: file,
@@ -290,7 +291,7 @@ export async function approveProposal(
 ): Promise<void> {
   const params = new URLSearchParams({ company, version, proposalType });
 
-  const res = await fetch(`${CONVERTER_API}/approve?${params.toString()}`, {
+  const res = await authFetch(`${CONVERTER_API}/approve?${params.toString()}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ description, override }),
@@ -316,7 +317,7 @@ export async function approveProposal(
 export async function deleteProposal(company: string, version: string, proposalType: string, deleteCheck: string): Promise<void> {
   const params = new URLSearchParams({ company, version, proposalType });
 
-  const res = await fetch(`${VERSION_CONTROL_API}/proposals?${params.toString()}`, {
+  const res = await authFetch(`${VERSION_CONTROL_API}/proposals?${params.toString()}`, {
     method: "DELETE",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ deleteCheck }),
@@ -344,7 +345,7 @@ export async function deleteProposal(company: string, version: string, proposalT
 // Starts the AI review of a proposal again after a technical failure (story IT2627T06-155)
 export async function retryAiReview(company: string, version: string, proposalType: string): Promise<void> {
   const params = new URLSearchParams({ company, version, proposalType });
-  const res = await fetch(`${CONVERTER_API}/ai-retry?${params.toString()}`, { method: "POST" }).catch(() => {
+  const res = await authFetch(`${CONVERTER_API}/ai-retry?${params.toString()}`, { method: "POST" }).catch(() => {
     throw new Error("Opnieuw proberen mislukt: de server is niet bereikbaar.");
   });
   if (!res.ok) {

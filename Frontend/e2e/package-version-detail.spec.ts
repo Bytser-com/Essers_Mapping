@@ -9,6 +9,11 @@
 // User story 317: "Activeren" makes the open version the active version, after a confirmation dialog.
 
 import { expect, test, type Page } from '@playwright/test'
+import { seedOidcSession } from './authHelpers'
+
+test.beforeEach(async ({ page }) => {
+  await seedOidcSession(page)
+})
 
 // Dates are shown in the browser's timezone: use the one of the analisten.
 test.use({ timezoneId: 'Europe/Brussels', locale: 'nl-BE' })

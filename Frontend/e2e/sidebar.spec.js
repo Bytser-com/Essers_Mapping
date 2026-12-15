@@ -1,4 +1,9 @@
 import { expect, test } from '@playwright/test'
+import { seedOidcSession } from './authHelpers'
+
+test.beforeEach(async ({ page }) => {
+  await seedOidcSession(page)
+})
 
 // E2E tests for the sidebar.
 // User story 59: a sidebar with all pages (TC-59-01 to TC-59-03)

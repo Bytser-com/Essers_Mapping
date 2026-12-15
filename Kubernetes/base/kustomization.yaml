@@ -52,6 +52,12 @@ configMapGenerator:
       - VERSION_CONTROL_BACKEND_URL=http://version-control-backend:8080
       # Internal Runtime Zone Service URL
       - RUNTIME_BACKEND_URL=http://runtime-backend:8080
+      # Authentication / OIDC contract (Keycloak - docs/AUTH_CONTRACT.md)
+      - AUTH_ENABLED=true
+      - OIDC_ISSUER_URI=http://keycloak:8080/realms/essers-mapping
+      - OIDC_JWKS_URI=http://keycloak:8080/realms/essers-mapping/protocol/openid-connect/certs
+      - OIDC_AUDIENCE=essers-frontend
+      - OIDC_REQUIRED_ROLE=analyst
 
 resources:
   - common

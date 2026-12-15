@@ -4,6 +4,11 @@
 // No backend is needed: page.route answers the Version_Control and Mapping_Converter APIs.
 
 import { expect, test, type Page } from '@playwright/test'
+import { seedOidcSession } from './authHelpers'
+
+test.beforeEach(async ({ page }) => {
+  await seedOidcSession(page)
+})
 
 test.use({ timezoneId: 'Europe/Brussels', locale: 'nl-BE' })
 
