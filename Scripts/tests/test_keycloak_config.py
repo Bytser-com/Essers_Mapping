@@ -183,7 +183,14 @@ class KeycloakKubernetesConfigTests(unittest.TestCase):
     def test_github_sso_sync_job_and_egress_policies(self):
         job_docs = _load_yaml_docs(AUTH_DIR / "keycloak-github-idp-job.yaml")
         job = _find_doc(job_docs, "Job", "keycloak-github-idp-sync")
+        annotations = job["metadata"].get("annotations", {})
+        self.assertEqual(annotations.get("argocd.argoproj.io/hook"), "PostSync")
+        self.assertEqual(annotations.get("argocd.argoproj.io/hook-delete-policy"), "BeforeHookCreation")
+
         container = job["spec"]["template"]["spec"]["containers"][0]
+        script = "\n".join(container["command"])
+        self.assertIn("CHANGE_ME_GITHUB_SSO_CLIENT_ID", script)
+        self.assertIn("CHANGE_ME_GITHUB_SSO_CLIENT_SECRET", script)
         env_by_name = {item["name"]: item for item in container["env"]}
 
         for key in ("GITHUB_SSO_CLIENT_ID", "GITHUB_SSO_CLIENT_SECRET"):

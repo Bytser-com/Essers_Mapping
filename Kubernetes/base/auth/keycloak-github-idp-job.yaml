@@ -12,6 +12,9 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: keycloak-github-idp-sync
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
   labels:
     app.kubernetes.io/name: keycloak-github-idp-sync
     app.kubernetes.io/component: idp-sync
@@ -43,6 +46,12 @@ spec:
             - /bin/sh
             - -ec
             - |
+              if [ -z "${GITHUB_SSO_CLIENT_ID:-}" ] || [ "${GITHUB_SSO_CLIENT_ID}" = "CHANGE_ME_GITHUB_SSO_CLIENT_ID" ] \
+                || [ -z "${GITHUB_SSO_CLIENT_SECRET:-}" ] || [ "${GITHUB_SSO_CLIENT_SECRET}" = "CHANGE_ME_GITHUB_SSO_CLIENT_SECRET" ]; then
+                echo "Skipping GitHub Identity Provider sync: SSO_GITHUB_CLIENT_ID / SSO_GITHUB_CLIENT_SECRET not configured."
+                exit 0
+              fi
+
               KCADM="/opt/keycloak/bin/kcadm.sh"
               SERVER="http://keycloak:8080/auth"
               REALM="essers-mapping"
