@@ -209,6 +209,18 @@ jobs:
           chmod 600 "$kubeconfig_path"
           echo "KUBECONFIG=$kubeconfig_path" >> "$GITHUB_ENV"
 
+      - name: Verify target namespace and deployment exist
+        run: |
+          set -euo pipefail
+          if ! kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
+            echo "::error::Namespace '$NAMESPACE' does not exist on the cluster. Ensure the Infrastructure & Cluster Pipeline succeeded before deploying services."
+            exit 1
+          fi
+          if ! kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" >/dev/null 2>&1; then
+            echo "::error::Deployment '$DEPLOYMENT' does not exist in namespace '$NAMESPACE'. Ensure Argo CD / Infrastructure & Cluster Pipeline has synced the environment overlay."
+            exit 1
+          fi
+
       - name: Configure Mapping Proposal Gemini credentials
         if: inputs.service-path == 'Mapping_Proposal'
         env:
