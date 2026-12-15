@@ -22,7 +22,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # 2. Allow internal routing to NGINX Ingress Controller (ClusterIP VIP, MetalLB IP, and Pod IPs)
+    # 2. Allow internal routing to Envoy Gateway (ClusterIP VIP, MetalLB IP, and Pod IPs)
     - ports:
         - protocol: TCP
           port: 80
