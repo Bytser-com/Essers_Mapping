@@ -5,6 +5,11 @@
 // of Mapping_Proposal and Mapping_Converter.
 
 import { expect, test, type Page } from '@playwright/test'
+import { seedOidcSession } from './authHelpers'
+
+test.beforeEach(async ({ page }) => {
+  await seedOidcSession(page)
+})
 
 test.use({ timezoneId: 'Europe/Brussels', locale: 'nl-BE' })
 
