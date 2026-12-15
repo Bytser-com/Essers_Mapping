@@ -2,7 +2,7 @@
 # PROMETHEUS & GRAFANA MONITORING HELM VALUES — TESTING ENVIRONMENT
 # Chart: prometheus-community/kube-prometheus-stack
 # Target: Testing Cluster (MiniPC Worker: 8 vCPU / 8 GiB RAM / 128 GB Disk)
-# Ingress LoadBalancer IP: 192.168.100.101
+# Envoy Gateway LoadBalancer IP: 192.168.100.101
 # ==============================================================================
 # Install command:
 #   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
@@ -85,26 +85,9 @@ grafana:
       drop:
         - ALL
 
-  # Ingress routing via NGINX Ingress Controller on 192.168.100.101
+  # Routed via Envoy Gateway HTTPRoute (`cluster-addons/monitoring/gateway/httproute-testing.yaml`)
   ingress:
-    enabled: true
-    ingressClassName: nginx
-    annotations:
-      cert-manager.io/cluster-issuer: "letsencrypt-staging"
-      nginx.ingress.kubernetes.io/ssl-redirect: "true"
-      nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-      nginx.ingress.kubernetes.io/proxy-body-size: "10m"
-    hosts:
-      - monitor-testing.shystack.com
-      - grafana.testing.essers.local
-    paths:
-      - /
-    pathType: Prefix
-    tls:
-      - secretName: grafana-testing-tls
-        hosts:
-          - monitor-testing.shystack.com
-          - grafana.testing.essers.local
+    enabled: false
 
   # Persistent storage via Longhorn (Testing: 5Gi RWO)
   persistence:

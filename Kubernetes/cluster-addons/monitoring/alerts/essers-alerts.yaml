@@ -344,25 +344,25 @@ spec:
             runbook: "Controleer container images (`crictl rmi --prune`), Longhorn-volumes en /var/log."
             dashboard_uid: "essers-k8s-cluster-overview"
 
-        - alert: IngressHigh5xxErrorRate
+        - alert: GatewayHigh5xxErrorRate
           expr: |
             (
-              sum by (cluster) (rate(nginx_ingress_controller_requests{status=~"5.*"}[5m]))
+              sum by (cluster) (rate(envoy_http_downstream_rq_xx{envoy_response_code_class="5"}[5m]))
               /
-              (sum by (cluster) (rate(nginx_ingress_controller_requests[5m])) > 0.05)
+              (sum by (cluster) (rate(envoy_http_downstream_rq_xx[5m])) > 0.05)
             ) * 100 > 5
           for: 3m
           labels:
             severity: critical
-            category: ingress
+            category: gateway
           annotations:
-            summary: "Ingress HTTP 5xx foutpercentage boven 5%"
-            description: "{{ $value | printf \"%.1f\" }}% van het Ingress-verkeer geeft HTTP 5xx terug (bij actief verkeer > 0.05 req/s)."
-            runbook: "Controleer ingress-nginx en backend-logs in Grafana."
+            summary: "Envoy Gateway HTTP 5xx foutpercentage boven 5%"
+            description: "{{ $value | printf \"%.1f\" }}% van het Envoy Gateway-verkeer geeft HTTP 5xx terug (bij actief verkeer > 0.05 req/s)."
+            runbook: "Controleer Envoy Gateway proxy- en backend-logs in Grafana."
             dashboard_uid: "essers-proposals-ai-pipeline"
 
         - alert: PrometheusTargetDown
-          expr: up{job=~"mapping-proposal|mapping-converter|runtime-backend|version-control-backend|kube-state-metrics|kubelet|ingress-nginx-.*|prometheus|alertmanager"} == 0
+          expr: up{job=~"mapping-proposal|mapping-converter|runtime-backend|version-control-backend|kube-state-metrics|kubelet|envoy-gateway-.*|prometheus|alertmanager"} == 0
           for: 5m
           labels:
             severity: warning
