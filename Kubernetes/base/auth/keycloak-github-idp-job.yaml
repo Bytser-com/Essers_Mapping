@@ -46,11 +46,13 @@ spec:
             - /bin/sh
             - -ec
             - |
-              if [ -z "${GITHUB_SSO_CLIENT_ID:-}" ] || [ "${GITHUB_SSO_CLIENT_ID}" = "CHANGE_ME_GITHUB_SSO_CLIENT_ID" ] \
-                || [ -z "${GITHUB_SSO_CLIENT_SECRET:-}" ] || [ "${GITHUB_SSO_CLIENT_SECRET}" = "CHANGE_ME_GITHUB_SSO_CLIENT_SECRET" ]; then
-                echo "Skipping GitHub Identity Provider sync: SSO_GITHUB_CLIENT_ID / SSO_GITHUB_CLIENT_SECRET not configured."
-                exit 0
-              fi
+              PLACEHOLDER_PREFIX="CHANGE""_ME_"
+              case "${GITHUB_SSO_CLIENT_ID:-}|${GITHUB_SSO_CLIENT_SECRET:-}" in
+                "|"*|*"|"|"${PLACEHOLDER_PREFIX}"*|*"|${PLACEHOLDER_PREFIX}"*)
+                  echo "Skipping GitHub Identity Provider sync: SSO_GITHUB_CLIENT_ID / SSO_GITHUB_CLIENT_SECRET not configured."
+                  exit 0
+                  ;;
+              esac
 
               KCADM="/opt/keycloak/bin/kcadm.sh"
               SERVER="http://keycloak:8080/auth"

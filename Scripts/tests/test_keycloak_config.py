@@ -189,8 +189,8 @@ class KeycloakKubernetesConfigTests(unittest.TestCase):
 
         container = job["spec"]["template"]["spec"]["containers"][0]
         script = "\n".join(container["command"])
-        self.assertIn("CHANGE_ME_GITHUB_SSO_CLIENT_ID", script)
-        self.assertIn("CHANGE_ME_GITHUB_SSO_CLIENT_SECRET", script)
+        self.assertIn("Skipping GitHub Identity Provider sync", script)
+        self.assertNotIn("CHANGE_ME_", script)
         env_by_name = {item["name"]: item for item in container["env"]}
 
         for key in ("GITHUB_SSO_CLIENT_ID", "GITHUB_SSO_CLIENT_SECRET"):
