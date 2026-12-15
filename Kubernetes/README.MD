@@ -18,9 +18,13 @@ Kubernetes/
 │   │   ├── network-policy.yaml                   # Calico zero-trust policy for Cloudflare & Ingress
 │   │   ├── kustomization.yaml                    # Kustomize manifest bundle
 │   │   └── README.md                             # Step-by-step setup guide & Zero Trust configuration
-│   ├── ingress-nginx/
-│   │   ├── values-testing.yaml                   # Binds ingress-nginx LoadBalancer to 192.168.100.101 (80 -> 443 + TLS)
-│   │   └── values-production.yaml                # Binds ingress-nginx LoadBalancer to 192.168.100.201 (80 -> 443 + TLS)
+│   ├── envoy-gateway/
+│   │   ├── values-testing.yaml                   # Envoy Gateway Helm values for Testing
+│   │   ├── values-production.yaml                # Envoy Gateway Helm values for Production
+│   │   ├── base/gateway-class.yaml               # Shared GatewayClass (`eg`)
+│   │   ├── testing/                              # EnvoyProxy (.101), Certificates, Gateway, Policies, HTTP->HTTPS redirect
+│   │   ├── production/                           # EnvoyProxy (.201, 2 replicas + PDB), Certificates, Gateway, Policies
+│   │   └── README.md                             # Envoy Gateway operations, verification & rollback runbook
 │   ├── longhorn/
 │   │   └── values-single-worker.yaml             # Longhorn Helm values tuned for 1 Worker (8 vCPU / 8GB RAM / 128GB)
 │   └── monitoring/                               # Prometheus Operator & Grafana Monitoring Stack
@@ -39,7 +43,7 @@ Kubernetes/
 │   │   └── network-policies.yaml                 # Calico Zero-Trust NetworkPolicies (Ingress & Egress per zone)
 │   ├── preparation/                              # ZONE 1: PREPARATION STAGE
 │   │   ├── kustomization.yaml
-│   │   ├── ingress.yaml                          # Edge Ingress (80 -> 443 redirect, cert-manager TLS -> frontend:8080)
+│   │   ├── httproute.yaml                        # Envoy Gateway HTTPRoute & BackendTrafficPolicy (-> frontend:8080)
 │   │   ├── frontend.yaml                         # NGINX Frontend (:8080 ClusterIP) + /api/* Reverse Proxy
 │   │   ├── mapping-converter.yaml                # Python Backend 1 (Internal ClusterIP only)
 │   │   ├── mapping-proposal.yaml                 # Python Backend 2 (Internal ClusterIP only)
@@ -57,14 +61,14 @@ Kubernetes/
     │   ├── hpa.yaml                              # Testing HPAs (Prep: 2..3, Runtime: 3..5)
     │   ├── metallb-ippool.yaml                   # MetalLB L2 Pool for 192.168.100.101 - 192.168.100.103
     │   └── patches/
-    │       ├── loadbalancer-ips-patch.yaml       # Patches Ingress ClusterIssuer & binds .102 (sftp-shared), .103 (sftp-runtime)
+    │       ├── loadbalancer-ips-patch.yaml       # Patches HTTPRoute hostname & binds .102 (sftp-shared), .103 (sftp-runtime)
     │       └── resources-patch.yaml              # Testing CPU/RAM sizing, 10Gi Longhorn PVCs, nodeSelector: testing
     └── production/                               # Production Environment (IPs: 192.168.100.201-203)
         ├── kustomization.yaml                    # Prep & Runtime: 3 baseline replicas (2+1 hot spare)
         ├── hpa.yaml                              # Production HPAs (Prep: 3..4, Runtime: 3..5)
         ├── metallb-ippool.yaml                   # MetalLB L2 Pool for 192.168.100.201 - 192.168.100.203
         └── patches/
-            ├── loadbalancer-ips-patch.yaml       # Patches Ingress ClusterIssuer & binds .202 (sftp-shared), .203 (sftp-runtime)
+            ├── loadbalancer-ips-patch.yaml       # Patches HTTPRoute hostname & binds .202 (sftp-shared), .203 (sftp-runtime)
             └── resources-patch.yaml              # Production CPU/RAM sizing, PDB minAvailable=2, 35Gi Longhorn PVCs
 ```
 
@@ -76,7 +80,7 @@ Kubernetes/
 
 | Public Service | Logical Zone | Open Ports | Testing IP | Production IP | Purpose |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **`ingress-nginx-controller`** | `ingress-nginx` (Cluster Edge) | `80`, `443` | **`192.168.100.101`** | **`192.168.100.201`** | Redirects `80` $\rightarrow$ `443`, terminates TLS (`cert-manager`), forwards plain HTTP to `frontend:8080` |
+| **`envoy-gateway`** (`essers-gateway`) | `envoy-gateway-system` (Cluster Edge) | `80`, `443` | **`192.168.100.101`** | **`192.168.100.201`** | Redirects `80` $\rightarrow$ `443`, terminates TLS (`cert-manager`), forwards plain HTTP to `frontend:8080` |
 | **`sftp-shared`** (SFTPGo) | `shared-storage` (In-Between) | `22` (SFTP), `8080` (WebUI/API) | **`192.168.100.102`** | **`192.168.100.202`** | Shared SFTPGo file share (external SFTP clients + all internal workloads) |
 | **`sftp-runtime`** (SFTPGo) | `runtime` | `22` (SFTP), `8080` (WebUI/API) | **`192.168.100.103`** | **`192.168.100.203`** | Runtime SFTPGo file share (external SFTP clients + `runtime-backend` ONLY) |
 
@@ -86,7 +90,7 @@ Kubernetes/
 
 | Workload | GHCR Container Image | Zone (`essers.io/zone`) | Service Type | Testing Replicas (`Min+Spare .. Max`) | Production Replicas (`Min+Spare .. Max`) | Publicly Reachable? | Reachable by `frontend`? | `sftp-shared` Access | `sftp-runtime` Access |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`frontend`** (NGINX) | `ghcr.io/bytser-com/essers_mapping/frontend` | `preparation` | `ClusterIP` (`:8080`) | **`2`** (`1+1` .. max `3`) | **`3`** (`2+1` .. max `4`) | **YES (via Ingress `.101` / `.201`)** | — | **BLOCKED** | **BLOCKED** |
+| **`frontend`** (NGINX) | `ghcr.io/bytser-com/essers_mapping/frontend` | `preparation` | `ClusterIP` (`:8080`) | **`2`** (`1+1` .. max `3`) | **`3`** (`2+1` .. max `4`) | **YES (via Envoy Gateway `.101` / `.201`)** | — | **BLOCKED** | **BLOCKED** |
 | **`mapping-converter`** (Python) | `ghcr.io/bytser-com/essers_mapping/mapping-converter` | `preparation` | `ClusterIP` (`:8000`) | **`2`** (`1+1` .. max `3`) | **`3`** (`2+1` .. max `4`) | **NO** (`/api/converter/`) | **YES** | **Read / Write** | **BLOCKED** |
 | **`mapping-proposal`** (Python) | `ghcr.io/bytser-com/essers_mapping/mapping-proposal` | `preparation` | `ClusterIP` (`:8000`) | **`2`** (`1+1` .. max `3`) | **`3`** (`2+1` .. max `4`) | **NO** (`/api/proposal/`) | **YES** | **Read / Write** | **BLOCKED** |
 | **`version-control-backend`** (Java) | `ghcr.io/bytser-com/essers_mapping/version-control-backend` | `preparation` | `ClusterIP` (`:8080`) | **`2`** (`1+1` .. max `3`) | **`3`** (`2+1` .. max `4`) | **NO** (`/api/version-control/`) | **YES** | **Read / Write** | **BLOCKED** |
@@ -98,9 +102,9 @@ Kubernetes/
 
 ## 3. How Edge Ingress, Frontend Routing & Zone Isolation Work
 
-### 1. Edge Ingress Controller & `cert-manager` (`base/preparation/ingress.yaml`)
-- **HTTP $\rightarrow$ HTTPS Redirect & TLS Termination**: `essers-frontend-ingress` uses the `ingress-nginx` controller on `.101` (Testing) / `.201` (Production) to redirect port `80` $\rightarrow$ `443` (`301 Moved Permanently`) and terminate SSL on port `443` using certificates managed automatically by `cert-manager` (`letsencrypt-prod` for public domains, or `selfsigned-cluster-issuer` for private LAN testing).
-- **Decrypted Internal Forwarding**: Once TLS is terminated at the cluster edge, `ingress-nginx` forwards plain HTTP requests with `X-Forwarded-Proto: https` to the internal `frontend` `ClusterIP` Service on port `8080`.
+### 1. Edge Envoy Gateway & `cert-manager` (`cluster-addons/envoy-gateway/` + `base/preparation/httproute.yaml`)
+- **HTTP $\rightarrow$ HTTPS Redirect & TLS Termination**: `Gateway/essers-gateway` (`envoy-gateway-system`) binds to `.101` (Testing) / `.201` (Production), redirects port `80` $\rightarrow$ `443` (`301 Moved Permanently`), and terminates TLS on port `443` using `cert-manager` `Certificate` resources (`letsencrypt-prod` for public domains, `selfsigned-cluster-issuer` for direct LAN IP fallback).
+- **Decrypted Internal Forwarding**: Once TLS is terminated at the cluster edge, Envoy Gateway forwards plain HTTP requests with `X-Forwarded-Proto: https` to the internal `frontend` `ClusterIP` Service on port `8080` (`BackendTrafficPolicy` sets `requestTimeout: 300s` and `connectTimeout: 60s`).
 
 ### 2. NGINX Frontend Reverse Proxy (`base/preparation/frontend.yaml`)
 The `frontend` Deployment includes a pre-configured `frontend-nginx-config` ConfigMap that:
@@ -113,7 +117,7 @@ The `frontend` Deployment includes a pre-configured `frontend-nginx-config` Conf
 
 ### 3. Zero-Trust Network Policies (`base/common/network-policies.yaml`)
 Enforced automatically by **Calico CNI**:
-- **`allow-ingress-to-frontend`**: Allows TCP `8080` on `frontend` exclusively from the `ingress-nginx` namespace.
+- **`allow-ingress-to-frontend`**: Allows TCP `8080` on `frontend` exclusively from the `envoy-gateway-system` namespace.
 - **`allow-frontend-to-preparation-backends`**: Ensures `mapping-converter`, `mapping-proposal`, and `version-control-backend` ONLY accept traffic from `frontend` (and fellow `preparation` backends)—never from outside or from the `runtime` zone.
 - **`restrict-frontend-egress`**: Strict Egress policy on `frontend` allowing it to talk ONLY to CoreDNS and Preparation backends (`mapping-converter`, `mapping-proposal`, `version-control-backend`). Direct access to SFTP (`sftp-shared` / `sftp-runtime`) is completely BLOCKED.
 - **`restrict-preparation-backends-egress`**: Egress policy allowing Preparation backends to talk to CoreDNS, each other, and `sftp-shared`—never to `runtime` zone.
@@ -139,26 +143,25 @@ kubectl apply -f Kubernetes/overlays/testing/metallb-ippool.yaml
 kubectl apply -f Kubernetes/overlays/production/metallb-ippool.yaml
 ```
 
-### Step 2: Install NGINX Ingress Controller & `cert-manager` (Once per Cluster)
+### Step 2: Install Envoy Gateway & `cert-manager` (Once per Cluster)
 ```bash
 # 1. Install cert-manager & ClusterIssuers (letsencrypt-prod, letsencrypt-staging, selfsigned-cluster-issuer)
 kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
 kubectl wait --namespace cert-manager --for=condition=ready pod --selector=app.kubernetes.io/instance=cert-manager --timeout=120s
 kubectl apply -f Kubernetes/cluster-addons/cert-manager/cluster-issuers.yaml
 
-# 2. Install NGINX Ingress Controller bound to .101 (Testing) or .201 (Production)
-helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
-helm repo update
-
+# 2. Install Envoy Gateway bound to .101 (Testing) or .201 (Production)
 # On Testing cluster (binds LoadBalancer IP 192.168.100.101):
-helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
-  --namespace ingress-nginx --create-namespace \
-  -f Kubernetes/cluster-addons/ingress-nginx/values-testing.yaml
+helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
+  --version v1.10.1 --namespace envoy-gateway-system --create-namespace \
+  -f Kubernetes/cluster-addons/envoy-gateway/values-testing.yaml
+kubectl apply -k Kubernetes/cluster-addons/envoy-gateway/testing/
 
 # On Production cluster (binds LoadBalancer IP 192.168.100.201):
-helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
-  --namespace ingress-nginx --create-namespace \
-  -f Kubernetes/cluster-addons/ingress-nginx/values-production.yaml
+helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
+  --version v1.10.1 --namespace envoy-gateway-system --create-namespace \
+  -f Kubernetes/cluster-addons/envoy-gateway/values-production.yaml
+kubectl apply -k Kubernetes/cluster-addons/envoy-gateway/production/
 ```
 
 ### Step 3: Preview or Deploy Testing & Production Overlays
@@ -174,14 +177,14 @@ kubectl apply -k Kubernetes/overlays/testing
 kubectl apply -k Kubernetes/overlays/production
 ```
 
-### Step 4: Verify Dedicated IPs, Ingress & Pods
+### Step 4: Verify Dedicated IPs, Gateway Routes & Pods
 ```bash
-kubectl get svc -n ingress-nginx
-kubectl get ingress,svc,pods,pvc,netpol -n essers-mapping-testing -o wide
+kubectl get gateway,svc -n envoy-gateway-system
+kubectl get httproute,backendtrafficpolicy,svc,pods,pvc,netpol -n essers-mapping-testing -o wide
 ```
 You will see:
-- `service/ingress-nginx-controller` (`-n ingress-nginx`) $\rightarrow$ `EXTERNAL-IP: 192.168.100.101` (`80:.../TCP, 443:.../TCP`)
-- `ingress/essers-frontend-ingress` $\rightarrow$ `CLASS: nginx`, `PORTS: 80, 443` $\rightarrow$ routes to `frontend:8080`
+- `service/envoy-envoy-gateway-system-essers-gateway-*` (`-n envoy-gateway-system`) $\rightarrow$ `EXTERNAL-IP: 192.168.100.101` (`80:.../TCP, 443:.../TCP`)
+- `httproute/essers-frontend-route` $\rightarrow$ attached to `essers-gateway` $\rightarrow$ routes to `frontend:8080`
 - `service/sftp-shared` $\rightarrow$ `EXTERNAL-IP: 192.168.100.102` (`22:.../TCP`)
 - `service/sftp-runtime` $\rightarrow$ `EXTERNAL-IP: 192.168.100.103` (`22:.../TCP`)
 - `service/frontend`, `service/mapping-converter`, `service/mapping-proposal`, `service/version-control-backend`, `service/runtime-backend` $\rightarrow$ `ClusterIP` (`EXTERNAL-IP: <none>`)

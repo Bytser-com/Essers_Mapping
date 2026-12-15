@@ -22,8 +22,8 @@ Cloudflare Edge Network                           Cloudflare Edge Network
       ▲  Outbound Tunnel 1                              ▲  Outbound Tunnel 2
 cloudflared Pod (Testing Cluster)                 cloudflared Pod (Production Cluster)
       │                                                 │
-      ▼  Internal HTTP (80)                             ▼  Internal HTTP (80)
-NGINX Ingress (Testing Cluster)                   NGINX Ingress (Production Cluster)
+      ▼  Internal HTTPS (443)                           ▼  Internal HTTPS (443)
+Envoy Gateway (Testing Cluster)                   Envoy Gateway (Production Cluster)
       │                                                 │
       ▼  Internal HTTP (8080)                           ▼  Internal HTTP (8080)
 Testing Frontend Pod                              Production Frontend Pod
@@ -123,7 +123,7 @@ When you run [infra-pipeline.yml](../../.github/workflows/infra-pipeline.yml) or
 1. Terraform provisions the VMs for that environment.
 2. Ansible configures the OS, containerd, and bootstraps the k8s cluster.
 3. Kubernetes deploy:
-   - MetalLB, Longhorn, cert-manager, and Ingress NGINX are configured.
+   - MetalLB, Longhorn, cert-manager, and Envoy Gateway are configured.
    - The pipeline automatically extracts the environment-specific `CLOUDFLARE_TUNNEL_TOKEN`.
    - Creates the `cloudflare` namespace and `cloudflared-token` Secret.
    - Deploys 1 `cloudflared` pod into that cluster.

@@ -12,7 +12,7 @@ Declarative, GitOps-managed observability stack for **Essers Mapping** across th
                                                   │
                                                   ▼
                                       ┌───────────────────────┐
-                                      │  NGINX Ingress (443)  │ (metrics :10254)
+                                      │  Envoy Gateway (443)  │ (metrics :19001)
                                       └───────────┬───────────┘
                                                   │
                                                   ▼
@@ -36,7 +36,7 @@ Declarative, GitOps-managed observability stack for **Essers Mapping** across th
 ┌────────────────────────┐     ┌───────────────────────────┐     ┌──────────────────────────────────┐
 │ Kubelet/cAdvisor :10250│     │ Node Exporter + Alloy VMs │     │ Essers App Metrics (/metrics)    │
 │ kube-state-metrics     │     │ (Host CPU/RAM/Disk/Logs)  │     │ mapping-proposal & converter     │
-│ CoreDNS & API Server   │     │ ingress-nginx :10254      │     │ (Proposals, AI runs, SFTP, queue)│
+│ CoreDNS & API Server   │     │ Envoy Gateway :19001      │     │ (Proposals, AI runs, SFTP, queue)│
 └────────────────────────┘     └───────────────────────────┘     └──────────────────────────────────┘
 ```
 
