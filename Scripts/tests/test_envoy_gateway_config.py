@@ -38,7 +38,11 @@ class EnvoyGatewayConfigTests(unittest.TestCase):
         self.assertEqual(prod_k8s["envoyPDB"]["minAvailable"], 1)
         self.assertIn("podAntiAffinity", prod_k8s["envoyDeployment"]["pod"]["affinity"])
 
+        testing_values = _load_yaml_docs(EG_DIR / "values-testing.yaml")[0]
+        self.assertEqual(testing_values["kubernetesClusterDomain"], "essers-k8s-testing.lan")
+
         prod_values = _load_yaml_docs(EG_DIR / "values-production.yaml")[0]
+        self.assertEqual(prod_values["kubernetesClusterDomain"], "essers-k8s-production.lan")
         self.assertEqual(prod_values["deployment"]["replicas"], 2)
         self.assertEqual(prod_values["podDisruptionBudget"]["minAvailable"], 1)
         self.assertIn("podAntiAffinity", prod_values["deployment"]["pod"]["affinity"])

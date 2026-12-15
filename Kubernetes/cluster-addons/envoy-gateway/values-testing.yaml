@@ -12,6 +12,8 @@
 crds:
   enabled: true
 
+kubernetesClusterDomain: essers-k8s-testing.lan
+
 deployment:
   replicas: 1
   envoyGateway:

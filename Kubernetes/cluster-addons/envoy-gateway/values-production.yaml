@@ -12,6 +12,8 @@
 crds:
   enabled: true
 
+kubernetesClusterDomain: essers-k8s-production.lan
+
 podDisruptionBudget:
   minAvailable: 1
 
