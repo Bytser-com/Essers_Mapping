@@ -96,3 +96,12 @@ To preserve **Build-Once-Promotion** across `testing`, `production`, and `datace
 | **Authorized Analyst** | Personal account with realm role `analyst` | Can log in, sees personal name & role in UI, accesses all protected pages and APIs (`200`), tokens renew silently, logout ends app & Keycloak session |
 | **Unauthorized User** | Personal account **without** `analyst` role | Logs in at Keycloak, sees `403 Geen toegang` screen in UI (no redirect loop), receives `403` from protected APIs |
 | **Unauthenticated User** | Not logged in / expired session | Redirected to Keycloak login on protected routes, receives `401` from protected APIs |
+
+---
+
+## 8. Local Development Auto-Provisioning
+
+For local development, `Scripts/docker-compose.sftp.yml` starts Keycloak on port `8090` with `--import-realm` using `Scripts/keycloak/essers-mapping-realm.json` so no manual GUI configuration is required:
+* Admin Console: `http://localhost:8090` (`admin` / `devpassword`)
+* Pre-seeded `analyst` user: `jan.janssens` / `devpassword` (`Jan Janssens`)
+* Pre-seeded non-analyst user (`403` testing): `bezoeker` / `devpassword` (`Bezoeker Test`)
