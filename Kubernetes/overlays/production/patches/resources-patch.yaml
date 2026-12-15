@@ -238,3 +238,13 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: keycloak-github-idp-sync
+spec:
+  template:
+    spec:
+      nodeSelector:
+        environment: production

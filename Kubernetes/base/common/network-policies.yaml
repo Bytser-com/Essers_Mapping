@@ -348,6 +348,14 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak-github-idp-sync
+              essers.io/zone: auth
+      ports:
+        - protocol: TCP
+          port: 8080
 ---
 # 11. KEYCLOAK POSTGRESQL INGRESS (Auth Zone):
 #     - Strictly isolated: reachable EXCLUSIVELY from Keycloak pods on port 5432.
@@ -373,7 +381,8 @@ spec:
           port: 5432
 ---
 # 12. KEYCLOAK EGRESS RESTRICTION (Zero-Trust):
-#     - Keycloak can talk ONLY to CoreDNS (53) and keycloak-postgres (5432).
+#     - Keycloak can talk ONLY to CoreDNS (53), keycloak-postgres (5432),
+#       and outbound HTTPS (443) for GitHub OAuth token exchange & user profile lookup.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -399,6 +408,37 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+    - ports:
+        - protocol: TCP
+          port: 443
+---
+# 12b. KEYCLOAK GITHUB IDP SYNC JOB EGRESS:
+#      - Sync job can talk ONLY to CoreDNS (53) and keycloak (8080).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restrict-keycloak-github-idp-sync-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak-github-idp-sync
+      essers.io/zone: auth
+  policyTypes:
+    - Egress
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+              essers.io/zone: auth
+      ports:
+        - protocol: TCP
+          port: 8080
 ---
 # 13. KEYCLOAK POSTGRESQL EGRESS RESTRICTION (Zero-Trust):
 #     - PostgreSQL has no outbound network access except CoreDNS (53).

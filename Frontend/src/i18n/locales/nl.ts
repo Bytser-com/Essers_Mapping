@@ -247,7 +247,9 @@ const nl = {
     accessDeniedDescription:
       'Je account heeft onvoldoende rechten om deze applicatie te gebruiken. Neem contact op met een beheerder.',
     callbackErrorTitle: 'Inloggen mislukt',
-    callbackErrorDescription: 'Het aanmelden bij Keycloak kon niet worden afgerond.',
+    callbackErrorDescription: 'Het aanmelden kon niet worden afgerond. Er is geen actieve sessie aangemaakt.',
+    callbackCancelledDescription:
+      'Het inloggen is geannuleerd of geweigerd. Er is geen actieve sessie aangemaakt.',
     errorTitle: 'Authenticatie fout',
     errorDescription: 'De authenticatieservice is momenteel niet bereikbaar.',
     loginAgain: 'Opnieuw inloggen',

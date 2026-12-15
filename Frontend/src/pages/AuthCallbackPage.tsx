@@ -1,15 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from '../i18n'
 import { useAuthStore } from '../stores/authStore'
 
 export default function AuthCallbackPage() {
   const { t } = useTranslation()
+  const location = useLocation()
   const navigate = useNavigate()
   const handleCallback = useAuthStore((state) => state.handleCallback)
+  const clearLocalAuth = useAuthStore((state) => state.clearLocalAuth)
   const login = useAuthStore((state) => state.login)
-  const [callbackError, setCallbackError] = useState<string | null>(null)
+  const [asyncError, setAsyncError] = useState<string | null>(null)
   const handledRef = useRef(false)
+
+  const oauthError = new URLSearchParams(location.search).get('error')
+  const oauthErrorMessage = oauthError
+    ? oauthError === 'access_denied'
+      ? t('auth.callbackCancelledDescription')
+      : t('auth.callbackErrorDescription')
+    : null
+  const callbackError = oauthErrorMessage ?? asyncError
 
   useEffect(() => {
     if (handledRef.current) {
@@ -17,14 +27,19 @@ export default function AuthCallbackPage() {
     }
     handledRef.current = true
 
+    if (oauthError) {
+      void clearLocalAuth('unauthenticated')
+      return
+    }
+
     handleCallback()
       .then((returnTo) => {
         void navigate(returnTo, { replace: true })
       })
       .catch((err) => {
-        setCallbackError(err instanceof Error ? err.message : t('auth.callbackErrorDescription'))
+        setAsyncError(err instanceof Error ? err.message : t('auth.callbackErrorDescription'))
       })
-  }, [handleCallback, navigate, t])
+  }, [clearLocalAuth, handleCallback, navigate, oauthError, t])
 
   if (callbackError) {
     return (

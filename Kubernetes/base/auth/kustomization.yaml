@@ -5,3 +5,4 @@ resources:
   - keycloak-postgres.yaml
   - keycloak.yaml
   - realm-configmap.yaml
+  - keycloak-github-idp-job.yaml
