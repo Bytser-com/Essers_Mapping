@@ -80,6 +80,17 @@ class EnvoyGatewayConfigTests(unittest.TestCase):
         self.assertIn("name: sftpgo_runtime_route", testing_exposure)
         self.assertIn("requestTimeout: 300s", testing_exposure)
 
+        prod_exposure = (K8S_DIR / "overlays" / "production" / "runtime-public-exposure.yaml").read_text(encoding="utf-8")
+        self.assertIn("sftp-runtime-production-essers.shystack.com", prod_exposure)
+        self.assertIn("type: ConsistentHash", prod_exposure)
+        self.assertIn("name: sftpgo_runtime_route", prod_exposure)
+        self.assertIn("allow-ingress-to-sftp-runtime-web-production", prod_exposure)
+
+        prod_certs = (EG_DIR / "production" / "certificates.yaml").read_text(encoding="utf-8")
+        self.assertIn("name: essers-sftp-runtime-production-tls", prod_certs)
+        prod_gateway = (EG_DIR / "production" / "gateway.yaml").read_text(encoding="utf-8")
+        self.assertIn("hostname: sftp-runtime-production-essers.shystack.com", prod_gateway)
+
         prod_grafana = (K8S_DIR / "cluster-addons" / "monitoring" / "gateway" / "httproute-production.yaml").read_text(encoding="utf-8")
         self.assertIn("requestTimeout: 600s", prod_grafana)
 

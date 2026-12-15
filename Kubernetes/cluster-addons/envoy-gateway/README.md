@@ -9,7 +9,7 @@ Central edge gateway replacing `ingress-nginx` on both Testing (`192.168.100.101
 - **HTTP -> HTTPS Redirect:** Central `HTTPRoute/http-to-https-redirect` attached to the `http` (port `80`) listener issuing `301 Moved Permanently` to `https`.
 - **Timeouts & Sticky Sessions (`BackendTrafficPolicy`):**
   - Application routes (`frontend`, `runtime-backend`, `sftp-shared`, `sftp-runtime`): `requestTimeout: 300s`, `connectTimeout: 60s` (overrides Envoy's 15s default so large uploads and long-running Gemini AI proposal requests succeed).
-  - SFTPGo Web UIs (Testing only): Cookie-based consistent hashing (`sftpgo_shared_route`, `sftpgo_runtime_route`, `SameSite=Lax`) so in-memory JWT sessions stay pinned to one replica.
+  - SFTPGo Web UIs (`sftp-shared` in Testing; `sftp-runtime` in Testing & Production): Cookie-based consistent hashing (`sftpgo_shared_route`, `sftpgo_runtime_route`, `SameSite=Lax`) so in-memory JWT sessions stay pinned to one replica.
   - Grafana Production: `requestTimeout: 600s`.
 - **Client Headers (`ClientTrafficPolicy`):** `xForwardedFor.numTrustedHops: 1`, minimum TLS `1.2`, `requestReceivedTimeout: 300s`.
 

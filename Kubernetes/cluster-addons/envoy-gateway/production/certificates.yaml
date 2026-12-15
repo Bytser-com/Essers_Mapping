@@ -32,6 +32,19 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
+  name: essers-sftp-runtime-production-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: essers-sftp-runtime-production-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - sftp-runtime-production-essers.shystack.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
   name: grafana-production-tls
   namespace: envoy-gateway-system
 spec:

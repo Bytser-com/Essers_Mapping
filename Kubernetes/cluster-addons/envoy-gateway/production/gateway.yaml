@@ -52,6 +52,21 @@ spec:
           selector:
             matchLabels:
               kubernetes.io/metadata.name: essers-mapping-production
+    - name: https-sftp-runtime
+      protocol: HTTPS
+      port: 443
+      hostname: sftp-runtime-production-essers.shystack.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: essers-sftp-runtime-production-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-production
     - name: https-grafana
       protocol: HTTPS
       port: 443

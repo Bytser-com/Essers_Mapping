@@ -9,9 +9,9 @@
 #       https://sftp-runtime-testing-essers.shystack.com
 #
 # All three are routed through the Testing Envoy Gateway (192.168.100.101).
-# Production and Staging overlays do NOT include this file, keeping both SFTPGo
-# Web UIs private from public domains (Production exposes Runtime separately on
-# runtime-production-essers.shystack.com with Swagger disabled).
+# Production and Staging overlays do NOT include this file, keeping `sftp-shared`
+# private from public domains (Production exposes `runtime-backend` and
+# `sftp-runtime` separately in `overlays/production/runtime-public-exposure.yaml`).
 # ==============================================================================
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

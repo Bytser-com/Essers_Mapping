@@ -1,11 +1,14 @@
 # ==============================================================================
 # PRODUCTION RUNTIME PUBLIC EXPOSURE
-# Exposes ONLY `runtime-backend` on:
-#   https://runtime-production-essers.shystack.com
+# Exposes:
+#   - Runtime backend API:
+#       https://runtime-production-essers.shystack.com
+#   - Runtime SFTPGo Web Client (/web/client) & Web Admin (/web/admin):
+#       https://sftp-runtime-production-essers.shystack.com
 # Routed through the Production Envoy Gateway (192.168.100.201).
 #
 # Swagger (/docs, /v3/api-docs) remains strictly disabled (404) via
-# ENVIRONMENT=production. SFTPGo Web UIs remain private (no public route).
+# ENVIRONMENT=production. `sftp-shared` Web UI remains private (no public route).
 # ==============================================================================
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -53,6 +56,62 @@ spec:
       requestTimeout: 300s
       streamIdleTimeout: 300s
 ---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: essers-sftp-runtime-production-route
+  labels:
+    app.kubernetes.io/name: sftp-runtime
+    app.kubernetes.io/component: gateway-route
+    essers.io/zone: runtime
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: essers-gateway
+      namespace: envoy-gateway-system
+      sectionName: https-sftp-runtime
+  hostnames:
+    - sftp-runtime-production-essers.shystack.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: sftp-runtime
+          port: 8080
+---
+# Pin browser sessions to one SFTPGo replica (in-memory JWT signing keys per pod)
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: essers-sftp-runtime-production-traffic-policy
+  labels:
+    app.kubernetes.io/name: sftp-runtime
+    app.kubernetes.io/component: gateway-policy
+    essers.io/zone: runtime
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: essers-sftp-runtime-production-route
+  loadBalancer:
+    type: ConsistentHash
+    consistentHash:
+      type: Cookie
+      cookie:
+        name: sftpgo_runtime_route
+        ttl: 24h
+        attributes:
+          SameSite: Lax
+  timeout:
+    tcp:
+      connectTimeout: 60s
+    http:
+      requestTimeout: 300s
+      streamIdleTimeout: 300s
+---
 # Allow Envoy Gateway to reach runtime-backend on port 8080 in Production
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -62,6 +121,27 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: runtime-backend
+      essers.io/zone: runtime
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Allow Envoy Gateway to reach sftp-runtime Web UI on port 8080 in Production
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-sftp-runtime-web-production
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sftp-runtime
       essers.io/zone: runtime
   policyTypes:
     - Ingress
