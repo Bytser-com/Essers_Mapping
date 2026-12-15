@@ -105,3 +105,9 @@ For local development, `Scripts/docker-compose.sftp.yml` starts Keycloak on port
 * Admin Console: `http://localhost:8090` (`admin` / `devpassword`)
 * Pre-seeded `analyst` user: `jan.janssens` / `devpassword` (`Jan Janssens`)
 * Pre-seeded non-analyst user (`403` testing): `bezoeker` / `devpassword` (`Bezoeker Test`)
+
+---
+
+## 9. Kubernetes Deployment (Testing & Production)
+
+In Kubernetes, Keycloak and persistent PostgreSQL (Longhorn PVC) live in `Kubernetes/base/auth/` and are exposed over HTTPS at `/auth` through Envoy Gateway. See [Kubernetes/base/auth/README.md](../Kubernetes/base/auth/README.md) for required GitHub Secrets (`KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`), NetworkPolicies, environment URLs, and persistence verification steps.
