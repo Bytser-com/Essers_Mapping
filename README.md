@@ -2,6 +2,20 @@
 
 The **H.Essers Mapping Platform** is a distributed platform designed to automate and streamline customer-specific XML data mappings into standardized H.Essers logistics schemas. It combines an AI-driven proposal generation pipeline with version control tracking, human-in-the-loop review, and automated runtime packaging.
 
+### Live Deployment Versions
+
+Each successful CD rollout in [`.github/workflows/service-cd.yml`](.github/workflows/service-cd.yml) updates its JSON file in the deployment badges Gist (via [`Scripts/update-deploy-badge.py`](Scripts/update-deploy-badge.py)) so Shields.io renders live deployed commit & SHA256 digests without bot commits in Git.
+
+> **One-time setup:** Create a public GitHub Gist, add repository variable `DEPLOY_BADGES_GIST_ID` and secret `GIST_TOKEN` (PAT with `gist` scope), and replace `<GIST_OWNER>/<GIST_ID>` below with your Gist's owner and ID.
+
+| Service | Testing | Production |
+| :--- | :--- | :--- |
+| **Frontend** | ![Frontend Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/<GIST_OWNER>/<GIST_ID>/raw/frontend-testing.json) | ![Frontend Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/<GIST_OWNER>/<GIST_ID>/raw/frontend-production.json) |
+| **Mapping Proposal** | ![Mapping Proposal Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/<GIST_OWNER>/<GIST_ID>/raw/mapping-proposal-testing.json) | ![Mapping Proposal Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/<GIST_OWNER>/<GIST_ID>/raw/mapping-proposal-production.json) |
+| **Mapping Converter** | ![Mapping Converter Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/<GIST_OWNER>/<GIST_ID>/raw/mapping-converter-testing.json) | ![Mapping Converter Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/<GIST_OWNER>/<GIST_ID>/raw/mapping-converter-production.json) |
+| **Version Control** | ![Version Control Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/<GIST_OWNER>/<GIST_ID>/raw/version-control-backend-testing.json) | ![Version Control Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/<GIST_OWNER>/<GIST_ID>/raw/version-control-backend-production.json) |
+| **Runtime Backend** | ![Runtime Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/<GIST_OWNER>/<GIST_ID>/raw/runtime-backend-testing.json) | ![Runtime Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/<GIST_OWNER>/<GIST_ID>/raw/runtime-backend-production.json) |
+
 ---
 
 ## Architecture Overview

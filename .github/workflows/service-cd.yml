@@ -279,6 +279,14 @@ jobs:
           fi
           echo "Deployed $DEPLOYMENT at $IMAGE in $NAMESPACE." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Update README deployment status badge (Gist)
+        continue-on-error: true
+        env:
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+          DEPLOY_BADGES_GIST_ID: ${{ vars.DEPLOY_BADGES_GIST_ID }}
+          DEPLOY_ENV: ${{ needs.select.outputs.branch == 'main' && 'production' || 'testing' }}
+        run: python3 Scripts/update-deploy-badge.py
+
       - name: Record the successfully deployed Testing image
         if: needs.select.outputs.branch == 'Testing'
         run: python3 Scripts/service-release.py write "$RUNNER_TEMP/tested-release/release.json"
