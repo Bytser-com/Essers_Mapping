@@ -8,6 +8,7 @@ export type AuthStatus =
   | 'loading'
   | 'authenticated'
   | 'unauthenticated'
+  | 'logging_out'
   | 'session_expired'
   | 'error'
 
@@ -108,8 +109,12 @@ async function getOrCreateUserManager(): Promise<UserManager> {
 
     manager.events.addUserUnloaded(() => {
       const currentStatus = useAuthStore.getState().status
+      const nextStatus =
+        currentStatus === 'session_expired' || currentStatus === 'logging_out'
+          ? currentStatus
+          : 'unauthenticated'
       useAuthStore.setState({
-        status: currentStatus === 'session_expired' ? 'session_expired' : 'unauthenticated',
+        status: nextStatus,
         user: null,
         accessToken: null,
       })
@@ -145,7 +150,7 @@ export type AuthStoreState = {
   handleCallback: () => Promise<string>
   refreshToken: () => Promise<string | null>
   logout: () => Promise<void>
-  clearLocalAuth: (nextStatus?: 'unauthenticated' | 'session_expired') => Promise<void>
+  clearLocalAuth: (nextStatus?: 'unauthenticated' | 'session_expired' | 'logging_out') => Promise<void>
 }
 
 export const useAuthStore = create<AuthStoreState>((set, get) => ({
@@ -266,7 +271,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
       const currentOidcUser = await manager.getUser()
       idTokenHint = currentOidcUser?.id_token
 
-      await get().clearLocalAuth('unauthenticated')
+      await get().clearLocalAuth('logging_out')
       await manager.signoutRedirect(idTokenHint ? { id_token_hint: idTokenHint } : undefined)
     } catch {
       await get().clearLocalAuth('unauthenticated')

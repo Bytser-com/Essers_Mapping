@@ -8,6 +8,7 @@ Keycloak's JWKS endpoint (cached in memory). Enforces:
 """
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from functools import lru_cache
@@ -18,6 +19,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import InvalidTokenError, PyJWKClient
 
+logger = logging.getLogger(__name__)
 _ALLOWED_ALGORITHMS = ['RS256', 'RS384', 'RS512', 'ES256']
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -113,9 +115,11 @@ def verify_bearer_token(token: str, settings: OidcSettings | None = None) -> Aut
             options={'verify_aud': False, 'require': ['exp', 'sub']},
         )
     except InvalidTokenError as exc:
-        raise _unauthorized(f'Invalid or expired authentication token: {exc}') from None
+        logger.warning('JWT validation failed: %s', exc)
+        raise _unauthorized('Invalid or expired authentication token.') from None
     except Exception as exc:
-        raise _unauthorized(f'Unable to validate authentication token: {exc}') from None
+        logger.warning('Unable to validate authentication token: %s', exc)
+        raise _unauthorized('Unable to validate authentication token.') from None
 
     if not _verify_audience(claims, cfg.audience):
         raise _unauthorized('Token audience does not match this application.')
