@@ -422,18 +422,7 @@ jobs:
             fi
           fi
 
-          # 4. Envoy Gateway (Replaces legacy ingress-nginx; binds MetalLB IP .101 or .201)
-          # Clean up any legacy ingress-nginx installation first so MetalLB releases .101/.201
-          if helm status ingress-nginx -n ingress-nginx >/dev/null 2>&1; then
-            echo "Removing legacy ingress-nginx Helm release before Envoy Gateway cutover..."
-            helm uninstall ingress-nginx -n ingress-nginx --wait --timeout 3m || true
-          fi
-          if kubectl get namespace ingress-nginx >/dev/null 2>&1; then
-            echo "Removing legacy ingress-nginx namespace..."
-            kubectl delete namespace ingress-nginx --ignore-not-found --wait=true --timeout=120s || true
-          fi
-          kubectl delete ingressclass nginx --ignore-not-found || true
-
+          # 4. Envoy Gateway (Binds dedicated MetalLB LoadBalancer IP .101 or .201)
           ENVOY_VALUES="cluster-addons/envoy-gateway/values-${OVERLAY}.yaml"
           if [ -f "$ENVOY_VALUES" ]; then
             echo "Reconciling Envoy Gateway (${ENVOY_GATEWAY_CHART_VERSION}) for ${OVERLAY}..."
@@ -517,7 +506,6 @@ jobs:
 
             if [ -d "cluster-addons/monitoring/service-monitors" ]; then
               echo "Applying monitoring ServiceMonitors & PodMonitors..."
-              kubectl delete servicemonitor ingress-nginx-monitor -n monitoring --ignore-not-found || true
               kubectl apply -f "cluster-addons/monitoring/service-monitors/"
             fi
 
