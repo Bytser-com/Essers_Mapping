@@ -21,9 +21,9 @@ Kubernetes/
 │   ├── envoy-gateway/
 │   │   ├── values-testing.yaml                   # Envoy Gateway Helm values for Testing
 │   │   ├── values-production.yaml                # Envoy Gateway Helm values for Production
-│   │   ├── base/gateway-class.yaml               # Shared GatewayClass (`eg`)
-│   │   ├── testing/                              # EnvoyProxy (.101), Certificates, Gateway, Policies, HTTP->HTTPS redirect
-│   │   ├── production/                           # EnvoyProxy (.201, 2 replicas + PDB), Certificates, Gateway, Policies
+│   │   ├── base/                                 # Shared GatewayClass (`eg`), ClientTrafficPolicy, HTTP->HTTPS redirect
+│   │   ├── testing/                              # EnvoyProxy (.101), Certificates, Gateway
+│   │   ├── production/                           # EnvoyProxy (.201, 2 replicas + PDB), Certificates, Gateway
 │   │   └── README.md                             # Envoy Gateway operations, verification & rollback runbook
 │   ├── longhorn/
 │   │   └── values-single-worker.yaml             # Longhorn Helm values tuned for 1 Worker (8 vCPU / 8GB RAM / 128GB)

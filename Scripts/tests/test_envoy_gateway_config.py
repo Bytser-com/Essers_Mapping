@@ -30,17 +30,42 @@ class EnvoyGatewayConfigTests(unittest.TestCase):
         self.assertIn("envoyPDB:", prod_proxy)
 
     def test_http_to_https_redirect_and_client_policy(self):
+        base_kustomization = (EG_DIR / "base" / "kustomization.yaml").read_text(encoding="utf-8")
+        self.assertIn("http-redirect.yaml", base_kustomization)
+        self.assertIn("client-traffic-policy.yaml", base_kustomization)
+
+        redirect = (EG_DIR / "base" / "http-redirect.yaml").read_text(encoding="utf-8")
+        self.assertIn("type: RequestRedirect", redirect)
+        self.assertIn("scheme: https", redirect)
+        self.assertIn("statusCode: 301", redirect)
+
+        ctp = (EG_DIR / "base" / "client-traffic-policy.yaml").read_text(encoding="utf-8")
+        self.assertIn("kind: ClientTrafficPolicy", ctp)
+        self.assertIn("numTrustedHops: 1", ctp)
+        self.assertIn('minVersion: "1.2"', ctp)
+
+    def test_grafana_certificates_separate_public_and_internal_domains(self):
+        testing_certs = (EG_DIR / "testing" / "certificates.yaml").read_text(encoding="utf-8")
+        self.assertIn("name: grafana-testing-tls", testing_certs)
+        self.assertIn("name: grafana-local-testing-tls", testing_certs)
+        self.assertNotIn("letsencrypt-staging", testing_certs)
+
+        prod_certs = (EG_DIR / "production" / "certificates.yaml").read_text(encoding="utf-8")
+        self.assertIn("name: grafana-production-tls", prod_certs)
+        self.assertIn("name: grafana-internal-production-tls", prod_certs)
+
         for env in ("testing", "production"):
             with self.subTest(env=env):
-                redirect = (EG_DIR / env / "http-redirect.yaml").read_text(encoding="utf-8")
-                self.assertIn("type: RequestRedirect", redirect)
-                self.assertIn("scheme: https", redirect)
-                self.assertIn("statusCode: 301", redirect)
+                gateway = (EG_DIR / env / "gateway.yaml").read_text(encoding="utf-8")
+                self.assertNotIn("from: All", gateway)
+                self.assertIn("from: Selector", gateway)
+                self.assertIn(f"kubernetes.io/metadata.name: essers-mapping-{env}", gateway)
+                self.assertIn("kubernetes.io/metadata.name: monitoring", gateway)
 
-                ctp = (EG_DIR / env / "client-traffic-policy.yaml").read_text(encoding="utf-8")
-                self.assertIn("kind: ClientTrafficPolicy", ctp)
-                self.assertIn("numTrustedHops: 1", ctp)
-                self.assertIn('minVersion: "1.2"', ctp)
+    def test_deploy_workflow_waits_for_programmed_gateway(self):
+        workflow = (ROOT / ".github" / "workflows" / "kubernetes-deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("kubectl wait --for=condition=Programmed gateway/essers-gateway -n envoy-gateway-system", workflow)
+        self.assertEqual(workflow.count("Validating Kustomize build for cluster addon: envoy-gateway"), 1)
 
     def test_timeouts_and_sftpgo_cookie_affinity_are_configured(self):
         frontend_route = (K8S_DIR / "base" / "preparation" / "httproute.yaml").read_text(encoding="utf-8")

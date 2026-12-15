@@ -1,5 +1,5 @@
 # ==============================================================================
-# GLOBAL HTTP (80) -> HTTPS (443) PERMANENT REDIRECT — TESTING
+# GLOBAL HTTP (80) -> HTTPS (443) PERMANENT REDIRECT (SHARED)
 # ==============================================================================
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

@@ -33,7 +33,10 @@ spec:
             name: essers-frontend-testing-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-testing
     - name: https-runtime
       protocol: HTTPS
       port: 443
@@ -45,7 +48,10 @@ spec:
             name: essers-runtime-testing-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-testing
     - name: https-sftp-shared
       protocol: HTTPS
       port: 443
@@ -57,7 +63,10 @@ spec:
             name: essers-sftp-shared-testing-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-testing
     - name: https-sftp-runtime
       protocol: HTTPS
       port: 443
@@ -69,7 +78,10 @@ spec:
             name: essers-sftp-runtime-testing-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-testing
     - name: https-grafana
       protocol: HTTPS
       port: 443
@@ -81,7 +93,10 @@ spec:
             name: grafana-testing-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
     - name: https-grafana-local
       protocol: HTTPS
       port: 443
@@ -90,10 +105,13 @@ spec:
         mode: Terminate
         certificateRefs:
           - kind: Secret
-            name: grafana-testing-tls
+            name: grafana-local-testing-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
     - name: https-lan-fallback
       protocol: HTTPS
       port: 443
@@ -104,4 +122,7 @@ spec:
             name: essers-lan-fallback-testing-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-testing

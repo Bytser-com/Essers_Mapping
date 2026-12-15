@@ -55,7 +55,7 @@ Prometheus scrapes the following targets with `cluster="testing"` or `cluster="p
 
 * **Kubernetes & Pods:** `kubelet` (`/metrics` & `/metrics/cadvisor`), `kube-state-metrics`, `kube-apiserver`, `coredns`.
 * **Host / MiniPC VMs:** `node-exporter` pushed via Grafana Alloy (`remote_write`) with `cluster` and `environment` labels.
-* **Ingress:** `ingress-nginx` controller metrics (`port 10254`, enabled via `controller.metrics.enabled: true`).
+* **Edge Gateway:** Envoy Gateway data-plane proxy metrics (`port 19001`, `/stats/prometheus` via `PodMonitor`).
 * **Essers Application Metrics:** `mapping-proposal` (`:8000/metrics`), `mapping-converter` (`:8000/metrics`), `runtime-backend` (`:8080/actuator/prometheus`, 15s interval for KEDA backlog autoscaling), `version-control-backend` (`:8080/actuator/prometheus`), and SFTPGo telemetryd on `sftp-runtime` / `sftp-shared` (`:10000/metrics`).
 * **Self-monitoring:** `prometheus`, `alertmanager`.
 
@@ -66,7 +66,7 @@ The kubelet endpoints keep the chart's `metrics_path` label as well.
 
 > **Intentionally disabled targets (to keep `/targets` 100% UP):**
 > * `kubeEtcd`, `kubeControllerManager`, `kubeScheduler`, `kubeProxy`: kubeadm binds these control-plane daemons to `127.0.0.1` by default, so scraping them remotely causes permanent `DOWN` targets.
-> * `frontend`: NGINX static SPA proxy monitored via cAdvisor, `kube-state-metrics`, `ingress-nginx` metrics, and Loki container logs.
+> * `frontend`: NGINX static SPA proxy monitored via cAdvisor, `kube-state-metrics`, Envoy Gateway metrics, and Loki container logs.
 
 ---
 

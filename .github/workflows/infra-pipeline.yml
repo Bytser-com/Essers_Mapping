@@ -74,7 +74,7 @@ on:
         options: [apply, validate, restart]
         default: apply
       skip_addons:
-        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, KEDA, metrics-server, Argo CD)"
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, envoy-gateway, monitoring, KEDA, metrics-server, Argo CD)"
         type: boolean
         default: false
 

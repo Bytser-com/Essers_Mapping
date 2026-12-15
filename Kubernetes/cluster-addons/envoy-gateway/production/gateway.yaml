@@ -33,7 +33,10 @@ spec:
             name: essers-frontend-production-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-production
     - name: https-runtime
       protocol: HTTPS
       port: 443
@@ -45,7 +48,10 @@ spec:
             name: essers-runtime-production-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-production
     - name: https-grafana
       protocol: HTTPS
       port: 443
@@ -57,7 +63,10 @@ spec:
             name: grafana-production-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
     - name: https-grafana-internal
       protocol: HTTPS
       port: 443
@@ -66,10 +75,13 @@ spec:
         mode: Terminate
         certificateRefs:
           - kind: Secret
-            name: grafana-production-tls
+            name: grafana-internal-production-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
     - name: https-lan-fallback
       protocol: HTTPS
       port: 443
@@ -80,4 +92,7 @@ spec:
             name: essers-lan-fallback-production-tls
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-production

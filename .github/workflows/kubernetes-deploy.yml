@@ -437,22 +437,11 @@ jobs:
             if [ -f "cluster-addons/envoy-gateway/${OVERLAY}/kustomization.yaml" ]; then
               echo "Applying Envoy Gateway GatewayClass, EnvoyProxy, Certificates, Gateway & Policies for ${OVERLAY}..."
               kubectl apply -k "cluster-addons/envoy-gateway/${OVERLAY}"
-              kubectl rollout status deployment/envoy-gateway -n envoy-gateway-system --timeout=180s
+              kubectl wait --for=condition=Programmed gateway/essers-gateway -n envoy-gateway-system --timeout=180s
             fi
           fi
 
           # 5. Cloudflare Tunnel (cloudflared) for Secure Public Access (No Port Forwarding)
-          if [ -d "cluster-addons/envoy-gateway" ]; then
-            for env_dir in testing production; do
-              if [ -f "cluster-addons/envoy-gateway/${env_dir}/kustomization.yaml" ]; then
-                echo "Validating Kustomize build for cluster addon: envoy-gateway (${env_dir})..."
-                kubectl kustomize "cluster-addons/envoy-gateway/${env_dir}" > "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
-                grep -q "kind: Gateway" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
-                grep -q "kind: EnvoyProxy" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
-              fi
-            done
-          fi
-
           if [ -d "cluster-addons/cloudflared" ]; then
             echo "Reconciling Cloudflare Tunnel (cloudflared)..."
             kubectl apply -f "cluster-addons/cloudflared/namespace.yaml"

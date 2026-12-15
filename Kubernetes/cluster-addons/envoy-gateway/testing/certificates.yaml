@@ -63,10 +63,22 @@ metadata:
 spec:
   secretName: grafana-testing-tls
   issuerRef:
-    name: letsencrypt-staging
+    name: letsencrypt-prod
     kind: ClusterIssuer
   dnsNames:
     - monitor-testing.shystack.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: grafana-local-testing-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: grafana-local-testing-tls
+  issuerRef:
+    name: selfsigned-cluster-issuer
+    kind: ClusterIssuer
+  dnsNames:
     - grafana.testing.essers.local
 ---
 apiVersion: cert-manager.io/v1

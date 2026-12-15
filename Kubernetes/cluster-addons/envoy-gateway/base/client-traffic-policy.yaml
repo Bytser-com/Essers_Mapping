@@ -1,5 +1,5 @@
 # ==============================================================================
-# CLIENT TRAFFIC POLICY — PRODUCTION
+# CLIENT TRAFFIC POLICY (SHARED)
 # Preserves client IP headers (`X-Forwarded-For`), enforces TLS >= 1.2, and
 # avoids premature downstream idle disconnects on uploads/long requests.
 # ==============================================================================
