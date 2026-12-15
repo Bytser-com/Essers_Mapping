@@ -37,22 +37,22 @@ replicas:
     count: 3
 
 # ==============================================================================
-# CONTAINER IMAGES (TESTING: Mutable `:latest` tag for all services)
-# Paired with `imagePullPolicy: Always` in patches/resources-patch.yaml so
-# `kubectl rollout restart deployment -n essers-mapping-testing` always pulls
-# the newest `:latest` image from GHCR.
+# CONTAINER IMAGES (TESTING: Bootstrap `:testing` tag for all services)
+# Paired with `imagePullPolicy: Always` in patches/resources-patch.yaml so a
+# fresh cluster bootstrap pulls the latest `:testing` image published by
+# Scripts/publish-service-image.sh; ongoing CD deployments pin exact digests.
 # ==============================================================================
 images:
   - name: ghcr.io/bytser-com/essers_mapping/frontend
-    newTag: latest
+    newTag: testing
   - name: ghcr.io/bytser-com/essers_mapping/mapping-converter
-    newTag: latest
+    newTag: testing
   - name: ghcr.io/bytser-com/essers_mapping/mapping-proposal
-    newTag: latest
+    newTag: testing
   - name: ghcr.io/bytser-com/essers_mapping/version-control-backend
-    newTag: latest
+    newTag: testing
   - name: ghcr.io/bytser-com/essers_mapping/runtime-backend
-    newTag: latest
+    newTag: testing
 
 # ==============================================================================
 # ENVIRONMENT-SPECIFIC CONFIGMAP OVERRIDES
