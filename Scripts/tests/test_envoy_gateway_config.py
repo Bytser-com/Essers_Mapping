@@ -40,6 +40,8 @@ class EnvoyGatewayConfigTests(unittest.TestCase):
 
         prod_values = _load_yaml_docs(EG_DIR / "values-production.yaml")[0]
         self.assertEqual(prod_values["deployment"]["replicas"], 2)
+        self.assertEqual(prod_values["podDisruptionBudget"]["minAvailable"], 1)
+        self.assertIn("podAntiAffinity", prod_values["deployment"]["pod"]["affinity"])
 
     def test_http_to_https_redirect_client_policy_and_proxy_netpol(self):
         base_kustomization = _load_yaml_docs(EG_DIR / "base" / "kustomization.yaml")[0]
@@ -162,8 +164,8 @@ class EnvoyGatewayConfigTests(unittest.TestCase):
                     cookie = lb["consistentHash"]["cookie"]
                     found_cookies.add(cookie["name"])
                     attrs = cookie["attributes"]
-                    self.assertEqual(attrs.get("HttpOnly"), "true")
-                    self.assertEqual(attrs.get("Secure"), "true")
+                    self.assertEqual(attrs.get("HttpOnly"), "")
+                    self.assertEqual(attrs.get("Secure"), "")
                     self.assertEqual(attrs.get("SameSite"), "Lax")
                     self.assertEqual(attrs.get("Path"), "/")
             self.assertEqual(found_cookies, expected_cookies)
@@ -202,6 +204,10 @@ class EnvoyGatewayConfigTests(unittest.TestCase):
         self.assertEqual(workflow.count("Validating Kustomize build for cluster addon: envoy-gateway"), 1)
         self.assertIn("Validating Grafana Envoy Gateway manifests", workflow)
         self.assertIn("Legacy ingress-nginx LoadBalancer Service still exists", workflow)
+
+        pipeline_val = (ROOT / ".github" / "workflows" / "pipeline-validation.yml").read_text(encoding="utf-8")
+        self.assertIn("PyYAML==", pipeline_val)
+        self.assertIn("Kubernetes/cluster-addons/envoy-gateway/**", pipeline_val)
 
         project = _load_yaml_docs(K8S_DIR / "cluster-addons" / "argocd" / "project.yaml")[0]
         whitelisted_kinds = {item["kind"] for item in project["spec"]["namespaceResourceWhitelist"]}

@@ -12,8 +12,21 @@
 crds:
   enabled: true
 
+podDisruptionBudget:
+  minAvailable: 1
+
 deployment:
   replicas: 2
+  pod:
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  control-plane: envoy-gateway
   envoyGateway:
     resources:
       requests:

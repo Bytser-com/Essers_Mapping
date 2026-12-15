@@ -108,8 +108,8 @@ spec:
         name: sftpgo_shared_route
         ttl: 24h
         attributes:
-          HttpOnly: "true"
-          Secure: "true"
+          HttpOnly: ""
+          Secure: ""
           SameSite: Lax
           Path: "/"
   timeout:
@@ -167,8 +167,8 @@ spec:
         name: sftpgo_runtime_route
         ttl: 24h
         attributes:
-          HttpOnly: "true"
-          Secure: "true"
+          HttpOnly: ""
+          Secure: ""
           SameSite: Lax
           Path: "/"
   timeout:
