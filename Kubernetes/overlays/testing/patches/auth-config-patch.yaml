@@ -1,0 +1,77 @@
+# ==============================================================================
+# TESTING ENVIRONMENT: KEYCLOAK REALM & FRONTEND RUNTIME OIDC CONFIG PATCHES
+# - Hostname: https://testing-essers.shystack.com (LAN fallback: https://192.168.100.101)
+# - Contains NO user passwords or secrets.
+# ==============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-runtime-config
+data:
+  config.json: |
+    {
+      "oidcAuthority": "https://testing-essers.shystack.com/auth/realms/essers-mapping",
+      "oidcClientId": "essers-frontend",
+      "oidcRequiredRole": "analyst"
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm-config
+data:
+  essers-mapping-realm.json: |
+    {
+      "realm": "essers-mapping",
+      "displayName": "H.Essers Mapping Platform (Testing)",
+      "enabled": true,
+      "sslRequired": "external",
+      "registrationAllowed": false,
+      "loginWithEmailAllowed": true,
+      "duplicateEmailsAllowed": false,
+      "resetPasswordAllowed": false,
+      "editUsernameAllowed": false,
+      "accessTokenLifespan": 300,
+      "ssoSessionIdleTimeout": 1800,
+      "ssoSessionMaxLifespan": 28800,
+      "roles": {
+        "realm": [
+          {
+            "name": "analyst",
+            "description": "Mapping analyst with access to the H.Essers Mapping Platform"
+          },
+          {
+            "name": "viewer",
+            "description": "Authenticated user without analyst permissions (used for 403 verification)"
+          }
+        ]
+      },
+      "clients": [
+        {
+          "clientId": "essers-frontend",
+          "name": "H.Essers Mapping Frontend",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": true,
+          "standardFlowEnabled": true,
+          "implicitFlowEnabled": false,
+          "directAccessGrantsEnabled": false,
+          "serviceAccountsEnabled": false,
+          "frontchannelLogout": true,
+          "rootUrl": "https://testing-essers.shystack.com",
+          "baseUrl": "/",
+          "redirectUris": [
+            "https://testing-essers.shystack.com/*",
+            "https://192.168.100.101/*"
+          ],
+          "webOrigins": [
+            "https://testing-essers.shystack.com",
+            "https://192.168.100.101"
+          ],
+          "attributes": {
+            "pkce.code.challenge.method": "S256",
+            "post.logout.redirect.uris": "https://testing-essers.shystack.com/*##https://192.168.100.101/*"
+          }
+        }
+      ]
+    }

@@ -68,6 +68,9 @@ configMapGenerator:
       - PUBLIC_FRONTEND_IP=192.168.100.101
       - PUBLIC_SFTP_SHARED_IP=192.168.100.102
       - PUBLIC_SFTP_RUNTIME_IP=192.168.100.103
+      - KC_HOSTNAME=https://testing-essers.shystack.com/auth
+      - OIDC_ISSUER_URI=https://testing-essers.shystack.com/auth/realms/essers-mapping
+      - OIDC_JWKS_URI=http://keycloak:8080/auth/realms/essers-mapping/protocol/openid-connect/certs
 
 # ==============================================================================
 # STRATEGIC MERGE PATCHES FOR TESTING
@@ -75,6 +78,7 @@ configMapGenerator:
 patches:
   - path: patches/resources-patch.yaml
   - path: patches/loadbalancer-ips-patch.yaml
+  - path: patches/auth-config-patch.yaml
   - target:
       kind: Namespace
       name: essers-mapping
