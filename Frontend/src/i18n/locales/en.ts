@@ -253,7 +253,9 @@ const en: DeepStringRecord<Translations> = {
     accessDeniedDescription:
       'Your account does not have sufficient permissions to access this application. Contact an administrator.',
     callbackErrorTitle: 'Sign-in failed',
-    callbackErrorDescription: 'Could not complete authentication with Keycloak.',
+    callbackErrorDescription: 'Authentication could not be completed. No active session was created.',
+    callbackCancelledDescription:
+      'Sign-in was cancelled or denied. No active session was created.',
     errorTitle: 'Authentication error',
     errorDescription: 'The authentication service is currently unavailable.',
     loginAgain: 'Log in again',

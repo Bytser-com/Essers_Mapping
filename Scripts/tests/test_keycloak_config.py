@@ -172,6 +172,42 @@ class KeycloakKubernetesConfigTests(unittest.TestCase):
         self.assertIn("CHANGE_ME_KEYCLOAK_DB_PASSWORD", workflow_text)
         self.assertIn("CHANGE_ME_KEYCLOAK_ADMIN_PASSWORD", workflow_text)
 
+        github_secret = _find_doc(secret_docs, "Secret", "keycloak-github-sso-credentials")
+        self.assertEqual(github_secret["stringData"]["GITHUB_SSO_CLIENT_ID"], "CHANGE_ME_GITHUB_SSO_CLIENT_ID")
+        self.assertEqual(github_secret["stringData"]["GITHUB_SSO_CLIENT_SECRET"], "CHANGE_ME_GITHUB_SSO_CLIENT_SECRET")
+        self.assertIn("vars.SSO_GITHUB_CLIENT_ID", workflow_text)
+        self.assertIn("secrets.SSO_GITHUB_CLIENT_SECRET", workflow_text)
+        self.assertIn("CHANGE_ME_GITHUB_SSO_CLIENT_ID", workflow_text)
+        self.assertIn("CHANGE_ME_GITHUB_SSO_CLIENT_SECRET", workflow_text)
+
+    def test_github_sso_sync_job_and_egress_policies(self):
+        job_docs = _load_yaml_docs(AUTH_DIR / "keycloak-github-idp-job.yaml")
+        job = _find_doc(job_docs, "Job", "keycloak-github-idp-sync")
+        annotations = job["metadata"].get("annotations", {})
+        self.assertEqual(annotations.get("argocd.argoproj.io/hook"), "PostSync")
+        self.assertEqual(annotations.get("argocd.argoproj.io/hook-delete-policy"), "BeforeHookCreation")
+
+        container = job["spec"]["template"]["spec"]["containers"][0]
+        script = "\n".join(container["command"])
+        self.assertIn("CHANGE_ME_GITHUB_SSO_CLIENT_ID", script)
+        self.assertIn("CHANGE_ME_GITHUB_SSO_CLIENT_SECRET", script)
+        env_by_name = {item["name"]: item for item in container["env"]}
+
+        for key in ("GITHUB_SSO_CLIENT_ID", "GITHUB_SSO_CLIENT_SECRET"):
+            secret_ref = env_by_name[key]["valueFrom"]["secretKeyRef"]
+            self.assertEqual(secret_ref["name"], "keycloak-github-sso-credentials")
+            self.assertEqual(secret_ref["key"], key)
+
+        netpol_docs = _load_yaml_docs(K8S_DIR / "base" / "common" / "network-policies.yaml")
+        kc_egress = _find_doc(netpol_docs, "NetworkPolicy", "restrict-keycloak-egress")
+        egress_ports = [
+            p.get("port")
+            for rule in kc_egress["spec"]["egress"]
+            for p in rule.get("ports", [])
+        ]
+        self.assertIn(443, egress_ports)
+        _find_doc(netpol_docs, "NetworkPolicy", "restrict-keycloak-github-idp-sync-egress")
+
     def test_overlay_frontend_runtime_config_matches_oidc_issuer_uri(self):
         overlays = {
             "testing": "https://testing-essers.shystack.com/auth/realms/essers-mapping",

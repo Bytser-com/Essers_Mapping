@@ -95,6 +95,8 @@ jobs:
       # --- Keycloak OIDC & PostgreSQL Secrets ---
       KEYCLOAK_DB_PASSWORD: ${{ secrets.KEYCLOAK_DB_PASSWORD }}
       KEYCLOAK_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD }}
+      GITHUB_SSO_CLIENT_ID: ${{ vars.SSO_GITHUB_CLIENT_ID || secrets.SSO_GITHUB_CLIENT_ID }}
+      GITHUB_SSO_CLIENT_SECRET: ${{ secrets.SSO_GITHUB_CLIENT_SECRET }}
 
       # --- TLS & DNS-01 Challenge Configuration ---
       ACME_EMAIL: ${{ vars.ACME_EMAIL || 'admin@example.com' }}
@@ -309,6 +311,12 @@ jobs:
           fi
           if [ -n "${KEYCLOAK_ADMIN_PASSWORD:-}" ]; then
             perl -pi -e '$p = $ENV{KEYCLOAK_ADMIN_PASSWORD}; s/CHANGE_ME_KEYCLOAK_ADMIN_PASSWORD/$p/g' "$SECRETS_FILE"
+          fi
+          if [ -n "${GITHUB_SSO_CLIENT_ID:-}" ]; then
+            perl -pi -e '$p = $ENV{GITHUB_SSO_CLIENT_ID}; s/CHANGE_ME_GITHUB_SSO_CLIENT_ID/$p/g' "$SECRETS_FILE"
+          fi
+          if [ -n "${GITHUB_SSO_CLIENT_SECRET:-}" ]; then
+            perl -pi -e '$p = $ENV{GITHUB_SSO_CLIENT_SECRET}; s/CHANGE_ME_GITHUB_SSO_CLIENT_SECRET/$p/g' "$SECRETS_FILE"
           fi
 
           # Inject ACME / Let's Encrypt email into ClusterIssuers

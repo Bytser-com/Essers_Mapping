@@ -24,10 +24,22 @@ This directory provides the cluster-native **Keycloak** identity provider backed
 
 Configure these repository/environment secrets before running the Kubernetes Deploy workflow (`.github/workflows/kubernetes-deploy.yml`):
 
-| GitHub Secret | Target K8s Secret | Key | Default Username |
-| :--- | :--- | :--- | :--- |
-| `KEYCLOAK_DB_PASSWORD` | `keycloak-db-credentials` | `POSTGRES_PASSWORD` | `keycloak` (DB: `keycloak`) |
-| `KEYCLOAK_ADMIN_PASSWORD` | `keycloak-admin-credentials` | `KC_BOOTSTRAP_ADMIN_PASSWORD` | `admin` |
+| GitHub Secret / Variable | Type | Target K8s Secret | Key | Default Username |
+| :--- | :--- | :--- | :--- | :--- |
+| `KEYCLOAK_DB_PASSWORD` | Secret | `keycloak-db-credentials` | `POSTGRES_PASSWORD` | `keycloak` (DB: `keycloak`) |
+| `KEYCLOAK_ADMIN_PASSWORD` | Secret | `keycloak-admin-credentials` | `KC_BOOTSTRAP_ADMIN_PASSWORD` | `admin` |
+| `SSO_GITHUB_CLIENT_ID` | Variable (or Secret) | `keycloak-github-sso-credentials` | `GITHUB_SSO_CLIENT_ID` | — |
+| `SSO_GITHUB_CLIENT_SECRET` | Secret | `keycloak-github-sso-credentials` | `GITHUB_SSO_CLIENT_SECRET` | — |
+
+---
+
+## GitHub SSO Identity Brokering (`keycloak-github-idp-job.yaml`)
+
+* `Job/keycloak-github-idp-sync` idempotently creates/updates Keycloak's `github` Identity Provider (`syncMode: FORCE`, `defaultScope: user:email`) using `kcadm.sh` and credentials from `Secret/keycloak-github-sso-credentials`.
+* **Callback URLs** (register one GitHub OAuth App per environment under `https://github.com/organizations/Bytser-com/settings/applications`):
+  * Testing: `https://testing-essers.shystack.com/auth/realms/essers-mapping/broker/github/endpoint`
+  * Production: `https://production-essers.shystack.com/auth/realms/essers-mapping/broker/github/endpoint`
+* **Default-Deny Role Assignment:** GitHub users automatically get their Name and Email synced, but receive **no `analyst` role** by default (`403 Geen toegang`). An admin grants access in Keycloak Admin Console (`/auth/admin` → realm `essers-mapping` → **Users** → **Role mapping** → assign **`analyst`**).
 
 ---
 
