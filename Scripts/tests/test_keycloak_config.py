@@ -106,6 +106,14 @@ class KeycloakKubernetesConfigTests(unittest.TestCase):
         docs = _load_yaml_docs(K8S_DIR / "base" / "preparation" / "httproute.yaml")
         for route_name in ("essers-frontend-route", "essers-frontend-lan-route"):
             route = _find_doc(docs, "HTTPRoute", route_name)
+            callback_rules = [
+                r for r in route["spec"]["rules"]
+                if any(m.get("path", {}).get("value") == "/auth/callback" for m in r.get("matches", []))
+            ]
+            self.assertEqual(len(callback_rules), 1, f"{route_name} must route /auth/callback to frontend")
+            self.assertEqual(callback_rules[0]["backendRefs"][0]["name"], "frontend")
+            self.assertEqual(callback_rules[0]["backendRefs"][0]["port"], 8080)
+
             auth_rules = [
                 r for r in route["spec"]["rules"]
                 if any(m.get("path", {}).get("value") == "/auth" for m in r.get("matches", []))
