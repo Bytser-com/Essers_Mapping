@@ -2,47 +2,58 @@
 # PRODUCTION RUNTIME PUBLIC EXPOSURE
 # Exposes ONLY `runtime-backend` on:
 #   https://runtime-production-essers.shystack.com
-# Routed through the Production NGINX Ingress Controller (192.168.100.201) and
-# Cloudflare Tunnel (`essers-k8s-production`).
+# Routed through the Production Envoy Gateway (192.168.100.201).
 #
 # Swagger (/docs, /v3/api-docs) remains strictly disabled (404) via
-# ENVIRONMENT=production. SFTPGo Web UIs remain private (no public Ingress).
+# ENVIRONMENT=production. SFTPGo Web UIs remain private (no public route).
 # ==============================================================================
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
 metadata:
-  name: essers-runtime-production-ingress
+  name: essers-runtime-production-route
   labels:
     app.kubernetes.io/name: runtime-backend
-    app.kubernetes.io/component: ingress
+    app.kubernetes.io/component: gateway-route
     essers.io/zone: runtime
-  annotations:
-    cert-manager.io/cluster-issuer: "letsencrypt-prod"
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
-    nginx.ingress.kubernetes.io/proxy-connect-timeout: "60"
 spec:
-  ingressClassName: nginx
-  tls:
-    - hosts:
-        - runtime-production-essers.shystack.com
-      secretName: essers-runtime-production-tls
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: essers-gateway
+      namespace: envoy-gateway-system
+      sectionName: https-runtime
+  hostnames:
+    - runtime-production-essers.shystack.com
   rules:
-    - host: runtime-production-essers.shystack.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: runtime-backend
-                port:
-                  number: 8080
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: runtime-backend
+          port: 8080
 ---
-# Allow ingress-nginx to reach runtime-backend on port 8080 in Production
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: essers-runtime-production-traffic-policy
+  labels:
+    app.kubernetes.io/name: runtime-backend
+    app.kubernetes.io/component: gateway-policy
+    essers.io/zone: runtime
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: essers-runtime-production-route
+  timeout:
+    tcp:
+      connectTimeout: 60s
+    http:
+      requestTimeout: 300s
+      streamIdleTimeout: 300s
+---
+# Allow Envoy Gateway to reach runtime-backend on port 8080 in Production
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -58,7 +69,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: ingress-nginx
+              kubernetes.io/metadata.name: envoy-gateway-system
       ports:
         - protocol: TCP
           port: 8080
