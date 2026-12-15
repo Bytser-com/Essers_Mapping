@@ -104,7 +104,10 @@ spec:
         name: sftpgo_runtime_route
         ttl: 24h
         attributes:
+          HttpOnly: "true"
+          Secure: "true"
           SameSite: Lax
+          Path: "/"
   timeout:
     tcp:
       connectTimeout: 60s
@@ -129,6 +132,10 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
       ports:
         - protocol: TCP
           port: 8080
@@ -150,6 +157,10 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
       ports:
         - protocol: TCP
           port: 8080

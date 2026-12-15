@@ -34,6 +34,10 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: prometheus
@@ -167,12 +171,22 @@ spec:
           port: 9153
         - protocol: TCP
           port: 10250
-    # Kube-State-Metrics (8080/8081) & Envoy Gateway Metrics (19001)
+    # Kube-State-Metrics (8080/8081)
     - ports:
         - protocol: TCP
           port: 8080
         - protocol: TCP
           port: 8081
+    # Envoy Gateway Data-Plane Proxy Metrics (19001)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+      ports:
         - protocol: TCP
           port: 19001
     # Monitoring stack self-scrapes & Alertmanager inside monitoring namespace

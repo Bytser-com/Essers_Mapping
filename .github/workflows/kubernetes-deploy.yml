@@ -191,6 +191,12 @@ jobs:
                 kubectl kustomize "cluster-addons/envoy-gateway/${env_dir}" > "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
                 grep -q "kind: Gateway" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
                 grep -q "kind: EnvoyProxy" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+                grep -q "kind: NetworkPolicy" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+              fi
+              if [ -f "cluster-addons/monitoring/gateway/httproute-${env_dir}.yaml" ]; then
+                echo "Validating Grafana Envoy Gateway manifests (${env_dir})..."
+                grep -q "kind: HTTPRoute" "cluster-addons/monitoring/gateway/httproute-${env_dir}.yaml"
+                grep -q "kind: BackendTrafficPolicy" "cluster-addons/monitoring/gateway/httproute-${env_dir}.yaml"
               fi
             done
           fi
@@ -425,6 +431,10 @@ jobs:
           # 4. Envoy Gateway (Binds dedicated MetalLB LoadBalancer IP .101 or .201)
           ENVOY_VALUES="cluster-addons/envoy-gateway/values-${OVERLAY}.yaml"
           if [ -f "$ENVOY_VALUES" ]; then
+            if kubectl get svc -n ingress-nginx -o jsonpath='{.items[?(@.spec.type=="LoadBalancer")].metadata.name}' 2>/dev/null | grep -q .; then
+              echo "::error::Legacy ingress-nginx LoadBalancer Service still exists in namespace 'ingress-nginx' and may hold the MetalLB IP (.101/.201). Uninstall ingress-nginx before deploying Envoy Gateway."
+              exit 1
+            fi
             echo "Reconciling Envoy Gateway (${ENVOY_GATEWAY_CHART_VERSION}) for ${OVERLAY}..."
             helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
               --version "${ENVOY_GATEWAY_CHART_VERSION}" \

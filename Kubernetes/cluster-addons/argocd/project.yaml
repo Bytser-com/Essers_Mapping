@@ -35,10 +35,6 @@ spec:
       kind: HorizontalPodAutoscaler
     - group: gateway.envoyproxy.io
       kind: BackendTrafficPolicy
-    - group: gateway.envoyproxy.io
-      kind: ClientTrafficPolicy
-    - group: gateway.envoyproxy.io
-      kind: SecurityPolicy
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
     - group: keda.sh
