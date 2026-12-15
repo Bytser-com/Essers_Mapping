@@ -455,6 +455,14 @@ jobs:
               exit 1
             fi
             echo "Reconciling Envoy Gateway (${ENVOY_GATEWAY_CHART_VERSION}) for ${OVERLAY}..."
+            EXPECTED_CLUSTER_DOMAIN="essers-k8s-${OVERLAY}.lan"
+            if kubectl get secret envoy-gateway -n envoy-gateway-system >/dev/null 2>&1; then
+              if ! kubectl get secret envoy-gateway -n envoy-gateway-system -o jsonpath='{.data.tls\.crt}' \
+                | base64 -d | openssl x509 -noout -text 2>/dev/null | grep -q "${EXPECTED_CLUSTER_DOMAIN}"; then
+                echo "Rotating stale Envoy Gateway certgen secrets to match cluster domain ${EXPECTED_CLUSTER_DOMAIN}..."
+                kubectl delete secret envoy-gateway envoy envoy-rate-limit -n envoy-gateway-system --ignore-not-found
+              fi
+            fi
             helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
               --version "${ENVOY_GATEWAY_CHART_VERSION}" \
               --namespace envoy-gateway-system \
@@ -472,6 +480,7 @@ jobs:
                 kubectl get gatewayclass,envoyproxy,pods,svc,certificate -n envoy-gateway-system -o wide || true
                 kubectl get events -n envoy-gateway-system --sort-by=.lastTimestamp | tail -n 30 || true
                 kubectl logs deployment/envoy-gateway -n envoy-gateway-system --tail=100 || true
+                kubectl logs -l app.kubernetes.io/component=proxy -n envoy-gateway-system -c envoy --tail=100 || true
                 exit 1
               fi
               echo "Checking Envoy Gateway certificates and listener status..."
