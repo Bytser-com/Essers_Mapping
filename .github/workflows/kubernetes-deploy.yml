@@ -92,6 +92,10 @@ jobs:
       # --- Gemini API Secret ---
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
+      # --- Keycloak OIDC & PostgreSQL Secrets ---
+      KEYCLOAK_DB_PASSWORD: ${{ secrets.KEYCLOAK_DB_PASSWORD }}
+      KEYCLOAK_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD }}
+
       # --- TLS & DNS-01 Challenge Configuration ---
       ACME_EMAIL: ${{ vars.ACME_EMAIL || 'admin@example.com' }}
       DOMAIN_NAME: ${{ vars.DOMAIN_NAME || 'your-domain.example.com' }}
@@ -298,6 +302,13 @@ jobs:
           fi
           if [ -n "${SFTP_RUNTIME_PASSWORD:-}" ]; then
             perl -pi -e '$p = $ENV{SFTP_RUNTIME_PASSWORD}; s/CHANGE_ME_RUNTIME_PASSWORD/$p/g' "$SECRETS_FILE"
+          fi
+
+          if [ -n "${KEYCLOAK_DB_PASSWORD:-}" ]; then
+            perl -pi -e '$p = $ENV{KEYCLOAK_DB_PASSWORD}; s/CHANGE_ME_KEYCLOAK_DB_PASSWORD/$p/g' "$SECRETS_FILE"
+          fi
+          if [ -n "${KEYCLOAK_ADMIN_PASSWORD:-}" ]; then
+            perl -pi -e '$p = $ENV{KEYCLOAK_ADMIN_PASSWORD}; s/CHANGE_ME_KEYCLOAK_ADMIN_PASSWORD/$p/g' "$SECRETS_FILE"
           fi
 
           # Inject ACME / Let's Encrypt email into ClusterIssuers

@@ -200,3 +200,41 @@ spec:
   resources:
     requests:
       storage: 35Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+spec:
+  template:
+    spec:
+      nodeSelector:
+        environment: production
+      containers:
+        - name: keycloak
+          resources:
+            requests:
+              cpu: 200m
+              memory: 384Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: keycloak-postgres
+spec:
+  template:
+    spec:
+      nodeSelector:
+        environment: production
+      containers:
+        - name: postgres
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

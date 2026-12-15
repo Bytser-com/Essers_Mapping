@@ -1,0 +1,61 @@
+# Kubernetes Auth Zone — Keycloak & Persistent PostgreSQL
+
+This directory provides the cluster-native **Keycloak** identity provider backed by a persistent **PostgreSQL** `StatefulSet` for the **H.Essers Mapping Platform** (User Story 323).
+
+---
+
+## Architecture
+
+* **PostgreSQL (`keycloak-postgres.yaml`):**
+  * `StatefulSet/keycloak-postgres` (`postgres:16-alpine`, non-root `999:999`) with a `5Gi` **Longhorn** `ReadWriteOnce` PVC (`volumeClaimTemplates`).
+  * Internal `ClusterIP` on port `5432`, isolated by `NetworkPolicy/allow-keycloak-to-postgres` so **only** Keycloak pods can connect.
+* **Keycloak (`keycloak.yaml`):**
+  * `Deployment/keycloak` (`quay.io/keycloak/keycloak:26.1`) running `start --import-realm` with `KC_DB=postgres`, `KC_HTTP_RELATIVE_PATH=/auth`, and `KC_PROXY_HEADERS=xforwarded`.
+  * Exposed externally over **HTTPS** via Envoy Gateway (`HTTPRoute` `/auth` prefix) and internally to Preparation-zone backends at `http://keycloak:8080/auth/realms/essers-mapping/protocol/openid-connect/certs` for stateless JWKS verification.
+  * Management probes & Prometheus metrics on port `9000` (`/auth/health/started`, `/auth/health/ready`, `/auth/health/live`).
+* **Realm Configuration (`realm-configmap.yaml`):**
+  * Imported automatically on first boot (`--import-realm`) into PostgreSQL; subsequent restarts preserve all realms, clients, roles, and users stored in PostgreSQL without overwriting them.
+  * Defines realm `essers-mapping` (`sslRequired: external`), roles `analyst` and `viewer`, token/session lifetimes (`300s` access token, `1800s` idle, `28800s` max), and public PKCE (`S256`) SPA client `essers-frontend`.
+  * Contains **no plaintext user passwords** in Git.
+
+---
+
+## Required GitHub Secrets
+
+Configure these repository/environment secrets before running the Kubernetes Deploy workflow (`.github/workflows/kubernetes-deploy.yml`):
+
+| GitHub Secret | Target K8s Secret | Key | Default Username |
+| :--- | :--- | :--- | :--- |
+| `KEYCLOAK_DB_PASSWORD` | `keycloak-db-credentials` | `POSTGRES_PASSWORD` | `keycloak` (DB: `keycloak`) |
+| `KEYCLOAK_ADMIN_PASSWORD` | `keycloak-admin-credentials` | `KC_BOOTSTRAP_ADMIN_PASSWORD` | `admin` |
+
+---
+
+## Environment Endpoints
+
+| Environment | Public HTTPS URL | OIDC Issuer (`OIDC_ISSUER_URI`) | Internal JWKS (`OIDC_JWKS_URI`) |
+| :--- | :--- | :--- | :--- |
+| **Testing** | `https://testing-essers.shystack.com/auth` | `https://testing-essers.shystack.com/auth/realms/essers-mapping` | `http://keycloak:8080/auth/realms/essers-mapping/protocol/openid-connect/certs` |
+| **Production** | `https://production-essers.shystack.com/auth` | `https://production-essers.shystack.com/auth/realms/essers-mapping` | `http://keycloak:8080/auth/realms/essers-mapping/protocol/openid-connect/certs` |
+
+---
+
+## Live Cluster Verification Checklist (Fit Criteria)
+
+Run against `NAMESPACE=essers-mapping-testing` (or `essers-mapping-production`):
+
+1. **Create test users in Keycloak Admin Console** (`https://testing-essers.shystack.com/auth/admin`, login `admin` + `KEYCLOAK_ADMIN_PASSWORD`):
+   * Switch to realm `essers-mapping` → **Users** → create a personal analyst user (assign realm role `analyst`) and a user without `analyst` (for `403` verification).
+2. **Verify HTTPS discovery & internal JWKS reachability from a backend pod:**
+   ```bash
+   curl -fsS https://testing-essers.shystack.com/auth/realms/essers-mapping/.well-known/openid-configuration | jq .issuer
+   kubectl exec -n essers-mapping-testing deploy/mapping-proposal -- \
+     python3 -c "import urllib.request; print(urllib.request.urlopen('http://keycloak:8080/auth/realms/essers-mapping/protocol/openid-connect/certs').status)"
+   ```
+3. **Verify persistence across restarts of BOTH PostgreSQL and Keycloak:**
+   ```bash
+   kubectl rollout restart statefulset/keycloak-postgres deployment/keycloak -n essers-mapping-testing
+   kubectl rollout status statefulset/keycloak-postgres -n essers-mapping-testing
+   kubectl rollout status deployment/keycloak -n essers-mapping-testing
+   ```
+   Confirm the `essers-mapping` realm, `essers-frontend` client, `analyst` role, and created users still exist and can log in over HTTPS.
