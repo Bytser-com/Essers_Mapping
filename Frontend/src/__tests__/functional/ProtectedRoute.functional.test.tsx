@@ -103,4 +103,20 @@ describe('ProtectedRoute access control', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Opnieuw inloggen' }))
     expect(loginMock).toHaveBeenCalledWith('/version-control')
   })
+
+  it('does not trigger login redirect while logging out', () => {
+    const loginMock = vi.fn().mockResolvedValue(undefined)
+    useAuthStore.setState({
+      status: 'logging_out',
+      user: null,
+      accessToken: null,
+      login: loginMock,
+    })
+
+    renderProtected('/version-control')
+
+    expect(screen.getByTestId('auth-loading')).toBeInTheDocument()
+    expect(screen.queryByTestId('protected-content')).not.toBeInTheDocument()
+    expect(loginMock).not.toHaveBeenCalled()
+  })
 })
