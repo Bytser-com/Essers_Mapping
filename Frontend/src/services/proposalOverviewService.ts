@@ -146,10 +146,11 @@ export function toProposal(item: CompanyProposalOverview | Proposal): Proposal {
 }
 
 // Version_Control API endpoint (proxied in Kubernetes by NGINX and in dev by Vite).
+import { authFetch } from './authFetch'
 export const VERSION_CONTROL_API = '/api/version-control'
 
 export async function fetchProposals(signal?: AbortSignal): Promise<ProposalList> {
-  const response = await fetch(`${VERSION_CONTROL_API}/proposals`, { signal: signal ?? null })
+  const response = await authFetch(`${VERSION_CONTROL_API}/proposals`, { signal: signal ?? null })
   if (!response.ok) {
     throw new Error(`Loading proposals failed (HTTP ${response.status})`)
   }
@@ -168,7 +169,7 @@ export async function fetchProposals(signal?: AbortSignal): Promise<ProposalList
 
 export async function fetchProposalFile(company: string, version: string): Promise<ProposalFileDetails> {
   const params = new URLSearchParams({ company, version })
-  const response = await fetch(`${VERSION_CONTROL_API}/proposals/file?${params.toString()}`)
+  const response = await authFetch(`${VERSION_CONTROL_API}/proposals/file?${params.toString()}`)
   if (!response.ok) {
     throw new Error(`Loading proposal file failed (HTTP ${response.status})`)
   }

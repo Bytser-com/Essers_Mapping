@@ -1,5 +1,7 @@
 import { createBrowserRouter } from 'react-router-dom'
 import App from '../App'
+import ProtectedRoute from '../components/ProtectedRoute'
+import AuthCallbackPage from '../pages/AuthCallbackPage'
 import Home from '../pages/Home'
 import VersionControl from '../pages/VersionControl'
 import ProposalPage from '../pages/ProposalPage'
@@ -7,10 +9,16 @@ import ProposalResetPage from '../pages/ProposalResetPage'
 import PackageVersions from '../pages/PackageVersions'
 import PackageVersionDetail from '../pages/PackageVersionDetail'
 
+const protectedApp = (
+  <ProtectedRoute>
+    <App />
+  </ProtectedRoute>
+)
+
 const router = createBrowserRouter([
   {
     path: '/',
-    element: <App />,
+    element: protectedApp,
     children: [
       {
         index: true,
@@ -36,7 +44,7 @@ const router = createBrowserRouter([
   },
   {
     path: '/proposals/reset',
-    element: <App />,
+    element: protectedApp,
     children: [
       {
         index: true,
@@ -46,13 +54,17 @@ const router = createBrowserRouter([
   },
   {
     path: '/proposals/:company',
-    element: <App />,
+    element: protectedApp,
     children: [
       {
         index: true,
         element: <ProposalPage />,
       },
     ],
+  },
+  {
+    path: '/auth/callback',
+    element: <AuthCallbackPage />,
   },
 ])
 

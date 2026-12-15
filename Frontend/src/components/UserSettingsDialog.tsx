@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import avatar from '../assets/sidebar/avatar.svg'
 import { useTranslation } from '../i18n'
 import type { Language } from '../i18n/language'
+import { useAuthStore } from '../stores/authStore'
 import { useThemeStore } from '../stores/themeStore'
 
 type UserSettingsDialogProps = {
@@ -47,9 +48,20 @@ function MoonIcon() {
 
 export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDialogProps>) {
   const { t, language, setLanguage } = useTranslation()
+  const user = useAuthStore((state) => state.user)
+  const logout = useAuthStore((state) => state.logout)
   const resolvedScheme = useThemeStore((state) => state.resolvedScheme)
   const toggleTheme = useThemeStore((state) => state.toggleTheme)
   const isDark = resolvedScheme === 'dark'
+
+  const displayName = user?.name || t('sidebar.role')
+  const roleKey = user?.primaryRole?.toLowerCase()
+  const displayRole =
+    roleKey === 'analyst'
+      ? t('auth.roles.analyst')
+      : roleKey === 'admin'
+        ? t('auth.roles.admin')
+        : user?.primaryRole || t('auth.roles.noRole')
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -88,9 +100,10 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
             />
             <div className="flex flex-col">
               <h2 id="user-settings-title" className="m-0 font-title text-lg font-bold text-anthracite">
-                Analist A
+                {displayName}
               </h2>
-              <p className="m-0 text-xs text-grey">{t('sidebar.role')}</p>
+              <p className="m-0 text-xs text-grey">{displayRole}</p>
+              {user?.email && <p className="m-0 text-[11px] text-grey/80">{user.email}</p>}
             </div>
           </div>
 
@@ -140,7 +153,17 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
           </div>
         </div>
 
-        <div className="flex justify-end">
+        <div className="flex items-center justify-between gap-3 border-t border-line-grey pt-4">
+          <button
+            type="button"
+            className="btn border-[#a50000]/30 text-[#a50000] hover:bg-[#a50000]/10"
+            onClick={() => {
+              onClose()
+              void logout()
+            }}
+          >
+            {t('auth.logout')}
+          </button>
           <button type="button" className="btn" onClick={onClose}>
             {t('common.close')}
           </button>

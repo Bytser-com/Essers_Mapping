@@ -24,7 +24,7 @@ const en: DeepStringRecord<Translations> = {
   sidebar: {
     appName: 'AI Mapping Engine',
     role: 'Analyst',
-    settingsAriaLabel: 'Analist A, settings',
+    settingsAriaLabel: '{{name}}, settings',
   },
   settings: {
     closeBackdropAriaLabel: 'Close settings',
@@ -242,6 +242,27 @@ const en: DeepStringRecord<Translations> = {
     uploadServerUnreachable: 'Upload failed: the server is unreachable.',
     uploadFailedStatus: 'Upload failed (status {{status}}).',
     uploadFailed: 'Upload failed.',
+  },
+  auth: {
+    loading: 'Checking session…',
+    redirectingToLogin: 'Redirecting to login…',
+    completingLogin: 'Completing sign-in…',
+    sessionExpiredTitle: 'Session expired',
+    sessionExpiredDescription: 'Your session has expired. Please log in again to continue.',
+    accessDeniedTitle: 'Access denied',
+    accessDeniedDescription:
+      'Your account does not have sufficient permissions to access this application. Contact an administrator.',
+    callbackErrorTitle: 'Sign-in failed',
+    callbackErrorDescription: 'Could not complete authentication with Keycloak.',
+    errorTitle: 'Authentication error',
+    errorDescription: 'The authentication service is currently unavailable.',
+    loginAgain: 'Log in again',
+    logout: 'Log out',
+    roles: {
+      analyst: 'Analyst',
+      admin: 'Administrator',
+      noRole: 'No role',
+    },
   },
 }
 
