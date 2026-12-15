@@ -29,7 +29,7 @@ class ArgoCdConfigTests(unittest.TestCase):
         self.assertIn("essers-mapping-production", project)
         self.assertNotIn('kind: "*"', project)
         self.assertNotIn("kind: Secret", project)
-        for kind in ("Deployment", "Service", "HTTPRoute", "BackendTrafficPolicy", "NetworkPolicy", "ScaledObject", "PodDisruptionBudget"):
+        for kind in ("Deployment", "StatefulSet", "Job", "Service", "HTTPRoute", "BackendTrafficPolicy", "NetworkPolicy", "ScaledObject", "PodDisruptionBudget"):
             self.assertIn(f"kind: {kind}", project)
         self.assertNotIn("kind: Ingress", project)
 

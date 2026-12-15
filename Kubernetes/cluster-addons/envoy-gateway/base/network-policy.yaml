@@ -20,12 +20,14 @@ spec:
   policyTypes:
     - Ingress
   ingress:
-    # 1. Edge HTTP (10080) & HTTPS (10443) listener traffic from LAN/MetalLB & cloudflared
+    # 1. Edge HTTP (10080), HTTPS (10443), and Envoy readiness/liveness probe (19003)
     - ports:
         - protocol: TCP
           port: 10080
         - protocol: TCP
           port: 10443
+        - protocol: TCP
+          port: 19003
     # 2. Prometheus metrics scrape (19001) exclusively from monitoring/prometheus
     - from:
         - namespaceSelector:

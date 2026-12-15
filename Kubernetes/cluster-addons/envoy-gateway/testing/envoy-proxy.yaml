@@ -24,8 +24,8 @@ spec:
               cpu: 50m
               memory: 128Mi
             limits:
-              cpu: 400m
-              memory: 384Mi
+              cpu: 500m
+              memory: 512Mi
   telemetry:
     metrics:
       prometheus:

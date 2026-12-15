@@ -466,7 +466,14 @@ jobs:
             if [ -f "cluster-addons/envoy-gateway/${OVERLAY}/kustomization.yaml" ]; then
               echo "Applying Envoy Gateway GatewayClass, EnvoyProxy, Certificates, Gateway & Policies for ${OVERLAY}..."
               kubectl apply -k "cluster-addons/envoy-gateway/${OVERLAY}"
-              kubectl wait --for=condition=Programmed gateway/essers-gateway -n envoy-gateway-system --timeout=180s
+              if ! kubectl wait --for=condition=Programmed gateway/essers-gateway -n envoy-gateway-system --timeout=300s; then
+                echo "::error::Gateway essers-gateway did not reach Programmed=True within 300s. Capturing Envoy Gateway diagnostics..."
+                kubectl describe gateway/essers-gateway -n envoy-gateway-system || true
+                kubectl get gatewayclass,envoyproxy,pods,svc,certificate -n envoy-gateway-system -o wide || true
+                kubectl get events -n envoy-gateway-system --sort-by=.lastTimestamp | tail -n 30 || true
+                kubectl logs deployment/envoy-gateway -n envoy-gateway-system --tail=100 || true
+                exit 1
+              fi
               echo "Checking Envoy Gateway certificates and listener status..."
               kubectl wait --for=condition=Ready certificate --all -n envoy-gateway-system --timeout=180s || \
                 echo "::warning::Some Envoy Gateway TLS certificates are still issuing (DNS-01 propagation); check 'kubectl get certificate -n envoy-gateway-system'."
