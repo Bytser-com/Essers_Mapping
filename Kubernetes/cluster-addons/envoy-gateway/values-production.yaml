@@ -1,0 +1,38 @@
+# ==============================================================================
+# ENVOY GATEWAY HELM VALUES — PRODUCTION (MetalLB IP: 192.168.100.201)
+# Chart: oci://docker.io/envoyproxy/gateway-helm
+#
+# Install command:
+#   helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
+#     --version v1.10.1 \
+#     --namespace envoy-gateway-system \
+#     --create-namespace \
+#     -f Kubernetes/cluster-addons/envoy-gateway/values-production.yaml
+# ==============================================================================
+crds:
+  enabled: true
+
+deployment:
+  replicas: 1
+  envoyGateway:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 192Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+  pod:
+    annotations:
+      prometheus.io/scrape: "true"
+      prometheus.io/port: "19001"
+
+config:
+  envoyGateway:
+    gateway:
+      controllerName: gateway.envoyproxy.io/gatewayclass-controller
+    provider:
+      type: Kubernetes
+    logging:
+      level:
+        default: info

@@ -1,0 +1,35 @@
+# ==============================================================================
+# ENVOY PROXY DATA PLANE CONFIGURATION — PRODUCTION (192.168.100.201)
+# Binds the Envoy Proxy LoadBalancer Service to MetalLB IP 192.168.100.201
+# on ports 80 (HTTP -> HTTPS redirect) and 443 (HTTPS TLS termination) with
+# 2 replicas and a PodDisruptionBudget for high availability.
+# ==============================================================================
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: essers-envoy-proxy-production
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: LoadBalancer
+        annotations:
+          metallb.io/loadBalancerIPs: "192.168.100.201"
+      envoyDeployment:
+        replicas: 2
+        container:
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      envoyPDB:
+        minAvailable: 1
+  telemetry:
+    metrics:
+      prometheus:
+        disable: false

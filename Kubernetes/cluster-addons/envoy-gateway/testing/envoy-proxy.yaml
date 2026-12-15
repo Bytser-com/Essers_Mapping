@@ -1,0 +1,32 @@
+# ==============================================================================
+# ENVOY PROXY DATA PLANE CONFIGURATION — TESTING (192.168.100.101)
+# Binds the Envoy Proxy LoadBalancer Service to MetalLB IP 192.168.100.101
+# on ports 80 (HTTP -> HTTPS redirect) and 443 (HTTPS TLS termination).
+# ==============================================================================
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: essers-envoy-proxy-testing
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: LoadBalancer
+        annotations:
+          metallb.io/loadBalancerIPs: "192.168.100.101"
+      envoyDeployment:
+        replicas: 1
+        container:
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 400m
+              memory: 384Mi
+  telemetry:
+    metrics:
+      prometheus:
+        disable: false
