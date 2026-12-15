@@ -35,7 +35,7 @@ export default function ProtectedRoute({ children }: Readonly<ProtectedRouteProp
     }
   }, [status, login, returnTo])
 
-  if (status === 'idle' || status === 'loading') {
+  if (status === 'idle' || status === 'loading' || status === 'logging_out') {
     return (
       <div
         data-testid="auth-loading"

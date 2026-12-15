@@ -107,6 +107,12 @@ test.describe('E2E - Keycloak OIDC Login, RBAC, Session Expiry & Logout (story 3
       route.fulfill({ json: { total: 0, proposals: [] } }),
     )
 
+    let authRedirectTriggered = false
+    await page.route(`${OIDC_AUTHORITY}/protocol/openid-connect/auth*`, (route) => {
+      authRedirectTriggered = true
+      return route.abort()
+    })
+
     let capturedLogoutUrl = ''
     await page.route(`${OIDC_AUTHORITY}/protocol/openid-connect/logout*`, (route) => {
       capturedLogoutUrl = route.request().url()
@@ -125,6 +131,7 @@ test.describe('E2E - Keycloak OIDC Login, RBAC, Session Expiry & Logout (story 3
     await dialog.getByRole('button', { name: 'Uitloggen' }).click()
 
     await expect(page.getByRole('heading', { name: 'Keycloak Logged Out' })).toBeVisible()
+    expect(authRedirectTriggered).toBe(false)
 
     const logoutUrl = new URL(capturedLogoutUrl)
     expect(logoutUrl.searchParams.get('id_token_hint')).toBeTruthy()
