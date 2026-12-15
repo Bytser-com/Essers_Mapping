@@ -36,6 +36,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 
 from scripts.config import incoming_dir
+from services.auth import AuthenticatedUser, require_authorized_user
 from services.incoming_watcher import PROPOSAL_REF, UPLOAD_MARKER
 from services.metrics import metrics
 from services.proposals import AiStatus, ProposalStatus, ProposalStore, customer_folder_name
@@ -65,6 +66,7 @@ async def upload_xml(
     customer_name: str = Form(''),
     proposal_type: str | None = Form(None),
     store: ProposalStore = Depends(get_proposal_store),
+    current_user: AuthenticatedUser = Depends(require_authorized_user),
 ):
     customer = customer_name.strip()
     if not customer:
@@ -83,7 +85,7 @@ async def upload_xml(
     try:
         names = checked_file_names([file.filename for file in files], limits)
         await save_uploaded_files(files, names, staging, limits)
-        return _register_upload(store, customer, prop_type, names, staging)
+        return _register_upload(store, customer, prop_type, names, staging, created_by=current_user.display_name)
     except UploadRejected as rejected:
         metrics.record_upload('rejected_validation')
         raise HTTPException(status_code=rejected.status_code, detail=rejected.detail) from None
@@ -99,7 +101,14 @@ async def upload_xml(
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def _register_upload(store: ProposalStore, customer: str, prop_type: str, names: list[str], staging: Path) -> dict:
+def _register_upload(
+    store: ProposalStore,
+    customer: str,
+    prop_type: str,
+    names: list[str],
+    staging: Path,
+    created_by: str = 'Analist A',
+) -> dict:
     """Create the proposal on SFTP and hand the checked files in ``staging`` to the watcher."""
     # Check on SFTP if an active (non-failed) proposal already exists for this company + type
     try:
@@ -123,8 +132,12 @@ def _register_upload(store: ProposalStore, customer: str, prop_type: str, names:
     # If the SFTP server is unreachable or fails, return an error code instead of 200/201.
     try:
         # Only one upload may reuse the version of a failed proposal, also across replicas
-        ref = store.create_proposal(customer, proposal_type=prop_type,
-                                    reuse_guard=lambda key: claim_failed_version(key, incoming_dir()))
+        ref = store.create_proposal(
+            customer,
+            proposal_type=prop_type,
+            created_by=created_by,
+            reuse_guard=lambda key: claim_failed_version(key, incoming_dir()),
+        )
     except Exception as error:
         metrics.record_upload('error')
         logger.error('Failed to create proposal metadata on SFTP for %r: %s', customer, error)
@@ -181,6 +194,7 @@ def ai_retry(
     customer: str | None = Query(None),
     version: int | None = Query(None),
     proposal_type: str | None = Query(None, alias='proposalType'),
+    _current_user: AuthenticatedUser = Depends(require_authorized_user),
 ) -> dict:
     """Restart stuck (mislukt) proposals by recovering failed uploads and resetting status."""
     from services.retry import retry_failed_proposals

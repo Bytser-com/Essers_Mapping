@@ -4,6 +4,7 @@ import be.essers.services.versioncontrol.domain.dto.MappingPackageOverviewDto;
 import be.essers.services.versioncontrol.domain.dto.PackageVersionDetailDto;
 import be.essers.services.versioncontrol.domain.dto.PackageVersionDto;
 import be.essers.services.versioncontrol.domain.dto.SetActivePackageRequest;
+import be.essers.services.versioncontrol.security.AuthenticatedUserExtractor;
 import be.essers.services.versioncontrol.service.PackageStorageService;
 
 import org.springframework.http.ResponseEntity;
@@ -69,7 +70,9 @@ public class PackageController {
         String effectiveCompany = request != null && request.company() != null ? request.company() : company;
         String effectiveType = request != null && request.packageType() != null ? request.packageType() : packageType;
         String effectiveVersion = request != null && request.version() != null ? request.version() : version;
-        String effectiveUser = request != null && request.user() != null ? request.user() : user;
+        String jwtUser = AuthenticatedUserExtractor.extractCurrentDisplayName();
+        String fallbackUser = request != null && request.user() != null ? request.user() : user;
+        String effectiveUser = jwtUser != null ? jwtUser : fallbackUser;
 
         validateParam(COMPANY, effectiveCompany);
         validateParam(PACKAGE_TYPE, effectiveType);

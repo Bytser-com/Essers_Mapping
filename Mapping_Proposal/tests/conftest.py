@@ -59,3 +59,10 @@ def _xray_test_key(request, record_property):
     key = _xray_key(request.node.name, doc)
     if key:
         record_property('test_key', key)
+
+
+@pytest.fixture(autouse=True)
+def _default_auth_disabled_for_legacy_tests(request, monkeypatch):
+    """Allow legacy unit/API tests to run without Keycloak unless testing auth explicitly."""
+    if 'test_auth' not in request.node.nodeid:
+        monkeypatch.setenv('AUTH_ENABLED', 'false')

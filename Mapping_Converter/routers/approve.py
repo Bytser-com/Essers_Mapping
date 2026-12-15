@@ -25,6 +25,7 @@ from pydantic import BaseModel
 
 from scripts.errors import MappingConversionError, ProposalConflictError, ProposalNotFoundError, StorageError
 from services.approval import approve_proposal
+from services.auth import AuthenticatedUser, require_authorized_user
 from services.metrics import metrics
 from services.proposal_files import (
     METADATA_FILES,
@@ -107,6 +108,7 @@ def _convert_and_remove_proposal(
     proposal_type: str,
     *,
     overridden: bool = False,
+    approved_by: str | None = None,
 ) -> tuple[bool, str | None, bool]:
     """Convert an accepted proposal to a mapping package and remove the proposal.
 
@@ -129,7 +131,8 @@ def _convert_and_remove_proposal(
             location = find_proposal(s, company, version, proposal_type)
             meta = read_metadata(s, location)
             user_created = (
-                meta.get("uploadUser")
+                approved_by
+                or meta.get("uploadUser")
                 or meta.get("upload_user")
                 or meta.get("createdBy")
                 or DEFAULT_USER
@@ -243,6 +246,7 @@ def trigger_ai_review(
     pkg_storage: Storage | None = None,
     review_passed: bool = False,
     overridden: bool = False,
+    approved_by: str | None = None,
 ) -> dict | None:
     """Download the proposal's Excel file from storage, run the Gemini review,
     and if accepted by AI, convert the proposal to a mapping package on the packages storage.
@@ -330,6 +334,7 @@ def trigger_ai_review(
                 version,
                 proposal_type,
                 overridden=overridden,
+                approved_by=approved_by,
             )
             if not converted:
                 review_result = {
@@ -472,6 +477,7 @@ def find_stuck_proposals(
 def ai_retry(
     background_tasks: BackgroundTasks,
     storage: Annotated[Storage, Depends(get_proposal_storage)],
+    _current_user: Annotated[AuthenticatedUser, Depends(require_authorized_user)],
     company: Annotated[str | None, Query()] = None,
     version: Annotated[str | None, Query()] = None,
     proposal_type: Annotated[str | None, Query(alias="proposalType")] = None,
@@ -541,6 +547,7 @@ def ai_retry(
 def approve(
     request: ApproveRequest,
     storage: Annotated[Storage, Depends(get_proposal_storage)],
+    current_user: Annotated[AuthenticatedUser, Depends(require_authorized_user)],
     company: Annotated[str, Query()] = "",
     version: Annotated[str, Query()] = "",
     proposal_type: Annotated[str, Query(alias="proposalType")] = "",
@@ -585,6 +592,7 @@ def approve(
             result.version,
             result.proposal_type,
         )
+    approved_by = None if current_user.sub == "auth-disabled" else current_user.display_name
     review_result = trigger_ai_review(
         storage,
         result.company,
@@ -592,6 +600,7 @@ def approve(
         result.proposal_type,
         review_passed=result.review_passed,
         overridden=result.overridden,
+        approved_by=approved_by,
     )
 
     if review_result is None:
