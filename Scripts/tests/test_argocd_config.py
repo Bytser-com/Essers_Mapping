@@ -29,8 +29,9 @@ class ArgoCdConfigTests(unittest.TestCase):
         self.assertIn("essers-mapping-production", project)
         self.assertNotIn('kind: "*"', project)
         self.assertNotIn("kind: Secret", project)
-        for kind in ("Deployment", "Service", "Ingress", "NetworkPolicy", "ScaledObject", "PodDisruptionBudget"):
+        for kind in ("Deployment", "Service", "HTTPRoute", "BackendTrafficPolicy", "NetworkPolicy", "ScaledObject", "PodDisruptionBudget"):
             self.assertIn(f"kind: {kind}", project)
+        self.assertNotIn("kind: Ingress", project)
 
     def test_applications_match_branches_and_auto_sync(self):
         expected = {
@@ -54,7 +55,7 @@ class ArgoCdConfigTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/kubernetes-deploy.yml").read_text(encoding="utf-8")
         for var in (
             "LONGHORN_CHART_VERSION",
-            "INGRESS_NGINX_CHART_VERSION",
+            "ENVOY_GATEWAY_CHART_VERSION",
             "PROMETHEUS_STACK_CHART_VERSION",
             "KEDA_CHART_VERSION",
             "METRICS_SERVER_CHART_VERSION",

@@ -1,0 +1,82 @@
+# ==============================================================================
+# CERT-MANAGER CERTIFICATES FOR ENVOY GATEWAY — PRODUCTION
+# Issued via DNS-01 (Cloudflare) or self-signed fallback for direct LAN IP access.
+# Stored in `envoy-gateway-system` and referenced by `Gateway/essers-gateway`.
+# ==============================================================================
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: essers-frontend-production-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: essers-frontend-production-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - production-essers.shystack.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: essers-runtime-production-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: essers-runtime-production-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - runtime-production-essers.shystack.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: essers-sftp-runtime-production-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: essers-sftp-runtime-production-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - sftp-runtime-production-essers.shystack.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: grafana-production-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: grafana-production-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - monitor-production.shystack.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: grafana-internal-production-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: grafana-internal-production-tls
+  issuerRef:
+    name: selfsigned-cluster-issuer
+    kind: ClusterIssuer
+  dnsNames:
+    - grafana.essers.example.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: essers-lan-fallback-production-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: essers-lan-fallback-production-tls
+  issuerRef:
+    name: selfsigned-cluster-issuer
+    kind: ClusterIssuer
+  ipAddresses:
+    - 192.168.100.201

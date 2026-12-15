@@ -1,6 +1,6 @@
 # ==============================================================================
 # PREPARATION STAGE: NGINX FRONTEND + API REVERSE PROXY (Internal Port 8080)
-# - Reached via `essers-frontend-ingress` (NGINX Ingress Controller handles
+# - Reached via `essers-frontend-route` (Envoy Gateway handles
 #   port 80 -> 443 redirect & Let's Encrypt / cert-manager TLS termination at edge)
 # - Listens on plain HTTP port 8080 inside the private Kubernetes network
 # - Serves static frontend assets AND proxies `/api/*` requests internally to:
@@ -225,7 +225,7 @@ metadata:
     essers.io/zone: preparation
 spec:
   # Internal ClusterIP on plain HTTP port 8080 — external HTTPS (443) and HTTP (80)
-  # redirect are terminated at the edge by `essers-frontend-ingress` (ingress-nginx).
+  # redirect are terminated at the edge by Envoy Gateway (`essers-frontend-route`).
   type: ClusterIP
   ports:
     - name: http

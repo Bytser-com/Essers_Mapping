@@ -12,7 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MON_DIR = REPO_ROOT / "Kubernetes" / "cluster-addons" / "monitoring"
-INGRESS_DIR = REPO_ROOT / "Kubernetes" / "cluster-addons" / "ingress-nginx"
+ENVOY_GATEWAY_DIR = REPO_ROOT / "Kubernetes" / "cluster-addons" / "envoy-gateway"
 
 
 def _extract_embedded_json(configmap_text: str) -> dict:
@@ -168,7 +168,7 @@ class TestMonitoringConfig(unittest.TestCase):
             "NodeNotReady",
             "NodeHighMemoryUsage",
             "NodeHighDiskUsage",
-            "IngressHigh5xxErrorRate",
+            "GatewayHigh5xxErrorRate",
             "PrometheusTargetDown",
         )
         for alert in expected_alerts:
@@ -191,12 +191,17 @@ class TestMonitoringConfig(unittest.TestCase):
         np_text = (MON_DIR / "network-policies.yaml").read_text(encoding="utf-8")
         self.assertIn("name: allow-prometheus-scrape-monitoring-components", np_text)
         self.assertIn("kubernetes.io/metadata.name: keda", np_text)
-        self.assertIn("port: 10254", np_text)
+        self.assertIn("kubernetes.io/metadata.name: envoy-gateway-system", np_text)
+        self.assertIn("port: 19001", np_text)
         self.assertIn("port: 9090", np_text)
 
+        pm_text = (MON_DIR / "service-monitors" / "envoy-gateway-podmonitor.yaml").read_text(encoding="utf-8")
+        self.assertIn("envoy-gateway-system", pm_text)
+        self.assertIn("/stats/prometheus", pm_text)
+
         for env in ("testing", "production"):
-            ing_text = (INGRESS_DIR / f"values-{env}.yaml").read_text(encoding="utf-8")
-            self.assertRegex(ing_text, r"metrics:\s*\n\s+enabled:\s*true")
+            ep_text = (ENVOY_GATEWAY_DIR / env / "envoy-proxy.yaml").read_text(encoding="utf-8")
+            self.assertRegex(ep_text, r"prometheus:\s*\n\s+disable:\s*false")
 
     def test_log_labels_are_extracted_from_real_kubelet_paths(self):
         config = (MON_DIR / "alloy/config.alloy").read_text(encoding="utf-8")

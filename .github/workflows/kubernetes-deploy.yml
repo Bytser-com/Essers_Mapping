@@ -11,7 +11,7 @@ on:
         type: string
         default: apply
       skip_addons:
-        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, KEDA, metrics-server, Argo CD)"
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, envoy-gateway, monitoring, KEDA, metrics-server, Argo CD)"
         type: boolean
         default: false
 
@@ -23,7 +23,7 @@ on:
         options: [apply, validate, restart]
         default: validate
       skip_addons:
-        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, KEDA, metrics-server, Argo CD)"
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, envoy-gateway, monitoring, KEDA, metrics-server, Argo CD)"
         type: boolean
         default: false
 
@@ -46,7 +46,7 @@ env:
   NAMESPACE: "essers-mapping-${{ (github.base_ref || github.ref_name) == 'main' && 'production' || 'testing' }}"
   METALLB_VERSION: "v0.14.9"
   LONGHORN_CHART_VERSION: "1.13.0"
-  INGRESS_NGINX_CHART_VERSION: "4.15.1"
+  ENVOY_GATEWAY_CHART_VERSION: "v1.10.1"
   PROMETHEUS_STACK_CHART_VERSION: "96.0.0"
   KEDA_CHART_VERSION: "2.21.1"
   METRICS_SERVER_CHART_VERSION: "3.14.0"
@@ -182,6 +182,23 @@ jobs:
             test -f "cluster-addons/argocd/values.yaml"
             test -f "cluster-addons/argocd/applications/testing.yaml"
             test -f "cluster-addons/argocd/applications/production.yaml"
+          fi
+
+          if [ -d "cluster-addons/envoy-gateway" ]; then
+            for env_dir in testing production; do
+              if [ -f "cluster-addons/envoy-gateway/${env_dir}/kustomization.yaml" ]; then
+                echo "Validating Kustomize build for cluster addon: envoy-gateway (${env_dir})..."
+                kubectl kustomize "cluster-addons/envoy-gateway/${env_dir}" > "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+                grep -q "kind: Gateway" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+                grep -q "kind: EnvoyProxy" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+                grep -q "kind: NetworkPolicy" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+              fi
+              if [ -f "cluster-addons/monitoring/gateway/httproute-${env_dir}.yaml" ]; then
+                echo "Validating Grafana Envoy Gateway manifests (${env_dir})..."
+                grep -q "kind: HTTPRoute" "cluster-addons/monitoring/gateway/httproute-${env_dir}.yaml"
+                grep -q "kind: BackendTrafficPolicy" "cluster-addons/monitoring/gateway/httproute-${env_dir}.yaml"
+              fi
+            done
           fi
 
           if [ -d "cluster-addons/cloudflared" ]; then
@@ -332,7 +349,7 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Reconcile cluster addons (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, cloudflared, KEDA, metrics-server, Argo CD)
+      - name: Reconcile cluster addons (MetalLB, Longhorn, cert-manager, envoy-gateway, monitoring, cloudflared, KEDA, metrics-server, Argo CD)
         if: steps.manifests.outputs.exists == 'true' && env.MODE == 'apply' && steps.addons.outputs.run == 'true'
         shell: bash
         run: |
@@ -411,20 +428,31 @@ jobs:
             fi
           fi
 
-          # 4. Ingress NGINX Controller (Binds dedicated LoadBalancer IP .101 or .201)
-          INGRESS_VALUES="cluster-addons/ingress-nginx/values-${OVERLAY}.yaml"
-          if [ -f "$INGRESS_VALUES" ]; then
-            echo "Reconciling ingress-nginx (${INGRESS_NGINX_CHART_VERSION}) for ${OVERLAY}..."
-            helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx --force-update
-            helm repo update ingress-nginx
-            echo "Running helm upgrade --install ingress-nginx (${INGRESS_NGINX_CHART_VERSION})..."
-            helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
-              --version "${INGRESS_NGINX_CHART_VERSION}" \
-              --namespace ingress-nginx \
+          # 4. Envoy Gateway (Binds dedicated MetalLB LoadBalancer IP .101 or .201)
+          ENVOY_VALUES="cluster-addons/envoy-gateway/values-${OVERLAY}.yaml"
+          if [ -f "$ENVOY_VALUES" ]; then
+            if kubectl get svc -n ingress-nginx -o jsonpath='{.items[?(@.spec.type=="LoadBalancer")].metadata.name}' 2>/dev/null | grep -q .; then
+              echo "::error::Legacy ingress-nginx LoadBalancer Service still exists in namespace 'ingress-nginx' and may hold the MetalLB IP (.101/.201). Uninstall ingress-nginx before deploying Envoy Gateway."
+              exit 1
+            fi
+            echo "Reconciling Envoy Gateway (${ENVOY_GATEWAY_CHART_VERSION}) for ${OVERLAY}..."
+            helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
+              --version "${ENVOY_GATEWAY_CHART_VERSION}" \
+              --namespace envoy-gateway-system \
               --create-namespace \
-              -f "$INGRESS_VALUES" \
+              -f "$ENVOY_VALUES" \
               --wait \
               --timeout 5m
+
+            if [ -f "cluster-addons/envoy-gateway/${OVERLAY}/kustomization.yaml" ]; then
+              echo "Applying Envoy Gateway GatewayClass, EnvoyProxy, Certificates, Gateway & Policies for ${OVERLAY}..."
+              kubectl apply -k "cluster-addons/envoy-gateway/${OVERLAY}"
+              kubectl wait --for=condition=Programmed gateway/essers-gateway -n envoy-gateway-system --timeout=180s
+              echo "Checking Envoy Gateway certificates and listener status..."
+              kubectl wait --for=condition=Ready certificate --all -n envoy-gateway-system --timeout=180s || \
+                echo "::warning::Some Envoy Gateway TLS certificates are still issuing (DNS-01 propagation); check 'kubectl get certificate -n envoy-gateway-system'."
+              kubectl get gateway,certificate -n envoy-gateway-system
+            fi
           fi
 
           # 5. Cloudflare Tunnel (cloudflared) for Secure Public Access (No Port Forwarding)
@@ -480,8 +508,13 @@ jobs:
             fi
 
             if [ -d "cluster-addons/monitoring/service-monitors" ]; then
-              echo "Applying monitoring ServiceMonitors..."
+              echo "Applying monitoring ServiceMonitors & PodMonitors..."
               kubectl apply -f "cluster-addons/monitoring/service-monitors/"
+            fi
+
+            if [ -f "cluster-addons/monitoring/gateway/httproute-${OVERLAY}.yaml" ]; then
+              echo "Applying Grafana Envoy Gateway HTTPRoute & TrafficPolicy for ${OVERLAY}..."
+              kubectl apply -f "cluster-addons/monitoring/gateway/httproute-${OVERLAY}.yaml"
             fi
 
             if [ -d "cluster-addons/monitoring/alerts" ]; then
