@@ -22,6 +22,15 @@ export type PackageVersion = {
   createdAt: string | null
   createdBy: string | null
   description: string | null
+  activatedAt?: string | null
+  activatedBy?: string | null
+}
+
+export type ActiveHistoryEntry = {
+  version: string
+  previousVersion: string | null
+  activatedAt: string | null
+  activatedBy: string | null
 }
 
 export type MappingChange = {
@@ -109,4 +118,27 @@ export async function fetchVersionChanges(
     throw new Error(`Loading version changes failed (HTTP ${response.status})`)
   }
   return (await response.json()) as PackageVersionDetail
+}
+
+// Loads activation history on demand from active-history.json (newest first).
+export async function fetchActivationHistory(
+  company: string,
+  packageType: string,
+  signal?: AbortSignal,
+): Promise<ActiveHistoryEntry[]> {
+  const query = new URLSearchParams({ company, packageType }).toString()
+  const response = await authFetch(`${VERSION_CONTROL_API}/packages/active/history?${query}`, { signal: signal ?? null })
+  if (!response.ok) {
+    throw new Error(`Loading activation history failed (HTTP ${response.status})`)
+  }
+  const data = await response.json()
+  if (!Array.isArray(data)) {
+    return []
+  }
+  return data.map((item: Record<string, unknown>) => ({
+    version: String(item.version ?? ''),
+    previousVersion: (item.previous_version ?? item.previousVersion ?? null) as string | null,
+    activatedAt: (item.activated_at ?? item.activatedAt ?? null) as string | null,
+    activatedBy: (item.activated_by ?? item.activatedBy ?? null) as string | null,
+  }))
 }
