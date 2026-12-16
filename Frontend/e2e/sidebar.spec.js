@@ -20,7 +20,7 @@ test.describe('E2E - Sidebar', () => {
   test('TC-59-01 all pages are shown in the sidebar', xrayTest('IT2627T06-120'), async ({ page }) => {
     const sidebar = page.getByRole('navigation')
 
-    await expect(sidebar.getByRole('link', { name: 'Home' })).toBeVisible()
+    await expect(sidebar.getByRole('link', { name: 'Proposals' })).toBeVisible()
     await expect(sidebar.getByRole('link', { name: 'Version Control' })).toBeVisible()
   })
 
@@ -31,14 +31,14 @@ test.describe('E2E - Sidebar', () => {
     await expect(page).toHaveURL(/\/version-control$/)
     await expect(page.getByTestId('home-page')).toHaveCount(0)
 
-    await sidebar.getByRole('link', { name: 'Home' }).click()
+    await sidebar.getByRole('link', { name: 'Proposals' }).click()
     await expect(page).toHaveURL(/\/$/)
     await expect(page.getByTestId('home-page')).toBeVisible()
   })
 
   test('TC-59-03 the active page is marked in the sidebar', xrayTest('IT2627T06-122'), async ({ page }) => {
     const sidebar = page.getByRole('navigation')
-    const home = sidebar.getByRole('link', { name: 'Home' })
+    const home = sidebar.getByRole('link', { name: 'Proposals' })
     const versionControl = sidebar.getByRole('link', { name: 'Version Control' })
 
     // NavLink sets aria-current="page" on the link of the active page
@@ -127,7 +127,7 @@ test.describe('E2E - Sidebar', () => {
 
     // On a proposal page: 1 sublevel under Home ("nouryon · inbound"), Backspace steps up to Home
     await page.goto('/proposals/nouryon?proposalType=inbound')
-    const homeTree = page.getByRole('list', { name: 'Huidige locatie in Home' })
+    const homeTree = page.getByRole('list', { name: 'Huidige locatie in Proposals' })
     await expect(homeTree.getByRole('link', { name: 'nouryon · inbound' })).toHaveAttribute('aria-current', 'page')
 
     await page.locator('h1').click()
