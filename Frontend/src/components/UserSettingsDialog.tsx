@@ -75,7 +75,7 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
     >
       <button
         type="button"
@@ -87,7 +87,7 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
       <dialog
         open
         aria-labelledby="user-settings-title"
-        className="relative m-0 flex w-full max-w-md flex-col gap-5 rounded-large border border-line-grey bg-surface p-6 text-anthracite shadow-xl"
+        className="dialog-panel-enter relative m-0 flex w-full max-w-md flex-col gap-5 rounded-large border border-line-grey bg-surface p-6 text-anthracite shadow-xl"
       >
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">

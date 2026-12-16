@@ -12,7 +12,7 @@ describe('Functional Tests - User Interactions & Workflows', () => {
     render(<RouterProvider router={memoryRouter} />)
 
     expect(screen.getByTestId('home-page')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Home' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Proposals' })).toBeInTheDocument()
     expect(screen.getByText(/upload een interface van een klant/i)).toBeInTheDocument()
   })
 })

@@ -33,12 +33,12 @@ const TREE_LINE_WIDTH = 18
 const TREE_TEXT_OFFSET = 26
 
 const TREE_LABELS: Record<NavigationSection, string> = {
-  home: 'Huidige locatie in Home',
+  home: 'Huidige locatie in Proposals',
   'version-control': 'Huidige locatie in Version Control',
 }
 
 const navItems: NavItem[] = [
-  { label: 'Home', to: HOME_PATH, section: 'home', icon: iconHome, activeIcon: iconHomeActive },
+  { label: 'Proposals', to: HOME_PATH, section: 'home', icon: iconHome, activeIcon: iconHomeActive },
   {
     label: 'Version Control',
     to: VERSION_CONTROL_PATH,

@@ -1,6 +1,6 @@
 const nl = {
   common: {
-    home: 'Home',
+    home: 'Proposals',
     versionControl: 'Version Control',
     close: 'Sluiten',
     cancel: 'Annuleren',
@@ -32,7 +32,7 @@ const nl = {
     },
   },
   home: {
-    title: 'Home',
+    title: 'Proposals',
     subtitle: 'Upload een interface van een klant. De AI maakt er een mapping proposal van.',
     deleteSuccessTitle: 'Voorstel succesvol verwijderd.',
   },

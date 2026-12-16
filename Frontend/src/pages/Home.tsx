@@ -37,6 +37,7 @@ function Home() {
 
   const storeApprovalMessage = useProposalStore((state) => state.approvalMessage)
   const clearApprovalMessage = useProposalStore((state) => state.clearApprovalMessage)
+  const clearApprovalToast = useProposalStore((state) => state.clearApprovalToast)
 
   const [routerDeleteMessage, setRouterDeleteMessage] = useState<string | null>(null)
   const [routerApprovalMessage, setRouterApprovalMessage] = useState<ApprovalMessage | null>(null)
@@ -56,6 +57,7 @@ function Home() {
 
   function handleDismissApproval() {
     clearApprovalMessage()
+    clearApprovalToast()
     setRouterApprovalMessage(null)
     if (typeof window !== 'undefined' && window.history?.replaceState) {
       window.history.replaceState({}, '')
@@ -81,7 +83,7 @@ function Home() {
         <div
           role="status"
           data-testid="delete-success-banner"
-          className="flex items-center justify-between gap-3 rounded-lg border border-[#1c1c1f] bg-white px-4 py-3"
+          className="banner-enter flex items-center justify-between gap-3 rounded-lg border border-[#1c1c1f] bg-white px-4 py-3"
         >
           <div className="flex items-center gap-3">
             <img src={iconSuccess} alt="" width={18} height={18} />
@@ -105,7 +107,7 @@ function Home() {
         <div
           role={approvalBanner.type === 'error' ? 'alert' : 'status'}
           data-testid={approvalBanner.type === 'error' ? 'approval-error-banner' : 'approval-success-banner'}
-          className={`flex items-center justify-between gap-3 rounded-lg border bg-white px-4 py-3 ${
+          className={`banner-enter flex items-center justify-between gap-3 rounded-lg border bg-white px-4 py-3 ${
             approvalBanner.type === 'error' ? 'border-red bg-[#fee2e2]/40' : 'border-[#1c1c1f]'
           }`}
         >

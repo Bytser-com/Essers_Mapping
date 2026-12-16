@@ -292,7 +292,7 @@ describe('ProposalPage actions', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Bevestigen' }))
 
       // Assert
-      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(errorMsg))
+      await waitFor(() => expect(screen.getByTestId('approval-error-banner')).toHaveTextContent(errorMsg))
     })
 
     it('disables "Goedkeuren" while the AI review is running', () => {
@@ -408,7 +408,7 @@ describe('ProposalPage actions', () => {
       expect(approveProposal).not.toHaveBeenCalled()
     })
 
-    it('shows "Omzetten…" while the override is being processed', async () => {
+    it('redirects immediately to the Proposals page while the override is being processed', async () => {
       // Arrange
       vi.mocked(approveProposal).mockReturnValue(new Promise(() => {}))
       renderPage()
@@ -418,8 +418,9 @@ describe('ProposalPage actions', () => {
       await userEvent.click(within(dialog).getByRole('button', { name: 'Overschrijven' }))
 
       // Assert
-      expect(await within(dialog).findByRole('button', { name: 'Omzetten…' })).toBeDisabled()
-      expect(within(dialog).getByRole('button', { name: 'Annuleren' })).toBeDisabled()
+      expect(await screen.findByTestId('home-page')).toBeInTheDocument()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(approveProposal).toHaveBeenCalledWith('brunos', 'v2', 'inbound', '', true)
     })
 
     it('"Annuleren" closes the dialog without calling anything', async () => {
@@ -665,6 +666,6 @@ describe('ProposalPage actions', () => {
     renderPage()
 
     // Assert
-    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: 'Proposals' })).toHaveAttribute('href', '/')
   })
 })

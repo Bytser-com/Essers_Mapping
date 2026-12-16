@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useTranslation } from '../i18n'
+import TruckLoader from './TruckLoader'
 import AccessDeniedPage from '../pages/AccessDeniedPage'
 import { useAuthStore } from '../stores/authStore'
 
@@ -41,10 +42,7 @@ export default function ProtectedRoute({ children }: Readonly<ProtectedRouteProp
         data-testid="auth-loading"
         className="flex min-h-screen flex-col items-center justify-center bg-background p-6 text-anthracite"
       >
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#a50000] border-t-transparent" />
-          <p className="m-0 text-sm text-grey">{t('auth.loading')}</p>
-        </div>
+        <TruckLoader label={t('auth.loading')} />
       </div>
     )
   }
@@ -55,10 +53,7 @@ export default function ProtectedRoute({ children }: Readonly<ProtectedRouteProp
         data-testid="auth-redirecting"
         className="flex min-h-screen flex-col items-center justify-center bg-background p-6 text-anthracite"
       >
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#a50000] border-t-transparent" />
-          <p className="m-0 text-sm text-grey">{t('auth.redirectingToLogin')}</p>
-        </div>
+        <TruckLoader label={t('auth.redirectingToLogin')} />
       </div>
     )
   }
