@@ -409,3 +409,42 @@ def test_tc_155_ai_retry_with_invalid_version_returns_422(client, store, no_watc
 
     assert response.status_code == 422
     assert no_watcher == []
+
+
+def test_upload_accepts_xml_without_xml_extension_based_on_header(client, incoming, store):
+    response = client.post(
+        '/upload',
+        data={'customer_name': 'Ostavel', 'proposal_type': 'inbound'},
+        files=[('files', ('order_payload.dat', b'<?xml version="1.0"?><Order><Id>1</Id></Order>', 'application/octet-stream'))],
+    )
+
+    assert response.status_code == 201
+    assert response.json()['files'] == ['order_payload.dat']
+    received = []
+
+    def fake_ai(settings):
+        from scripts.file_type import find_xml_files
+        received.append([p.name for p in find_xml_files(settings.source_dir)])
+        raise RuntimeError('stop after hand-over')
+
+    IncomingWatcher(incoming, store, run=fake_ai).run_once()
+    assert received == [['order_payload.dat']]
+
+
+@pytest.mark.parametrize('content', [
+    b'%PDF-1.4 fake pdf',
+    b'\x50\x4b\x03\x04fake zip',
+    b'plain text disguised as xml',
+    b'<!DOCTYPE html><html></html>',
+    b'',
+])
+def test_upload_rejects_spoofed_xml_extension_with_non_xml_bytes(client, incoming, content):
+    response = client.post(
+        '/upload',
+        data={'customer_name': 'Ostavel', 'proposal_type': 'inbound'},
+        files=[('files', ('spoofed.xml', content, 'text/xml'))],
+    )
+
+    assert response.status_code == 400
+    assert response.json()['detail'] == 'Upload mislukt: dit is geen XML-bestand.'
+    assert not incoming.exists()

@@ -52,6 +52,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from scripts.file_type import find_xml_files
 from scripts.config import (
     ai_batch_size,
     ai_history_pairs,
@@ -346,7 +347,7 @@ class IncomingWatcher:
         try:
             customer = _read_customer(claimed_folder)
             prop_type = _read_proposal_type(claimed_folder)
-            if not any(claimed_folder.glob('*.xml')):
+            if not find_xml_files(claimed_folder):
                 raise ValueError('the upload contains no XML files')
         except (OSError, ValueError) as error:
             logger.warning('Upload %s rejected: %s', folder.name, error)

@@ -253,13 +253,12 @@ export async function getProposalFile(company: string, version: string, proposal
   return res.json();
 }
 
+import { isExcelFile } from "./fileType";
+
 /** Shown when a file that is not an Excel workbook is chosen, dropped or refused by Version Control. */
 export const EXCEL_ONLY_MESSAGE = "Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard";
 
-/** True when the file name has the .xlsx extension (case-insensitive). */
-export function isExcelFile(file: File): boolean {
-  return file.name.toLowerCase().endsWith(".xlsx");
-}
+export { isExcelFile };
 
 export async function uploadProposalFile(company: string, version: string, proposalType: string, file: File): Promise<void> {
   const params = new URLSearchParams({ company, version, proposalType });

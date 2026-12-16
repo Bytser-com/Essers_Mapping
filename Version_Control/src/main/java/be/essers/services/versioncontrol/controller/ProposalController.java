@@ -4,6 +4,7 @@ import be.essers.services.versioncontrol.domain.dto.CompanyProposalOverviewDto;
 import be.essers.services.versioncontrol.domain.dto.DeleteProposalRequest;
 import be.essers.services.versioncontrol.domain.dto.ProposalFileDataDto;
 import be.essers.services.versioncontrol.domain.dto.ProposalFileDetailsDto;
+import be.essers.services.versioncontrol.service.FileTypeDetector;
 import be.essers.services.versioncontrol.service.ProposalStorageService;
 import jakarta.validation.Valid;
 import org.springframework.http.MediaType;
@@ -29,9 +30,7 @@ import java.util.Locale;
 public class ProposalController {
 
     private static final int MAX_LENGTH = 20;
-    private static final String XLSX_MEDIA_TYPE =
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-    private static final byte[] XLSX_ZIP_MAGIC = {0x50, 0x4B, 0x03, 0x04};
+    private static final String XLSX_MEDIA_TYPE = FileTypeDetector.XLSX_MIME;
     private final ProposalStorageService proposalStorageService;
 
     public ProposalController(ProposalStorageService proposalStorageService) {
@@ -139,7 +138,7 @@ public class ProposalController {
             throw new IllegalArgumentException("Uploaded file cannot be empty");
         }
         byte[] fileBytes = file.getBytes();
-        validateXlsxUpload(fileBytes, file.getOriginalFilename());
+        validateXlsxUpload(fileBytes);
         ProposalFileDetailsDto details = proposalStorageService.overwriteProposalFile(
                 company, version, effectiveProposalType, fileBytes, file.getOriginalFilename());
         return ResponseEntity.ok(details);
@@ -169,7 +168,7 @@ public class ProposalController {
         if (fileBytes == null || fileBytes.length == 0) {
             throw new IllegalArgumentException("Uploaded file content cannot be empty");
         }
-        validateXlsxUpload(fileBytes, null);
+        validateXlsxUpload(fileBytes);
         ProposalFileDetailsDto details = proposalStorageService.overwriteProposalFile(
                 company, version, effectiveProposalType, fileBytes, null);
         return ResponseEntity.ok(details);
@@ -208,27 +207,11 @@ public class ProposalController {
         return ResponseEntity.noContent().build();
     }
 
-    private void validateXlsxUpload(byte[] fileBytes, String originalFilename)
+    private void validateXlsxUpload(byte[] fileBytes)
             throws HttpMediaTypeNotSupportedException {
-        if (originalFilename != null && !originalFilename.isBlank()
-                && !originalFilename.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
+        if (!FileTypeDetector.isXlsx(fileBytes)) {
             throw new HttpMediaTypeNotSupportedException("Only .xlsx files are supported");
         }
-        if (!hasXlsxZipHeader(fileBytes)) {
-            throw new HttpMediaTypeNotSupportedException("Only .xlsx files are supported");
-        }
-    }
-
-    private boolean hasXlsxZipHeader(byte[] fileBytes) {
-        if (fileBytes == null || fileBytes.length < XLSX_ZIP_MAGIC.length) {
-            return false;
-        }
-        for (int i = 0; i < XLSX_ZIP_MAGIC.length; i++) {
-            if (fileBytes[i] != XLSX_ZIP_MAGIC[i]) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private void validateCompany(String company) {

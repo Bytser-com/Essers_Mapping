@@ -33,6 +33,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 
 from scripts.config import incoming_dir
+from scripts.file_type import is_xml_bytes
 from services.incoming_watcher import PROPOSAL_REF, UPLOAD_MARKER
 from services.metrics import metrics
 from services.proposals import AiStatus, ProposalStatus, ProposalStore, customer_folder_name
@@ -67,15 +68,15 @@ async def upload_xml(
 
     # Only keep the file name, so a name like "../x.xml" cannot leave the folder
     names = [Path(file.filename or '').name for file in files]
-    if not names:
+    if not names or any(not name for name in names):
         metrics.record_upload('rejected_validation')
         raise HTTPException(status_code=400, detail='Upload mislukt: kies eerst een XML-bestand.')
-    # Only XML files are allowed (same message as the frontend shows); nothing is stored otherwise
-    if any(not name.lower().endswith('.xml') for name in names):
-        metrics.record_upload('rejected_validation')
-        raise HTTPException(status_code=400, detail='Upload mislukt: dit is geen XML-bestand.')
 
     file_contents = [(name, await file.read()) for name, file in zip(names, files)]
+    # Validate file type via magic bytes / file header rather than trusting the filename extension
+    if any(not is_xml_bytes(content) for _, content in file_contents):
+        metrics.record_upload('rejected_validation')
+        raise HTTPException(status_code=400, detail='Upload mislukt: dit is geen XML-bestand.')
 
     # Check on SFTP if an active (non-failed) proposal already exists for this company + type
     try:

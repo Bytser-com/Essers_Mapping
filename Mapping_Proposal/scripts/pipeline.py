@@ -30,6 +30,7 @@ from .config import (
     load_settings,
 )
 from .errors import ConfigError, InputDataError, QuotaExceededError, UploadTakenOver
+from .file_type import find_xml_files
 from .excel_generator import export_excel
 from .experiment_tracker import ExperimentTracker
 from .historical_evidence import extract_reference_evidence
@@ -174,7 +175,7 @@ def _prepare(settings: MappingSettings) -> _Inputs:
     # Only the XML files directly in the folder: uploads waiting in subfolders of
     # data/source/ (see services/incoming_watcher.py) are not part of this run.
     source_dir = settings.source_dir or SOURCE_DIR
-    source_files = sorted(source_dir.glob('*.xml'))
+    source_files = find_xml_files(source_dir)
     if not source_files:
         raise InputDataError(f'No new-customer XML files in {source_dir}.')
     try:

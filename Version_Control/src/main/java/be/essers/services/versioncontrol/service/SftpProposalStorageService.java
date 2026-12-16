@@ -107,7 +107,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
                     excel.location().version(),
                     excel.entry().getFilename(),
                     excel.path(),
-                    ProposalExcelFiles.contentType(excel.entry().getFilename()),
+                    ProposalExcelFiles.contentType(excel.content()),
                     excel.content().length,
                     createdDate,
                     metadata != null ? metadata.createdBy() : null,
@@ -214,7 +214,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
                     location.version(),
                     filename,
                     path,
-                    ProposalExcelFiles.contentType(filename),
+                    ProposalExcelFiles.contentType(fileBytes),
                     fileBytes.length,
                     createdDate,
                     metadata != null ? metadata.createdBy() : null,
@@ -416,18 +416,32 @@ public class SftpProposalStorageService implements ProposalStorageService {
     private ProposalExcel readProposalExcel(ProposalLocation location) {
         SftpClient.DirEntry[] entries = listProposalFolder(location.folderPath());
         ProposalMetadata metadata = metadataFile.read(location.folderPath(), entries);
-        SftpClient.DirEntry entry = ProposalExcelFiles.find(entries, metadata != null ? metadata.filename() : null);
-        if (entry == null) {
-            throw new EntityNotFoundException("No Excel proposal file found for company '" + location.company()
-                    + "' and version '" + location.version() + "'");
+        String preferredFilename = metadata != null ? metadata.filename() : null;
+        SftpClient.DirEntry preferred = ProposalExcelFiles.findPreferred(entries, preferredFilename);
+        if (preferred != null) {
+            String path = SftpFolders.path(location.folderPath(), preferred.getFilename());
+            byte[] bytes = readRemoteFile(path);
+            return new ProposalExcel(location, metadata, preferred, path, bytes);
         }
 
-        String path = SftpFolders.path(location.folderPath(), entry.getFilename());
+        for (SftpClient.DirEntry candidate : ProposalExcelFiles.candidates(entries)) {
+            String path = SftpFolders.path(location.folderPath(), candidate.getFilename());
+            byte[] bytes = readRemoteFile(path);
+            if (FileTypeDetector.isExcel(bytes)) {
+                return new ProposalExcel(location, metadata, candidate, path, bytes);
+            }
+        }
+
+        throw new EntityNotFoundException("No Excel proposal file found for company '" + location.company()
+                + "' and version '" + location.version() + "'");
+    }
+
+    private byte[] readRemoteFile(String path) {
         ByteArrayOutputStream content = new ByteArrayOutputStream();
         if (!template.get(path, in -> in.transferTo(content))) {
             throw new StorageException("Failed to read file from SFTP storage: " + path);
         }
-        return new ProposalExcel(location, metadata, entry, path, content.toByteArray());
+        return content.toByteArray();
     }
 
     // Type folder name, else the type in the metadata, else the requested type; always lowercase
@@ -442,6 +456,9 @@ public class SftpProposalStorageService implements ProposalStorageService {
     }
 
     private void validateExcelBytes(byte[] fileBytes) {
+        if (!FileTypeDetector.isExcel(fileBytes)) {
+            throw new IllegalArgumentException("Uploaded file is not a valid Excel file (.xlsx or .xls)");
+        }
         try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(fileBytes))) {
             if (wb.getNumberOfSheets() == 0) {
                 throw new IllegalArgumentException("Uploaded Excel file has no sheets");

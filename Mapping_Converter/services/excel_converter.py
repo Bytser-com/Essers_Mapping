@@ -14,6 +14,7 @@ from typing import Any, BinaryIO
 import openpyxl
 
 from scripts.errors import MappingConversionError, RowValidationError
+from scripts.file_type import has_zip_magic
 from scripts.mapping_expressions import ConstantExpression, FieldExpression
 from scripts.models import MappingEntry, MappingPackage
 from services.path_builder import extract_paths
@@ -86,11 +87,17 @@ def _open_validated_stream(file_source: str | Path | bytes | BinaryIO) -> io.Byt
     if not raw or len(raw) > MAX_FILE_BYTES:
         raise MappingConversionError('Excel file is empty or exceeds the 5 MB limit')
 
+    if not has_zip_magic(raw):
+        raise MappingConversionError('Failed to parse Excel workbook: invalid or corrupted .xlsx file')
+
     stream = io.BytesIO(raw)
     try:
         with zipfile.ZipFile(stream) as archive:
             if sum(info.file_size for info in archive.infolist()) > MAX_UNCOMPRESSED_BYTES:
                 raise MappingConversionError('Workbook exceeds the decompressed size limit')
+            names = {name.lower() for name in archive.namelist()}
+            if 'xl/workbook.xml' not in names and not any(name.startswith('xl/') for name in names):
+                raise MappingConversionError('Failed to parse Excel workbook: invalid or corrupted .xlsx file')
     except zipfile.BadZipFile as exc:
         raise MappingConversionError('Failed to parse Excel workbook: invalid or corrupted .xlsx file') from exc
 
