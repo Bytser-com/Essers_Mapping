@@ -119,7 +119,6 @@ def _convert_and_remove_proposal(
         DEFAULT_USER,
         convert_excel_to_package,
         format_semver,
-        set_active_version,
     )
     from services.proposal_files import delete_proposal_after_conversion, find_proposal
 
@@ -150,10 +149,7 @@ def _convert_and_remove_proposal(
             package_version=package_ver,
             description=description,
         )
-        # The new version becomes the active version of the customer for this type
-        set_active_version(
-            pkg_storage, company, version, proposal_type, updated_by=user_created
-        )
+        # Newly converted packages stay inactive until an analyst activates them in Version Control.
     except Exception as exc:
         is_validation_error = isinstance(exc, MappingConversionError)
         logger.warning(

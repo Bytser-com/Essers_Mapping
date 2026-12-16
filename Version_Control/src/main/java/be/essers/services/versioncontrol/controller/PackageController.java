@@ -1,5 +1,6 @@
 package be.essers.services.versioncontrol.controller;
 
+import be.essers.services.versioncontrol.domain.dto.ActiveHistoryEntry;
 import be.essers.services.versioncontrol.domain.dto.MappingPackageOverviewDto;
 import be.essers.services.versioncontrol.domain.dto.PackageVersionDetailDto;
 import be.essers.services.versioncontrol.domain.dto.PackageVersionDto;
@@ -45,6 +46,16 @@ public class PackageController {
         validateParam(COMPANY, company);
         validateParam(PACKAGE_TYPE, packageType);
         return ResponseEntity.ok(packageStorageService.listVersions(company, packageType));
+    }
+
+    @GetMapping("/active/history")
+    public ResponseEntity<List<ActiveHistoryEntry>> getActivationHistory(
+            @RequestParam String company,
+            @RequestParam String packageType
+    ) {
+        validateParam(COMPANY, company);
+        validateParam(PACKAGE_TYPE, packageType);
+        return ResponseEntity.ok(packageStorageService.listActivationHistory(company, packageType));
     }
 
     @GetMapping("/versions/changes")

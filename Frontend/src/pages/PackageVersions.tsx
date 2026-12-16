@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import iconSearch from '../assets/version-control/icon-search.svg'
+import ActivationHistoryDialog from '../components/ActivationHistoryDialog'
 import { type PackageVersion } from '../services/mappingPackageOverviewService'
 import { formatUploadedAt } from '../services/proposalOverviewService'
 import { filterBySearchQuery } from '../services/searchFilter'
@@ -41,6 +42,7 @@ export default function PackageVersions() {
   const { t } = useTranslation()
   const { company, packageType } = useParams()
   const [searchTerm, setSearchTerm] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
   const versions = useMappingPackageStore((state) => state.versions)
   const loading = useMappingPackageStore((state) => state.versionsLoading)
   const error = useMappingPackageStore((state) => state.versionsError)
@@ -71,9 +73,32 @@ export default function PackageVersions() {
           <span>{company}</span>
         </nav>
 
-        <div className="flex items-center gap-3">
-          <h1 className="m-0 font-title text-2xl font-bold">{company}</h1>
-          {activeVersion && <span className="status status--ready">{t('packageVersions.activeBadge', { version: activeVersion.version })}</span>}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <h1 className="m-0 font-title text-2xl font-bold">{company}</h1>
+            {activeVersion && <span className="status status--ready">{t('packageVersions.activeBadge', { version: activeVersion.version })}</span>}
+          </div>
+
+          {company && packageType && (
+            <button
+              type="button"
+              className="btn flex flex-col items-start gap-0.5 text-left"
+              onClick={() => setHistoryOpen(true)}
+            >
+              <span className="text-[13px] font-semibold">{t('packageVersions.historyButtonTitle')}</span>
+              {activeVersion && (
+                <span className="text-[11px] font-normal text-grey">
+                  {activeVersion.activatedAt
+                    ? t('packageVersions.historyButtonSummary', {
+                        version: activeVersion.version,
+                        user: activeVersion.activatedBy || '—',
+                        date: formatUploadedAt(activeVersion.activatedAt),
+                      })
+                    : t('packageVersions.historyButtonFallback', { version: activeVersion.version })}
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         <p className="m-0 text-[13px] text-grey">
@@ -186,6 +211,13 @@ export default function PackageVersions() {
             </tbody>
           </table>
         </div>
+      )}
+      {historyOpen && company && packageType && (
+        <ActivationHistoryDialog
+          company={company}
+          packageType={packageType}
+          onClose={() => setHistoryOpen(false)}
+        />
       )}
     </main>
   )

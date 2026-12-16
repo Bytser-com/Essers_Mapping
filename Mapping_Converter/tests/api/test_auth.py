@@ -165,6 +165,4 @@ def test_authorized_analyst_approves_and_records_real_user(auth_client, rsa_keyp
 
     pkg = json.loads((packages_dir / "nouryon" / "v1" / "inbound" / "MPackage.json").read_text(encoding="utf-8"))
     assert pkg["meta"]["user_created"] == "Jan Janssens"
-
-    active = json.loads((packages_dir / "nouryon" / "active.json").read_text(encoding="utf-8"))
-    assert active["inbound"]["updated_by"] == "Jan Janssens"
+    assert not (packages_dir / "nouryon" / "active.json").exists()
