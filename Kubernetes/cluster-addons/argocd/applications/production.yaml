@@ -20,7 +20,9 @@ spec:
       - CreateNamespace=true
       - RespectIgnoreDifferences=true
       - ServerSideApply=true
-  # Keep image digests promoted by service-cd.yml and replica counts scaled by HPA/KEDA.
+  # Pure GitOps: Argo CD reconciles Production container digests directly from
+  # Kubernetes/overlays/production/kustomization.yaml; only HPA/KEDA replicas
+  # and operational rollout annotations are ignored.
   ignoreDifferences:
     - group: apps
       kind: Deployment
@@ -31,5 +33,3 @@ spec:
         - /metadata/annotations/essers.io~1image-source-sha
         - /spec/template/metadata/annotations/essers.io~1gemini-deploy-run
         - /spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt
-      jqPathExpressions:
-        - .spec.template.spec.containers[].image
