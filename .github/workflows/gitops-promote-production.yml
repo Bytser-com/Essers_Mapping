@@ -1,0 +1,173 @@
+name: GitOps Promote Production Digests
+
+# ==============================================================================
+# Pure GitOps Production Release Workflow
+#
+# Resolves the immutable @sha256:... image digests currently published under
+# `:testing` in GHCR (or explicit overrides), pins them into
+# `Kubernetes/overlays/production/kustomization.yaml`, validates the Kustomize
+# build, and opens a reviewable Promotion PR targeting `Development`.
+#
+# Merge path (respects PR Branch Policy):
+#   Promotion PR -> Development -> Testing -> main -> Argo CD syncs Production
+# ==============================================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: "GHCR tag to resolve immutable digests from (default: testing)"
+        type: string
+        default: testing
+      frontend_digest:
+        description: "Optional explicit sha256:... digest override for frontend"
+        type: string
+        default: ""
+      mapping_converter_digest:
+        description: "Optional explicit sha256:... digest override for mapping-converter"
+        type: string
+        default: ""
+      mapping_proposal_digest:
+        description: "Optional explicit sha256:... digest override for mapping-proposal"
+        type: string
+        default: ""
+      version_control_digest:
+        description: "Optional explicit sha256:... digest override for version-control-backend"
+        type: string
+        default: ""
+      runtime_digest:
+        description: "Optional explicit sha256:... digest override for runtime-backend"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+  packages: read
+
+concurrency:
+  group: gitops-promote-production
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Pin tested GHCR digests into Production overlay
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Development branch
+        uses: actions/checkout@v6
+        with:
+          ref: Development
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve immutable digests from GHCR and pin production overlay
+        id: pin
+        env:
+          SOURCE_TAG: ${{ inputs.source_tag }}
+          FRONTEND_OVERRIDE: ${{ inputs.frontend_digest }}
+          CONVERTER_OVERRIDE: ${{ inputs.mapping_converter_digest }}
+          PROPOSAL_OVERRIDE: ${{ inputs.mapping_proposal_digest }}
+          VC_OVERRIDE: ${{ inputs.version_control_digest }}
+          RUNTIME_OVERRIDE: ${{ inputs.runtime_digest }}
+        run: |
+          set -euo pipefail
+          REGISTRY_PREFIX="ghcr.io/bytser-com/essers_mapping"
+
+          resolve_digest() {
+            local name="$1"
+            local override="$2"
+            if [ -n "$override" ]; then
+              printf '%s\n' "$override"
+              return 0
+            fi
+            local ref="${REGISTRY_PREFIX}/${name}:${SOURCE_TAG}"
+            local digest
+            digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Could not resolve valid sha256 digest for ${ref} (got: ${digest:-empty})"
+              exit 1
+            fi
+            printf '%s\n' "$digest"
+          }
+
+          FE_DIGEST=$(resolve_digest "frontend" "$FRONTEND_OVERRIDE")
+          MC_DIGEST=$(resolve_digest "mapping-converter" "$CONVERTER_OVERRIDE")
+          MP_DIGEST=$(resolve_digest "mapping-proposal" "$PROPOSAL_OVERRIDE")
+          VC_DIGEST=$(resolve_digest "version-control-backend" "$VC_OVERRIDE")
+          RT_DIGEST=$(resolve_digest "runtime-backend" "$RUNTIME_OVERRIDE")
+
+          python3 Scripts/pin-kustomize-digests.py \
+            Kubernetes/overlays/production/kustomization.yaml \
+            "${REGISTRY_PREFIX}/frontend=${FE_DIGEST}" \
+            "${REGISTRY_PREFIX}/mapping-converter=${MC_DIGEST}" \
+            "${REGISTRY_PREFIX}/mapping-proposal=${MP_DIGEST}" \
+            "${REGISTRY_PREFIX}/version-control-backend=${VC_DIGEST}" \
+            "${REGISTRY_PREFIX}/runtime-backend=${RT_DIGEST}"
+
+          {
+            echo "fe_digest=${FE_DIGEST}"
+            echo "mc_digest=${MC_DIGEST}"
+            echo "mp_digest=${MP_DIGEST}"
+            echo "vc_digest=${VC_DIGEST}"
+            echo "rt_digest=${RT_DIGEST}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Validate Production Kustomize build
+        run: |
+          set -euo pipefail
+          kubectl kustomize Kubernetes/overlays/production | grep -E "image:\s+ghcr\.io/bytser-com/essers_mapping/"
+
+      - name: Open GitOps Promotion PR to Development
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FE_DIGEST: ${{ steps.pin.outputs.fe_digest }}
+          MC_DIGEST: ${{ steps.pin.outputs.mc_digest }}
+          MP_DIGEST: ${{ steps.pin.outputs.mp_digest }}
+          VC_DIGEST: ${{ steps.pin.outputs.vc_digest }}
+          RT_DIGEST: ${{ steps.pin.outputs.rt_digest }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet Kubernetes/overlays/production/kustomization.yaml; then
+            echo "Production overlay already pins these exact digests; no PR needed."
+            exit 0
+          fi
+
+          BRANCH="Feature/gitops-promote-prod-$(date -u +%Y%m%d-%H%M%S)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add Kubernetes/overlays/production/kustomization.yaml
+          git commit -m "chore(gitops): pin tested container digests for production release"
+          git push origin "$BRANCH"
+
+          gh pr create \
+            --base Development \
+            --head "$BRANCH" \
+            --title "chore(gitops): pin tested container digests for production release" \
+            --body "$(cat <<EOF
+          ## Pure GitOps Production Digest Promotion
+
+          Pins immutable GHCR \`@sha256:...\` digests resolved from \`:${{ inputs.source_tag }}\` into \`Kubernetes/overlays/production/kustomization.yaml\`.
+
+          | Service | Pinned Immutable Digest |
+          | :--- | :--- |
+          | \`frontend\` | \`${FE_DIGEST}\` |
+          | \`mapping-converter\` | \`${MC_DIGEST}\` |
+          | \`mapping-proposal\` | \`${MP_DIGEST}\` |
+          | \`version-control-backend\` | \`${VC_DIGEST}\` |
+          | \`runtime-backend\` | \`${RT_DIGEST}\` |
+
+          ### Release Steps
+          1. Review & merge this PR into \`Development\`.
+          2. Promote \`Development\` → \`Testing\` → \`main\`.
+          3. **Argo CD** automatically reconciles \`essers-mapping-production\` to these exact digests (and \`git revert\` rolls back instantly).
+          EOF
+          )"
