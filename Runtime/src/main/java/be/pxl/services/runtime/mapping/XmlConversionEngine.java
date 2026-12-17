@@ -65,7 +65,7 @@ public class XmlConversionEngine implements InterfaceConverter {
         if (FORMAT_XML.equalsIgnoreCase(detectedFileType)) {
             return true;
         }
-        return "unknown".equalsIgnoreCase(detectedFileType)
+        return FileTypeDetector.TYPE_UNKNOWN.equalsIgnoreCase(detectedFileType)
                 && claimedInterface != null
                 && claimedInterface.filename() != null
                 && claimedInterface.filename().toLowerCase(Locale.ROOT).endsWith(XML_EXTENSION);
