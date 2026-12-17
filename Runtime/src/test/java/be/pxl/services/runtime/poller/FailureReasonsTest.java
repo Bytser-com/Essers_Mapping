@@ -5,10 +5,13 @@ import java.io.IOException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import be.pxl.services.runtime.exception.InterfaceConversionException;
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
+import be.pxl.services.runtime.exception.InvalidInterfaceInputException;
 import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.InvalidXmlException;
 import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
+import be.pxl.services.runtime.exception.UnsupportedInterfaceFormatException;
 import be.pxl.services.runtime.exception.XmlConversionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -222,6 +225,31 @@ class FailureReasonsTest {
         FailureReasons.FailureClassification nullErr = FailureReasons.classify(null);
         assertEquals(FailureReasons.CODE_UNEXPECTED_ERROR, nullErr.code());
         assertFalse(nullErr.expectedBusinessFailure());
+    }
+
+    @Test
+    @DisplayName("generic input, unsupported format and conversion exceptions classify as expected failures for non-XML formats")
+    void genericFormatExceptionsClassifyAsExpectedBusinessFailures() {
+        FailureReasons.FailureClassification unsupported = FailureReasons.classify(
+                new UnsupportedInterfaceFormatException("No converter for order.edi"));
+        assertEquals(FailureReasons.CODE_UNSUPPORTED_INPUT_FORMAT, unsupported.code());
+        assertTrue(unsupported.expectedBusinessFailure());
+        assertEquals("Bestandsformaat van de interface wordt niet ondersteund (No converter for order.edi)",
+                unsupported.reason());
+
+        FailureReasons.FailureClassification invalidInput = FailureReasons.classify(
+                new InvalidInterfaceInputException("Missing UNB interchange header"));
+        assertEquals(FailureReasons.CODE_INVALID_INPUT, invalidInput.code());
+        assertTrue(invalidInput.expectedBusinessFailure());
+        assertEquals("Interface kan niet ingelezen worden (Missing UNB interchange header)",
+                invalidInput.reason());
+
+        FailureReasons.FailureClassification conversion = FailureReasons.classify(
+                new InterfaceConversionException("Missing required EDIFACT segment NAD"));
+        assertEquals(FailureReasons.CODE_CONVERSION_ERROR, conversion.code());
+        assertTrue(conversion.expectedBusinessFailure());
+        assertEquals("Fout tijdens de conversie (Missing required EDIFACT segment NAD)",
+                conversion.reason());
     }
 
     @Test
