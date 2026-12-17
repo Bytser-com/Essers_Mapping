@@ -5,6 +5,7 @@ import iconUpload from '../assets/home/icon-upload.svg'
 import iconError from '../assets/home/icon-error.svg'
 import iconSuccess from '../assets/home/icon-success.svg'
 import { useTranslation } from '../i18n'
+import { isXmlFile } from '../services/fileType'
 
 type UploadError = 'customer' | 'type' | 'noFile' | 'file' | 'server' | null
 
@@ -108,8 +109,9 @@ function InterfaceUpload() {
       setUploadError('noFile')
       return
     }
-    // Only XML files are allowed, nothing is sent if one of them is not XML
-    if (files.some((file) => !file.name.toLowerCase().endsWith('.xml'))) {
+    // Only XML files are allowed (validated via file header / magic bytes, not extension)
+    const xmlChecks = await Promise.all(files.map((file) => isXmlFile(file)))
+    if (xmlChecks.some((valid) => !valid)) {
       setUploadError('file')
       return
     }
@@ -215,7 +217,6 @@ function InterfaceUpload() {
           <input
             ref={fileInput}
             type="file"
-            accept=".xml"
             multiple
             onChange={handleFileChange}
             className="hidden"

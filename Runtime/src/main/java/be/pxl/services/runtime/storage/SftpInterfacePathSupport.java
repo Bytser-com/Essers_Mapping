@@ -40,6 +40,8 @@ final class SftpInterfacePathSupport {
     static final String CONVERTED_TEMP_SUFFIX = ".converted.tmp";
     static final String ERROR_NOTE_SUFFIX = ".error.txt";
     private static final String XML_EXTENSION = ".xml";
+    private static final String TEMP_UPLOAD_SUFFIX = ".tmp";
+    private static final String PARTIAL_UPLOAD_SUFFIX = ".part";
     private static final long MIN_CLAIM_EPOCH_MILLIS = 1_000_000_000_000L; // 2001-09-09 UTC (13 digits)
     private static final Pattern UNSAFE_LINE_CHARS = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
 
@@ -174,6 +176,13 @@ final class SftpInterfacePathSupport {
                 + "reason=" + safeReason + "\n";
     }
 
+    /**
+     * Any safe regular file in {@code incoming/} is eligible once older than {@code cutoff}, except
+     * temporary/staging files ({@code .tmp}, {@code .part}, {@code .processing}, {@code .converted.tmp}).
+     * When {@code allowedExtensions} is empty, all extensions (including extensionless files) are accepted
+     * and actual file-type detection happens on magic bytes when the payload is read; when configured,
+     * only filenames matching one of the configured extensions are accepted.
+     */
     static boolean isEligibleIncomingFile(
             SftpClient.DirEntry entry,
             Instant cutoff,
@@ -183,17 +192,27 @@ final class SftpInterfacePathSupport {
             return false;
         }
         String filename = entry.getFilename();
-        if (!isSafeSegment(filename) || !hasAllowedExtension(filename, allowedExtensions)) {
+        if (!isSafeSegment(filename)
+                || isStagingOrTempFilename(filename)
+                || !matchesAllowedExtensions(filename, allowedExtensions)) {
             return false;
         }
         return extractModifyTime(entry).map(modified -> !modified.isAfter(cutoff)).orElse(false);
     }
 
-    private static boolean hasAllowedExtension(String filename, List<String> allowedExtensions) {
+    private static boolean isStagingOrTempFilename(String filename) {
         String lower = filename.toLowerCase(Locale.ROOT);
-        if (lower.endsWith(PROCESSING_SUFFIX) || lower.endsWith(CONVERTED_TEMP_SUFFIX)) {
-            return false;
+        return lower.endsWith(TEMP_UPLOAD_SUFFIX)
+                || lower.endsWith(PARTIAL_UPLOAD_SUFFIX)
+                || lower.endsWith(PROCESSING_SUFFIX)
+                || lower.endsWith(CONVERTED_TEMP_SUFFIX);
+    }
+
+    private static boolean matchesAllowedExtensions(String filename, List<String> allowedExtensions) {
+        if (allowedExtensions == null || allowedExtensions.isEmpty()) {
+            return true;
         }
+        String lower = filename.toLowerCase(Locale.ROOT);
         for (String extension : allowedExtensions) {
             if (lower.endsWith(extension) && lower.length() > extension.length()) {
                 return true;

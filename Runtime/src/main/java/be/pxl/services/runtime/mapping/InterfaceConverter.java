@@ -19,10 +19,15 @@ public interface InterfaceConverter {
     String format();
 
     /**
-     * Returns {@code true} when this converter handles the given incoming interface
-     * and active mapping package definition.
+     * Returns {@code true} when this converter handles the given incoming interface,
+     * magic-byte {@code detectedFileType} (from {@link FileTypeDetector}), and active
+     * mapping package definition.
      */
-    boolean supports(ClaimedInterface claimedInterface, MappingPackageDefinition mappingPackage);
+    boolean supports(
+            ClaimedInterface claimedInterface,
+            String detectedFileType,
+            MappingPackageDefinition mappingPackage
+    );
 
     /**
      * Converts the raw incoming interface payload into the target H. Essers XML document.

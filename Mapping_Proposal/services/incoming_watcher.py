@@ -66,6 +66,7 @@ from scripts.config import (
     upload_stale_seconds,
 )
 from scripts.errors import UploadTakenOver
+from scripts.file_type import find_xml_files
 from scripts.models import MappingSettings
 from scripts.upload_names import PROCESSING_SUFFIX, RETRY_SUFFIX, upload_base_name
 
@@ -346,7 +347,7 @@ class IncomingWatcher:
         try:
             customer = _read_customer(claimed_folder)
             prop_type = _read_proposal_type(claimed_folder)
-            if not any(claimed_folder.glob('*.xml')):
+            if not find_xml_files(claimed_folder):
                 # JSON and EDI are accepted by the upload but only read once user story 278 is done
                 raise ValueError('the upload contains no XML files (JSON and EDI are not processed yet)')
         except (OSError, ValueError) as error:

@@ -48,14 +48,21 @@ class RuntimePropertiesTest {
         RuntimeSftpProperties configured = new RuntimeSftpProperties(
                 "sftp-runtime", 22, "runtimeuser", "", null, null, null, "/", false,
                 5_000L, 4_000, 10_000L, false,
-                Arrays.asList("XML", " .edi ", ".PDF", ".xml", ".tmp", ".processing", "../bad", ".", " ", null)
+                Arrays.asList("XML", " .edi ", ".PDF", ".xml", ".tmp", ".part", ".processing", "../bad", ".", " ", null)
         );
         assertEquals(List.of(".xml", ".edi", ".pdf"), configured.allowedExtensions());
+
+        RuntimeSftpProperties wildcard = new RuntimeSftpProperties(
+                "sftp-runtime", 22, "runtimeuser", "", null, null, null, "/", false,
+                5_000L, 4_000, 10_000L, false,
+                List.of(".xml", "*")
+        );
+        assertEquals(List.of(), wildcard.allowedExtensions());
 
         RuntimeSftpProperties allInvalid = new RuntimeSftpProperties(
                 "sftp-runtime", 22, "runtimeuser", "", null, null, null, "/", false,
                 5_000L, 4_000, 10_000L, false,
-                List.of(".tmp", ".processing", " ")
+                List.of(".tmp", ".part", ".processing", " ")
         );
         assertEquals(RuntimeSftpProperties.DEFAULT_ALLOWED_EXTENSIONS, allInvalid.allowedExtensions());
     }

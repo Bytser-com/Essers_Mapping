@@ -15,6 +15,7 @@ import be.pxl.services.runtime.exception.InvalidInterfaceInputException;
 import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.InvalidXmlException;
 import be.pxl.services.runtime.exception.UnsupportedInterfaceFormatException;
+import be.pxl.services.runtime.mapping.FileTypeDetector;
 import be.pxl.services.runtime.mapping.InterfaceConverter;
 import be.pxl.services.runtime.mapping.MappingPackageParser;
 import be.pxl.services.runtime.mapping.model.MappingPackageDefinition;
@@ -94,7 +95,8 @@ public class MappingInterfaceProcessor implements InterfaceProcessor {
         }
 
         MappingPackageDefinition definition = resolveDefinition(activePackage.mappingPackage());
-        InterfaceConverter converter = resolveConverter(claimedInterface, definition);
+        String detectedFileType = FileTypeDetector.detectType(sourceContent);
+        InterfaceConverter converter = resolveConverter(claimedInterface, detectedFileType, definition);
         byte[] convertedXml = converter.convert(sourceContent, definition);
         convertedInterfaceDispatcher.dispatch(
                 new ConvertedInterface(claimedInterface, activePackage.version(), convertedXml));
@@ -102,17 +104,18 @@ public class MappingInterfaceProcessor implements InterfaceProcessor {
 
     private InterfaceConverter resolveConverter(
             ClaimedInterface claimedInterface,
+            String detectedFileType,
             MappingPackageDefinition definition
     ) {
         for (InterfaceConverter converter : converters) {
-            if (converter.supports(claimedInterface, definition)) {
+            if (converter.supports(claimedInterface, detectedFileType, definition)) {
                 return converter;
             }
         }
         String requestedFormat = definition.inputFormat() != null ? definition.inputFormat() : "auto";
         throw new UnsupportedInterfaceFormatException(
                 "No converter registered for file '" + claimedInterface.filename()
-                        + "' (inputFormat=" + requestedFormat + ")");
+                        + "' (detectedType=" + detectedFileType + ", inputFormat=" + requestedFormat + ")");
     }
 
     private static boolean isXmlFilename(String filename) {

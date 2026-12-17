@@ -97,18 +97,21 @@ class SftpRuntimeInterfaceStorageTest {
                 symlinkEntry("link.xml", FIXED_NOW.minusSeconds(60)),
                 fileEntryWithoutMtime("nomtime.xml"),
                 fileEntry("upload.xml.tmp", FIXED_NOW.minusSeconds(60)),
+                fileEntry("upload.xml.part", FIXED_NOW.minusSeconds(60)),
                 fileEntry("already.xml.processing", FIXED_NOW.minusSeconds(60)),
+                fileEntry("order_no_ext", FIXED_NOW.minusSeconds(5)),
                 dirEntry("subdir")
         });
 
         List<IncomingInterface> ready = storage.listReadyIncoming(Duration.ofSeconds(3));
 
-        assertEquals(2, ready.size());
+        assertEquals(3, ready.size());
         assertEquals("order..1.XML", ready.get(0).filename());
         assertEquals("nouryon", ready.get(0).customer());
         assertEquals("outbound", ready.get(0).messageType());
         assertEquals("/incoming/nouryon/outbound/order..1.XML", ready.get(0).remotePath());
         assertEquals("order_2.xml", ready.get(1).filename());
+        assertEquals("order_no_ext", ready.get(2).filename());
     }
 
     @Test

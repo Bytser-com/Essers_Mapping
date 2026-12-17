@@ -54,11 +54,19 @@ public class XmlConversionEngine implements InterfaceConverter {
     }
 
     @Override
-    public boolean supports(ClaimedInterface claimedInterface, MappingPackageDefinition mappingPackage) {
+    public boolean supports(
+            ClaimedInterface claimedInterface,
+            String detectedFileType,
+            MappingPackageDefinition mappingPackage
+    ) {
         if (mappingPackage != null && mappingPackage.inputFormat() != null) {
             return FORMAT_XML.equalsIgnoreCase(mappingPackage.inputFormat());
         }
-        return claimedInterface != null
+        if (FORMAT_XML.equalsIgnoreCase(detectedFileType)) {
+            return true;
+        }
+        return "unknown".equalsIgnoreCase(detectedFileType)
+                && claimedInterface != null
                 && claimedInterface.filename() != null
                 && claimedInterface.filename().toLowerCase(Locale.ROOT).endsWith(XML_EXTENSION);
     }

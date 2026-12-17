@@ -421,18 +421,21 @@ class XmlConversionEngineTest {
     }
 
     @Test
-    void supports_matchesExplicitInputFormatOrXmlFilenameFallback() {
+    void supports_matchesExplicitInputFormatOrMagicByteDetectedType() {
         ClaimedInterface xmlFile = new ClaimedInterface("nouryon", "inbound", "order.XML", "/processing/order.XML");
-        ClaimedInterface ediFile = new ClaimedInterface("nouryon", "inbound", "order.edi", "/processing/order.edi");
+        ClaimedInterface txtFile = new ClaimedInterface("nouryon", "inbound", "order.txt", "/processing/order.txt");
+        ClaimedInterface pdfFile = new ClaimedInterface("nouryon", "inbound", "invoice.pdf", "/processing/invoice.pdf");
         MappingPackageDefinition autoPkg = new MappingPackageDefinition("3.0", List.of());
         MappingPackageDefinition xmlPkg = new MappingPackageDefinition("3.0", "xml", List.of());
         MappingPackageDefinition ediPkg = new MappingPackageDefinition("3.0", "edi", List.of());
 
         assertThat(engine.format()).isEqualTo("xml");
-        assertThat(engine.supports(xmlFile, autoPkg)).isTrue();
-        assertThat(engine.supports(ediFile, autoPkg)).isFalse();
-        assertThat(engine.supports(ediFile, xmlPkg)).isTrue();
-        assertThat(engine.supports(xmlFile, ediPkg)).isFalse();
+        assertThat(engine.supports(txtFile, "xml", autoPkg)).isTrue();
+        assertThat(engine.supports(xmlFile, "unknown", autoPkg)).isTrue();
+        assertThat(engine.supports(pdfFile, "pdf", autoPkg)).isFalse();
+        assertThat(engine.supports(xmlFile, "pdf", autoPkg)).isFalse();
+        assertThat(engine.supports(txtFile, "unknown", xmlPkg)).isTrue();
+        assertThat(engine.supports(xmlFile, "xml", ediPkg)).isFalse();
     }
 
     @Test

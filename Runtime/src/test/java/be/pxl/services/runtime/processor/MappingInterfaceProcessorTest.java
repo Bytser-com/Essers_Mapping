@@ -92,7 +92,7 @@ class MappingInterfaceProcessorTest {
 
         when(mappingPackageStorage.getActivePackage("nouryon", "inbound")).thenReturn(activePackage);
         when(mappingPackageParser.parse(rawJson)).thenReturn(definition);
-        when(xmlConversionEngine.supports(claimed, definition)).thenReturn(true);
+        when(xmlConversionEngine.supports(claimed, "xml", definition)).thenReturn(true);
         when(xmlConversionEngine.convert(inputXml, definition)).thenReturn(outputXml);
 
         processor.process(claimed, inputXml);
@@ -190,7 +190,7 @@ class MappingInterfaceProcessorTest {
 
         when(mappingPackageStorage.getActivePackage("nouryon", "inbound")).thenReturn(activePackage);
         when(mappingPackageParser.parse(rawJson)).thenReturn(definition);
-        when(xmlConversionEngine.supports(claimed, definition)).thenReturn(true);
+        when(xmlConversionEngine.supports(claimed, "xml", definition)).thenReturn(true);
         when(xmlConversionEngine.convert(any(byte[].class), any(MappingPackageDefinition.class)))
                 .thenThrow(new InvalidXmlException("Interface is geen geldige XML"));
 
@@ -213,7 +213,7 @@ class MappingInterfaceProcessorTest {
 
         when(mappingPackageStorage.getActivePackage("nouryon", "inbound")).thenReturn(activePackage);
         when(mappingPackageParser.parse(rawJson)).thenReturn(definition);
-        when(xmlConversionEngine.supports(claimed, definition)).thenReturn(true);
+        when(xmlConversionEngine.supports(claimed, "xml", definition)).thenReturn(true);
         when(xmlConversionEngine.convert(inputXml, definition)).thenReturn(outputXml);
 
         processor.process(claimed, inputXml);
@@ -245,8 +245,8 @@ class MappingInterfaceProcessorTest {
 
         when(mappingPackageStorage.getActivePackage("nouryon", "inbound")).thenReturn(activePackage);
         when(mappingPackageParser.parse(rawJson)).thenReturn(definition);
-        when(xmlConversionEngine.supports(ediClaimed, definition)).thenReturn(false);
-        when(ediConverter.supports(ediClaimed, definition)).thenReturn(true);
+        when(xmlConversionEngine.supports(ediClaimed, "unknown", definition)).thenReturn(false);
+        when(ediConverter.supports(ediClaimed, "unknown", definition)).thenReturn(true);
         when(ediConverter.convert(ediPayload, definition)).thenReturn(convertedXml);
 
         multiFormatProcessor.process(ediClaimed, ediPayload);
@@ -256,7 +256,7 @@ class MappingInterfaceProcessorTest {
     }
 
     @Test
-    void process_throwsUnsupportedInterfaceFormatExceptionWhenNoConverterMatches() {
+    void process_throwsUnsupportedInterfaceFormatExceptionWithMagicByteTypeWhenNoConverterMatches() {
         ClaimedInterface pdfClaimed = new ClaimedInterface(
                 "nouryon", "inbound", "invoice.pdf", "/processing/nouryon/inbound/invoice.pdf.processing");
         byte[] pdfPayload = "%PDF-1.7".getBytes(StandardCharsets.UTF_8);
@@ -268,11 +268,12 @@ class MappingInterfaceProcessorTest {
 
         when(mappingPackageStorage.getActivePackage("nouryon", "inbound")).thenReturn(activePackage);
         when(mappingPackageParser.parse(rawJson)).thenReturn(definition);
-        when(xmlConversionEngine.supports(pdfClaimed, definition)).thenReturn(false);
+        when(xmlConversionEngine.supports(pdfClaimed, "pdf", definition)).thenReturn(false);
 
         assertThatThrownBy(() -> processor.process(pdfClaimed, pdfPayload))
                 .isInstanceOf(UnsupportedInterfaceFormatException.class)
-                .hasMessageContaining("invoice.pdf");
+                .hasMessageContaining("invoice.pdf")
+                .hasMessageContaining("detectedType=pdf");
 
         verifyNoInteractions(convertedInterfaceDispatcher);
     }

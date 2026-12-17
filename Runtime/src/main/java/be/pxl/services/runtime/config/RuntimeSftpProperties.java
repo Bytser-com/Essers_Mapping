@@ -42,8 +42,9 @@ public record RuntimeSftpProperties(
     public static final long DEFAULT_SESSION_WAIT_TIMEOUT_MS = 10_000L;
     public static final int DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
     public static final long DEFAULT_MAX_FILE_SIZE_BYTES = 26_214_400L; // 25 MiB
-    public static final List<String> DEFAULT_ALLOWED_EXTENSIONS = List.of(".xml");
-    private static final Set<String> RESERVED_INTERNAL_EXTENSIONS = Set.of(".processing", ".tmp", ".converted.tmp");
+    public static final List<String> DEFAULT_ALLOWED_EXTENSIONS = List.of();
+    private static final Set<String> RESERVED_INTERNAL_EXTENSIONS =
+            Set.of(".processing", ".tmp", ".part", ".converted.tmp");
 
     @ConstructorBinding
     public RuntimeSftpProperties {
@@ -67,17 +68,15 @@ public record RuntimeSftpProperties(
         }
         Set<String> normalized = new LinkedHashSet<>();
         for (String entry : raw) {
+            if (entry != null && "*".equals(entry.trim())) {
+                return DEFAULT_ALLOWED_EXTENSIONS;
+            }
             String candidate = sanitizeExtension(entry);
             if (candidate != null) {
                 normalized.add(candidate);
             }
         }
-        if (normalized.isEmpty()) {
-            LOGGER.warn("No valid entries in {}.allowed-extensions='{}'; falling back to {}",
-                    PREFIX, raw, DEFAULT_ALLOWED_EXTENSIONS);
-            return DEFAULT_ALLOWED_EXTENSIONS;
-        }
-        return List.copyOf(normalized);
+        return normalized.isEmpty() ? DEFAULT_ALLOWED_EXTENSIONS : List.copyOf(normalized);
     }
 
     private static String sanitizeExtension(String entry) {
