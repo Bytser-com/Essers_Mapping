@@ -17,18 +17,13 @@
             "enum": [
               "DIRECT",
               "FIXED",
-              "DEFAULT_IF_EMPTY",
-              "DERIVED",
-              "CONDITIONAL",
-              "LOOKUP",
-              "LOOP",
-              "FORMAT_DATE",
-              "REVIEW_REQUIRED",
-              "NOT_MAPPED"
+              "BLANK"
             ]
           },
           "confidence": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
           },
           "requires_review": {
             "type": "boolean"
@@ -39,14 +34,19 @@
           "reason": {
             "type": "string"
           },
-          "evidence": {
-            "type": "string"
-          },
           "fixed_value": {
-            "type": "string"
+            "type": "string",
+            "description": "For FIXED: literal value as a string, without quote delimiters or FIXED() syntax. For DIRECT/BLANK: empty string."
           },
-          "transformation": {
-            "type": "string"
+          "fixed_type": {
+            "type": "string",
+            "enum": [
+              "",
+              "S",
+              "I",
+              "F"
+            ],
+            "description": "For FIXED: S=string/code, I=integer, F=decimal number. For DIRECT/BLANK: empty string. Preserve leading zeros using S."
           },
           "condition": {
             "type": "string"
@@ -54,19 +54,8 @@
           "lookup": {
             "type": "string"
           },
-          "loop": {
-            "type": "string"
-          },
           "review_question": {
             "type": "string"
-          },
-          "risk_category": {
-            "type": "string",
-            "enum": [
-              "LOW",
-              "MEDIUM",
-              "HIGH"
-            ]
           }
         },
         "required": [
@@ -77,19 +66,18 @@
           "requires_review",
           "review_priority",
           "reason",
-          "evidence",
           "fixed_value",
-          "transformation",
+          "fixed_type",
           "condition",
           "lookup",
-          "loop",
-          "review_question",
-          "risk_category"
-        ]
+          "review_question"
+        ],
+        "additionalProperties": false
       }
     }
   },
   "required": [
     "mappings"
-  ]
+  ],
+  "additionalProperties": false
 }

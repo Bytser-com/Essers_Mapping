@@ -263,24 +263,19 @@ def ai_limit_targets() -> int:
     return _int_env('AI_LIMIT_TARGETS', 0, 0)
 
 
-def ai_source_samples() -> int:
-    """Requested complete customer XML examples per upload (default 5)."""
-    return _int_env('AI_SOURCE_SAMPLES', 5, 1)
-
-
 def ai_history_pairs() -> int:
-    """Historical original/converted pairs per company (default 3)."""
-    return _int_env('AI_HISTORY_PAIRS', 3, 0)
+    """Historical original/converted pairs per company (default 1)."""
+    return _int_env('AI_HISTORY_PAIRS', 1, 0)
 
 
 def ai_batch_size() -> int:
-    """Number of target fields per Gemini request for uploads (default 10)."""
-    return _int_env('AI_BATCH_SIZE', 10, 1)
+    """Developer fallback: 0 (default) sends all target fields in one request."""
+    return _int_env('AI_BATCH_SIZE', 0, 0)
 
 
 def gemini_max_attempts() -> int:
     """Legacy setting for Gemini attempts."""
-    return _int_env('GEMINI_MAX_ATTEMPTS', 20, 1)
+    return _int_env('GEMINI_MAX_ATTEMPTS', 150, 1)
 
 
 def ai_max_attempts(provider: str) -> int:

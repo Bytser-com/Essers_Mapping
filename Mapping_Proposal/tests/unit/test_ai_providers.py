@@ -37,7 +37,7 @@ def test_selected_provider_and_usage_are_normalized(monkeypatch):
     monkeypatch.setenv('AI_MODEL', '')
     monkeypatch.setattr(service, 'create_provider', lambda name, settings: stub if name == 'claude' else None)
     events = []
-    assert service.run_ai([], [], on_event=events.append) == []
+    assert service.run_ai([], [], compact_source={'paths': [], 'tree': {}}, on_event=events.append) == []
     assert stub.calls[0][2] == 'fake-test-model'
     assert stub.closed
     assert [event for event in events if event['type'] == 'usage'] == [
@@ -52,7 +52,7 @@ def test_usage_is_counted_even_if_output_is_invalid(monkeypatch):
     monkeypatch.setattr(service, 'create_provider', lambda name, settings: stub)
     events = []
     with pytest.raises(AIProviderError, match='invalid JSON'):
-        service.run_ai([], [], model='mock', on_event=events.append)
+        service.run_ai([], [], compact_source={'paths': [], 'tree': {}}, model='mock', on_event=events.append)
     assert events[-1]['total_tokens'] == 39
     assert stub.closed
 
@@ -183,7 +183,7 @@ def test_external_adapter_is_reused_without_service_closing_it(monkeypatch):
     monkeypatch.setenv('AI_PROVIDER', 'gemini')
     monkeypatch.setattr(service, 'create_provider', lambda *args: pytest.fail('Unexpected client creation'))
     for _ in range(2):
-        assert service.run_ai([], [], model='mock', adapter=stub) == []
+        assert service.run_ai([], [], compact_source={'paths': [], 'tree': {}}, model='mock', adapter=stub) == []
     assert len(stub.calls) == 2
     assert not stub.closed
     stub.close()

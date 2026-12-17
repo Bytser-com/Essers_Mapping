@@ -36,7 +36,7 @@ from services.proposals import AiStatus, ProposalStatus, ProposalStore
 
 FIXTURES = Path(__file__).resolve().parent.parent / 'fixtures'
 OSTAVEL_XML = FIXTURES / 'source' / 'order_ostavel.xml'
-SETTINGS = MappingSettings(history_pairs=1, source_samples=2, limit_targets=0)
+SETTINGS = MappingSettings(history_pairs=1, limit_targets=0)
 
 
 class FakeGemini:
@@ -48,7 +48,7 @@ class FakeGemini:
         self.on_call = None
 
     def __call__(self, source_fields, target_fields, reference_examples=None, **kwargs):
-        self.received_xml_files.append(sorted(doc['filename'] for doc in kwargs['source_documents']))
+        self.received_xml_files.append(kwargs['compact_source']['files'])
         if self.on_call:
             self.on_call()
         source = next(f['path'] for f in source_fields if f['path'].endswith('/OrderNumber'))
@@ -119,7 +119,7 @@ def test_fc1_ai_makes_a_mapping_proposal_for_each_upload_for_the_entered_custome
     # One proposal per upload, each for the customer that was entered.
     assert sorted(p.customer for p in sftp.list_proposals()) == ['Klant B', 'Ostavel']
     # The AI analysed exactly the XML file(s) of that upload: both files of the first upload together.
-    assert sorted(ai.received_xml_files) == [['order_klant_b.xml'], ['order_ostavel.xml', 'order_ostavel_2.xml']]
+    assert sorted(ai.received_xml_files) == [1, 2]
     # Handled uploads are deleted, so they never start a second time.
     assert watcher.run_once() == 0
     assert list(incoming.iterdir()) == []
@@ -146,8 +146,12 @@ def test_fc2_excel_proposal_is_saved_in_the_proposals_folder_of_that_customer(in
     sheet = load_workbook(excel)['Mapping Proposal']
     headers = [cell.value for cell in sheet[2]]
     first_row = dict(zip(headers, (cell.value for cell in sheet[3])))
-    assert first_row['Source full path'] == '/OutboundOrder/Head/OrderNumber'  # from order_ostavel.xml
+    # v8 stores the source path in three separate columns.
+    assert first_row['Source parent path'] == '/OutboundOrder'
+    assert first_row['Source segment name'] == 'Head'
+    assert first_row['Source field name'] == 'OrderNumber'
     assert first_row['Proposed rule type'] == 'DIRECT'
+    assert first_row['Transformation logic'] in ('', None)
     # Only the Excel goes to SFTP, only in the folder of this customer; the XML stays off SFTP.
     on_sftp = [p.relative_to(sftp.root).as_posix() for p in sftp.root.rglob('*') if p.is_file()]
     assert sorted(on_sftp) == ['ostavel/v1/inbound/MProposal-Ostavel_V1.xlsx', 'ostavel/v1/inbound/proposal.json']
@@ -209,7 +213,7 @@ def test_queue_upload_that_arrives_while_the_ai_is_busy_is_handled_next(tmp_path
     assert watcher.run_once() == 2
 
     # One AI run at a time, in order of arrival
-    assert ai.received_xml_files == [['order_ostavel.xml'], ['order_late.xml']]
+    assert ai.received_xml_files == [1, 1]
     assert {p.customer: p.status for p in sftp.list_proposals()} == {
         'Ostavel': ProposalStatus.READY_FOR_REVIEW, 'Laatkomer': ProposalStatus.READY_FOR_REVIEW}
     assert list(incoming.iterdir()) == []  # both uploads deleted after their proposal was made

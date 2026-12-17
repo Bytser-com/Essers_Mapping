@@ -5,7 +5,7 @@ Python does not decide any business mappings or rewrite the XML sent to Gemini.
 
 import re
 import xml.etree.ElementTree as ET
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from defusedxml import ElementTree as SafeET
@@ -43,10 +43,23 @@ def _visit_xml_node(node: ET.Element, parent_path: str, file: Path, found) -> No
         _visit_xml_node(child, path, file, found)
 
 
+def _repeated_siblings(node: ET.Element, parent_path: str, found: set[str]) -> None:
+    """Detect actual repeating siblings, not descendants duplicated by a parent loop."""
+    children = list(node)
+    counts = Counter(_local(child.tag) for child in children)
+    for child in children:
+        name = _local(child.tag)
+        path = f'{parent_path}/{name}'
+        if counts[name] > 1:
+            found.add(path)
+        _repeated_siblings(child, path, found)
+
+
 def parse_xml_files(xml_files: list[Path]) -> list[dict]:
     """Return the full field inventory for exactly the specified XML files."""
     found = defaultdict(lambda: {'count': 0, 'files': set(), 'examples': []})
 
+    repeated_by_file: dict[Path, set[str]] = {}
     for file in sorted(Path(p) for p in xml_files):
         try:
             root = SafeET.parse(file).getroot()
@@ -54,7 +67,13 @@ def parse_xml_files(xml_files: list[Path]) -> list[dict]:
             raise ValueError(f'Invalid XML file {file}: {error}') from error
 
         _visit_xml_node(root, '', file, found)
+        # A true loop repeats under the SAME parent. If two Item elements each
+        # have one Details child, Details isn't itself another nested loop.
+        repeats: set[str] = set()
+        _repeated_siblings(root, f'/{_local(root.tag)}', repeats)
+        repeated_by_file[file] = repeats
 
+    repeated = set().union(*repeated_by_file.values()) if repeated_by_file else set()
     return [
         {
             'path': path,
@@ -63,6 +82,10 @@ def parse_xml_files(xml_files: list[Path]) -> list[dict]:
             'count': info['count'],
             'files': sorted(info['files']),
             'examples': info['examples'],
+            'repeating_ancestors': sorted(
+                ancestor for ancestor in repeated
+                if path.startswith(ancestor + '/')
+            ),
         }
         for (path, kind), info in sorted(found.items())
     ]
