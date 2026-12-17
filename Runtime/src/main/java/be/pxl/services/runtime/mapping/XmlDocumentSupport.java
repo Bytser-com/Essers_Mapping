@@ -71,6 +71,11 @@ public class XmlDocumentSupport {
         if (xmlBytes == null || xmlBytes.length == 0) {
             throw new InvalidXmlException("Interface is empty and cannot be parsed as XML");
         }
+        if (!FileTypeDetector.isXml(xmlBytes)) {
+            String detected = FileTypeDetector.detectType(xmlBytes);
+            throw new InvalidXmlException(
+                    "Interface is geen geldige XML (gedetecteerd bestandstype: " + detected + ")");
+        }
         try {
             DocumentBuilder builder = newDocumentBuilder();
             Document document = builder.parse(new ByteArrayInputStream(xmlBytes));

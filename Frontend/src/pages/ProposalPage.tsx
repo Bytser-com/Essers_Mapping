@@ -301,9 +301,15 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
     setFileError(null);
   }
 
-  // Only .xlsx files can be selected; anything else is refused before it is sent.
-  function chooseFile(file: File | null) {
-    if (file && !isExcelFile(file)) {
+  // Only valid .xlsx files (checked via magic bytes / OOXML header) can be selected.
+  async function chooseFile(file: File | null) {
+    if (!file) {
+      setFileError(null);
+      setSelectedFile(null);
+      return;
+    }
+    const valid = await isExcelFile(file);
+    if (!valid) {
       setSelectedFile(null);
       setFileError(t("errors.excelOnly"));
       return;
@@ -313,13 +319,13 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   }
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    chooseFile(e.target.files?.[0] ?? null);
+    void chooseFile(e.target.files?.[0] ?? null);
     e.target.value = "";
   }
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
-    chooseFile(e.dataTransfer.files[0] ?? null);
+    void chooseFile(e.dataTransfer.files[0] ?? null);
   }
 
   async function handleUpload() {
@@ -678,7 +684,6 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx"
                 className="hidden"
                 onChange={handleFileChange}
               />

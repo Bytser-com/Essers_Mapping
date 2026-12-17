@@ -54,14 +54,22 @@ def convert(storage, filename='proposal.xlsx', content=None, **overrides):
 
 @pytest.mark.parametrize(('filename', 'content', 'detail'), [
     ('data.txt', b'plain text', 'Only Excel files'),
+    ('spoofed.xlsx', b'%PDF-1.4 fake pdf', 'Only Excel files'),
     ('empty.xlsx', b'', 'empty'),
-    ('corrupt.xlsx', b'not a zip or excel', 'Failed to parse Excel workbook'),
+    ('corrupt.xlsx', b'\x50\x4b\x03\x04corrupted zip body', 'Failed to parse Excel workbook'),
 ])
 def test_convert_rejects_unusable_files(storage, filename, content, detail):
     with pytest.raises(HTTPException) as error:
         convert(storage, filename=filename, content=content)
     assert error.value.status_code == 400
     assert detail in error.value.detail
+
+
+def test_convert_accepts_valid_excel_regardless_of_extension(storage, packages_root):
+    result = convert(storage, filename='proposal_no_ext')
+
+    assert result.status == 'success'
+    assert result.mapping_count == 1
 
 
 def test_convert_stores_the_package(storage, packages_root):
