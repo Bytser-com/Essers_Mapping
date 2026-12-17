@@ -72,11 +72,12 @@ const HEADER_TEXT =
   "py-[10px] text-left align-middle font-['Inter',sans-serif] text-[11px] font-bold tracking-[0.66px] text-[#6b6b73]"
 const BODY_CELL = 'py-[13px] align-middle'
 
-function Label({ style, children }: { style: LabelStyle; children: string }) {
+function Label({ style, inTransit = false, children }: { style: LabelStyle; inTransit?: boolean; children: string }) {
   return (
     <span
-      className={`inline-flex items-center rounded-full px-[9px] py-[3px] leading-[normal] font-['Inter',sans-serif] text-[12px] font-medium whitespace-nowrap ${LABEL_STYLES[style]}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-[9px] py-[3px] leading-[normal] font-['Inter',sans-serif] text-[12px] font-medium whitespace-nowrap ${LABEL_STYLES[style]} ${inTransit ? 'status-in-transit' : ''}`}
     >
+      {inTransit && <span aria-hidden="true" className="status-dot-live" />}
       {children}
     </span>
   )
@@ -85,7 +86,11 @@ function Label({ style, children }: { style: LabelStyle; children: string }) {
 function AiStatusCell({ status }: { status: AiStatus | null }) {
   const { t } = useTranslation()
   if (!status) return <span className="text-[13px] text-[#6b6b73]">—</span>
-  return <Label style={AI_STATUS_LABEL_STYLE[status]}>{t(`statuses.ai.${status}`)}</Label>
+  return (
+    <Label style={AI_STATUS_LABEL_STYLE[status]} inTransit={status === 'RUNNING'}>
+      {t(`statuses.ai.${status}`)}
+    </Label>
+  )
 }
 
 // Figma "Knop": Secundair when enabled, Uitgeschakeld when disabled.
@@ -152,7 +157,9 @@ function ProposalTable({ proposals, onRetry, retryingIds }: Readonly<ProposalTab
                 {formatUploadedAt(proposal.uploaded_at)}
               </td>
               <td className={`${STATUS_CELL} ${BODY_CELL}`}>
-                <Label style={getStatusStyle(proposal.status)}>{getStatusLabel(proposal.status, t)}</Label>
+                <Label style={getStatusStyle(proposal.status)}>
+                  {getStatusLabel(proposal.status, t)}
+                </Label>
               </td>
               <td className={`${AI_CELL} ${BODY_CELL}`}>
                 <AiStatusCell status={proposal.ai_status} />

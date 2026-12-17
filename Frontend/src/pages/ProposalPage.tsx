@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { buildApprovalMessage, useProposalStore } from "../stores/proposalStore";
+import { buildApprovalKey, useProposalStore } from "../stores/proposalStore";
 import iconUpload from "../assets/home/icon-upload.svg";
 import iconError from "../assets/home/icon-error.svg";
 import iconSuccess from "../assets/home/icon-success.svg";
 import ApproveProposalDialog from "../components/ApproveProposalDialog";
+import TruckLoader from "../components/TruckLoader";
 import { useTranslation } from "../i18n";
 import AiRejectionNotice from "../components/AiRejectionNotice";
 import { POLL_INTERVAL_MS } from "../services/proposalOverviewService";
@@ -92,16 +93,24 @@ function getApproveDisabledReason(
 function useApproveDialog(
   company: string | undefined,
   version: number | undefined,
+  proposalType: string | null | undefined,
   onApprove?: () => void,
-  onComplete?: (success: boolean, override: boolean) => void,
+  onSubmitted?: () => void,
 ) {
   const approveProposal = useProposalStore((state) => state.approveProposal);
+  const approvingKeys = useProposalStore((state) => state.approvingKeys);
   const [isOpen, setIsOpen] = useState(false);
-  const [isApproving, setIsApproving] = useState(false);
   // True when the analyst approves despite the AI rejection (story IT2627T06-318)
   const [isOverride, setIsOverride] = useState(false);
 
+  const isApproving = Boolean(
+    company &&
+      version !== undefined &&
+      approvingKeys.includes(buildApprovalKey(company, `v${version}`, proposalType ?? "")),
+  );
+
   function open(override = false) {
+    if (isApproving) return;
     if (onApprove) {
       onApprove();
       return;
@@ -110,14 +119,14 @@ function useApproveDialog(
     setIsOpen(true);
   }
 
-  async function confirm(description: string) {
-    if (!company || version === undefined) return;
-    setIsApproving(true);
-    const success = await approveProposal(company, `v${version}`, description, isOverride);
-    setIsApproving(false);
+  function confirm(description: string) {
+    if (!company || version === undefined || isApproving) return;
     setIsOpen(false);
-    if (onComplete) {
-      onComplete(success, isOverride);
+    // Run the AI review/conversion in the background and redirect immediately;
+    // ApprovalToast notifies the analyst when the AI accepts or rejects.
+    void approveProposal(company, `v${version}`, description, isOverride);
+    if (onSubmitted) {
+      onSubmitted();
     }
   }
 
@@ -174,14 +183,10 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const approveDialog = useApproveDialog(
     company,
     proposal?.versie,
+    proposal?.proposalType,
     onApprove,
-    (success, override) => {
-      const approvalMessage = buildApprovalMessage(
-        success,
-        override,
-        success ? null : useProposalStore.getState().actionError,
-      );
-      void navigate("/", { state: { approvalMessage } });
+    () => {
+      void navigate("/");
     }
   );
   const actionError = useProposalStore((state) => state.actionError);
@@ -296,9 +301,15 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
     setFileError(null);
   }
 
-  // Only .xlsx files can be selected; anything else is refused before it is sent.
-  function chooseFile(file: File | null) {
-    if (file && !isExcelFile(file)) {
+  // Only valid .xlsx files (checked via magic bytes / OOXML header) can be selected.
+  async function chooseFile(file: File | null) {
+    if (!file) {
+      setFileError(null);
+      setSelectedFile(null);
+      return;
+    }
+    const valid = await isExcelFile(file);
+    if (!valid) {
       setSelectedFile(null);
       setFileError(t("errors.excelOnly"));
       return;
@@ -308,13 +319,13 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   }
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    chooseFile(e.target.files?.[0] ?? null);
+    void chooseFile(e.target.files?.[0] ?? null);
     e.target.value = "";
   }
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
-    chooseFile(e.dataTransfer.files[0] ?? null);
+    void chooseFile(e.dataTransfer.files[0] ?? null);
   }
 
   async function handleUpload() {
@@ -325,7 +336,13 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
     closeUploadDialog();
   }
 
-  if (loading) return <p className="px-8 py-7 text-grey">{t("proposalPage.loading")}</p>;
+  if (loading) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center px-8 py-7">
+        <TruckLoader size="sm" label={t("proposalPage.loading")} />
+      </div>
+    );
+  }
   if (error) {
     return (
       <main className="flex flex-1 flex-col gap-5 min-h-screen px-8 py-7 bg-background">
@@ -420,8 +437,11 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
               type="button"
               className={`btn btn--primary ${isContentRejected ? "rounded-r-none" : ""}`}
               onClick={() => approveDialog.open()}
-              disabled={approveDisabledReason !== undefined}
-              title={approveDisabledReason}
+              disabled={approveDisabledReason !== undefined || approveDialog.isApproving}
+              title={
+                approveDisabledReason ??
+                (approveDialog.isApproving ? t("approvalMessages.inProgressTitle") : undefined)
+              }
             >
               {t("proposalPage.approve")}
             </button>
@@ -434,6 +454,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
                   aria-expanded={isApproveMenuOpen}
                   aria-haspopup="menu"
                   aria-controls="approve-menu"
+                  disabled={approveDialog.isApproving}
                   onClick={() => setIsApproveMenuOpen((prev) => !prev)}
                 >
                   ▾
@@ -631,11 +652,11 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
         />
       )}
       {showUploadDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
+        <div className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
           <dialog
             open
             aria-labelledby="upload-dialog-title"
-            className="static flex flex-col gap-4 w-140 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white"
+            className="dialog-panel-enter static flex flex-col gap-4 w-140 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white"
           >
             <h2 id="upload-dialog-title" className="m-0 font-title text-xl font-bold">
               {t("proposalPage.uploadDialogTitle")}
@@ -663,7 +684,6 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx"
                 className="hidden"
                 onChange={handleFileChange}
               />
@@ -687,11 +707,11 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
       )}
 
       {showDeleteDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
+        <div className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
           <dialog
             open
             aria-labelledby="delete-dialog-title"
-            className="static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-[#fef2f2] border border-red/30 shadow-lg"
+            className="dialog-panel-enter static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-[#fef2f2] border border-red/30 shadow-lg"
           >
             <h2 id="delete-dialog-title" className="m-0 font-title text-xl font-bold text-red">
               {t("proposalPage.deleteDialogTitle")}

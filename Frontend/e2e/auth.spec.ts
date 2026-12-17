@@ -41,7 +41,7 @@ test.describe('E2E - Keycloak OIDC Login, RBAC, Session Expiry & Logout (story 3
     })
 
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Proposals' })).toBeVisible()
 
     const userButton = page.getByRole('button', { name: /Sofie Peeters/i })
     await expect(userButton).toContainText('Sofie Peeters')

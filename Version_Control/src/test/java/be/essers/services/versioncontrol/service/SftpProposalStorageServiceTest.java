@@ -417,9 +417,14 @@ class SftpProposalStorageServiceTest {
         SftpClient.DirEntry excel = createEntry("test.xls", false);
         when(template.list("/Proposals/VanRoey/V3")).thenReturn(new SftpClient.DirEntry[]{excel});
 
+        byte[] xlsBytes = new byte[]{
+                (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0,
+                (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1,
+                0x00, 0x00
+        };
         doAnswer(invocation -> {
             InputStreamCallback callback = invocation.getArgument(1);
-            try (InputStream in = new ByteArrayInputStream("XLS_CONTENT".getBytes(StandardCharsets.UTF_8))) {
+            try (InputStream in = new ByteArrayInputStream(xlsBytes)) {
                 callback.doWithInputStream(in);
             }
             return true;
@@ -473,6 +478,13 @@ class SftpProposalStorageServiceTest {
 
         SftpClient.DirEntry txtFile = createEntry("notes.txt", false);
         when(template.list("/Proposals/VanRoey/v1")).thenReturn(new SftpClient.DirEntry[]{txtFile});
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream("plain text notes".getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq("/Proposals/VanRoey/v1/notes.txt"), any(InputStreamCallback.class));
 
         assertThrows(EntityNotFoundException.class, () -> service.getProposalFile("VanRoey", "v1"));
     }
@@ -839,6 +851,13 @@ class SftpProposalStorageServiceTest {
 
         SftpClient.DirEntry textEntry = createEntry("notes.txt", false);
         when(template.list("/Proposals/VanRoey/v1")).thenReturn(new SftpClient.DirEntry[]{textEntry});
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream("plain text notes".getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq("/Proposals/VanRoey/v1/notes.txt"), any(InputStreamCallback.class));
 
         assertThrows(EntityNotFoundException.class,
                 () -> service.getProposalFileData("VanRoey", "v1"));
@@ -1271,9 +1290,18 @@ class SftpProposalStorageServiceTest {
             return true;
         }).when(template).get(eq(inboundPath + "/proposal.json"), any(InputStreamCallback.class));
 
+        byte[] validXlsx;
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+            wb.createSheet("Mapping");
+            wb.write(baos);
+            validXlsx = baos.toByteArray();
+        } catch (java.io.IOException e) {
+            throw new RuntimeException(e);
+        }
         doAnswer(invocation -> {
             InputStreamCallback callback = invocation.getArgument(1);
-            try (InputStream in = new ByteArrayInputStream("EXCEL_BYTES".getBytes(StandardCharsets.UTF_8))) {
+            try (InputStream in = new ByteArrayInputStream(validXlsx)) {
                 callback.doWithInputStream(in);
             }
             return true;

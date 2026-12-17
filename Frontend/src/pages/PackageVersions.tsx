@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import iconSearch from '../assets/version-control/icon-search.svg'
 import ActivationHistoryDialog from '../components/ActivationHistoryDialog'
+import TruckLoader from '../components/TruckLoader'
 import { type PackageVersion } from '../services/mappingPackageOverviewService'
 import { formatUploadedAt } from '../services/proposalOverviewService'
 import { filterBySearchQuery } from '../services/searchFilter'
@@ -128,8 +129,8 @@ export default function PackageVersions() {
       </div>
 
       {loading && (
-        <div className="rounded-medium border border-line-grey bg-white px-4 py-6 text-[13px] text-grey">
-          {t('packageVersions.loading')}
+        <div className="rounded-medium border border-line-grey bg-white px-4 py-6">
+          <TruckLoader size="sm" label={t('packageVersions.loading')} />
         </div>
       )}
 

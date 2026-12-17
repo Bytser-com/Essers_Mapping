@@ -14,6 +14,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
 from scripts.errors import MappingConversionError, StorageError
+from scripts.file_type import has_excel_magic, is_excel_bytes
 from scripts.models import MappingPackage, SavePackageResponse
 from services.excel_converter import parse_mapping_excel
 from services.metrics import metrics
@@ -90,14 +91,18 @@ def _require(value: str, message: str) -> None:
 
 
 def _parse_upload(filename: str | None, content: bytes) -> MappingPackage:
-    """Check the uploaded file and parse it; raises HTTPException 400 when it cannot be used."""
-    if not (filename or '').lower().endswith(ALLOWED_EXTENSIONS):
-        metrics.record_conversion('invalid')
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail='Invalid file format. Only Excel files (.xlsx, .xls) are accepted.')
+    """Check the uploaded file via magic bytes and parse it; raises HTTPException 400 when unusable."""
     if not content:
         metrics.record_conversion('invalid')
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Uploaded file is empty.')
+    if not has_excel_magic(content):
+        metrics.record_conversion('invalid')
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail='Invalid file format. Only Excel files (.xlsx, .xls) are accepted.')
+    if not is_excel_bytes(content):
+        metrics.record_conversion('invalid')
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail='Failed to parse Excel workbook: invalid or corrupted .xlsx file')
     try:
         return parse_mapping_excel(content)
     except MappingConversionError as error:

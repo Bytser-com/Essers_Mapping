@@ -225,3 +225,280 @@ main .bg-\[\#ffcecb\] {
 main .bg-\[\#abf2bc\] {
   background-color: light-dark(#abf2bc, #1b4328);
 }
+
+/* ==========================================================================
+   H.Essers Animations (compositor-only, prefers-reduced-motion aware)
+   ========================================================================== */
+
+@keyframes truck-wheel-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes truck-chassis-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+
+@keyframes truck-road-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes login-rig-drive-in {
+  0% {
+    transform: translateX(-110vw);
+  }
+  56% {
+    transform: translateX(1.2vw);
+  }
+  65% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes login-cab-depart {
+  0%,
+  66% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(420px);
+    opacity: 0;
+  }
+}
+
+@keyframes login-trailer-expand {
+  0%,
+  66% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+@keyframes login-stage-fade {
+  0%,
+  72% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes login-app-reveal {
+  0%,
+  68% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes upload-chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dialog-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dialog-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes banner-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes status-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.78);
+  }
+}
+
+@keyframes status-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(200%);
+  }
+}
+
+@layer components {
+  /* Truck loader motion — opt-in when user has not requested reduced motion */
+  .truck-wheel {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: truck-wheel-spin 0.65s linear infinite;
+    }
+  }
+
+  .truck-chassis {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: truck-chassis-bounce 0.55s ease-in-out infinite;
+    }
+  }
+
+  .truck-road-track {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: truck-road-scroll 0.9s linear infinite;
+    }
+  }
+
+  /* Post-login unified H.Essers semi-truck carrying the webpage */
+  .login-truck-tractor {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: login-rig-drive-in 2.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+      will-change: transform;
+    }
+  }
+
+  .login-cab-group {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: login-cab-depart 2.4s cubic-bezier(0.4, 0, 0.2, 1) both;
+    }
+  }
+
+  .login-trailer-group {
+    transform-box: fill-box;
+    transform-origin: center;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: login-trailer-expand 2.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+  }
+
+  .login-stage-overlay {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: login-stage-fade 2.4s ease-out both;
+    }
+  }
+
+  .login-app-reveal {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: login-app-reveal 2.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+  }
+
+  /* XML upload file chip entry */
+  .upload-chip-enter {
+    animation: dialog-backdrop-in 100ms ease-out both;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: upload-chip-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+  }
+
+  /* Subtle dialog entrance */
+  .dialog-backdrop-enter {
+    animation: dialog-backdrop-in 150ms ease-out both;
+    @media (prefers-reduced-motion: reduce) {
+      animation-duration: 80ms;
+    }
+  }
+
+  .dialog-panel-enter {
+    animation: dialog-backdrop-in 100ms ease-out both;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: dialog-panel-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+  }
+
+  /* Subtle status banner entrance */
+  .banner-enter {
+    animation: dialog-backdrop-in 100ms ease-out both;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: banner-slide-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+  }
+
+  /* Calm "in transit" indicator for active AI statuses */
+  .status-in-transit {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .status-in-transit::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      110deg,
+      transparent 20%,
+      rgb(255 255 255 / 0.28) 50%,
+      transparent 80%
+    );
+    transform: translateX(-100%);
+    @media (prefers-reduced-motion: no-preference) {
+      animation: status-shimmer 2.4s ease-in-out infinite;
+    }
+  }
+
+  .status-dot-live {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background-color: currentColor;
+    flex-shrink: 0;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: status-dot-pulse 1.8s ease-in-out infinite;
+    }
+  }
+}

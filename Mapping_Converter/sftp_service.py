@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from models import MappingPackage, PackageMeta
+from scripts.file_type import has_excel_magic, is_excel_bytes, is_excel_file
 
 logger = logging.getLogger(__name__)
 DEFAULT_PACKAGES_DIR = "/Packages"
@@ -388,11 +389,14 @@ def download_proposal_excel_from_sftp(
                         logger.info("Found proposal Excel locally via metadata: %s", preferred_file)
                         return preferred_file.read_bytes(), str(preferred_file)
 
-                    # Scan for .xlsx / .xls files
+                    # Scan for Excel files by magic bytes / header (not filename extension)
                     excels = [
                         f
-                        for f in search_dir.iterdir()
-                        if f.is_file() and f.suffix.lower() in (".xlsx", ".xls") and not f.name.startswith(".")
+                        for f in sorted(search_dir.iterdir())
+                        if f.is_file()
+                        and not f.name.startswith(".")
+                        and f.name.lower() not in ("metadata.json", "proposal.json")
+                        and is_excel_file(f)
                     ]
                     if excels:
                         # Prefer ones starting with mproposal
@@ -488,6 +492,7 @@ def download_proposal_excel_from_sftp(
         target_dirs.append(version_path)
 
         chosen_file_path = None
+        chosen_contents = None
         for target_dir in target_dirs:
             try:
                 target_entries = sftp.listdir(target_dir)
@@ -515,11 +520,28 @@ def download_proposal_excel_from_sftp(
             if chosen_file_path:
                 break
 
-            excel_files = [f for f in target_entries if f.lower().endswith((".xlsx", ".xls")) and not f.startswith(".")]
-            if excel_files:
-                mprop = [f for f in excel_files if f.lower().startswith("mproposal")]
-                chosen_name = mprop[0] if mprop else excel_files[0]
-                chosen_file_path = posixpath.join(target_dir, chosen_name)
+            candidate_files = [
+                f
+                for f in target_entries
+                if not f.startswith(".") and f.lower() not in ("metadata.json", "proposal.json")
+            ]
+            # Prefer names starting with mproposal when checking magic bytes
+            candidate_files.sort(key=lambda name: (0 if name.lower().startswith("mproposal") else 1, name.lower()))
+            for cand_name in candidate_files:
+                cand_path = posixpath.join(target_dir, cand_name)
+                try:
+                    with sftp.open(cand_path, "rb") as rf:
+                        prefix = rf.read(8)
+                        if not has_excel_magic(prefix):
+                            continue
+                        cand_bytes = prefix + rf.read()
+                    if is_excel_bytes(cand_bytes):
+                        chosen_file_path = cand_path
+                        chosen_contents = cand_bytes
+                        break
+                except Exception:
+                    continue
+            if chosen_file_path:
                 break
 
         if not chosen_file_path:
@@ -528,8 +550,11 @@ def download_proposal_excel_from_sftp(
                 f"version '{version}', type '{proposal_type}' at {version_path} on SFTP."
             )
 
-        with sftp.open(chosen_file_path, "rb") as rf:
-            contents = rf.read()
+        if chosen_contents is not None:
+            contents = chosen_contents
+        else:
+            with sftp.open(chosen_file_path, "rb") as rf:
+                contents = rf.read()
 
         logger.info(
             "Successfully retrieved proposal Excel from SFTP %s:%s at %s (%d bytes)",

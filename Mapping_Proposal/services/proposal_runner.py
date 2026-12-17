@@ -28,6 +28,7 @@ from pathlib import Path
 
 from scripts.config import SOURCE_DIR
 from scripts.errors import AIProviderError, InputDataError, UploadTakenOver
+from scripts.file_type import find_xml_files
 from scripts.models import MappingResult, MappingSettings
 
 from .metrics import metrics
@@ -103,7 +104,7 @@ def generate_proposal(
     run = run or _default_run()
     started = time.monotonic()
     try:
-        if not any(Path(source_dir).glob('*.xml')):
+        if not find_xml_files(Path(source_dir)):
             raise InputDataError(f'No customer XML files in {source_dir}.')
         result = run(replace(settings, source_dir=Path(source_dir), proposal_type=ref.proposal_type))
         still_owner = getattr(settings, 'still_owner', None)
@@ -147,7 +148,7 @@ def run_for_customer(
     ``store`` and ``run`` can be replaced in tests, so no real Gemini call or SFTP share is needed.
     """
     store = store or ProposalStore(proposal_storage())
-    if not any(Path(source_dir).glob('*.xml')):
+    if not find_xml_files(Path(source_dir)):
         raise InputDataError(f'No customer XML files in {source_dir}.')  # no row for an empty upload
     ref = start_proposal(customer, store, proposal_type=proposal_type)
     return ref, generate_proposal(ref, settings, source_dir, store, run)
