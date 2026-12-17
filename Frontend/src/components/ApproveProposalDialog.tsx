@@ -73,7 +73,7 @@ export default function ApproveProposalDialog({
             rows={3}
             disabled={isSubmitting}
             autoFocus
-            className="px-3.5 py-2.5 border border-line-grey rounded-small text-sm outline-none resize-none focus:border-anthracite"
+            className="px-3.5 py-2.5 border border-line-grey rounded-small bg-surface text-sm text-anthracite outline-none resize-none focus:border-anthracite"
           />
           <div className="flex justify-end text-[11px]">
             <span className="text-grey tabular-nums">

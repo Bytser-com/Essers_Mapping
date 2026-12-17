@@ -19,7 +19,7 @@ export default function DeleteProposalDialog({ confirmName, isDeleting, onCancel
       <dialog
         open
         aria-labelledby="delete-dialog-title"
-        className="dialog-panel-enter static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-[#fef2f2] border border-red/30 shadow-lg"
+        className="dialog-panel-enter static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-red-light border border-red/30 shadow-lg"
       >
         <h2 id="delete-dialog-title" className="m-0 font-title text-xl font-bold text-red">
           {t('proposalPage.deleteDialogTitle')}
@@ -39,7 +39,7 @@ export default function DeleteProposalDialog({ confirmName, isDeleting, onCancel
             value={typedName}
             onChange={(e) => setTypedName(e.target.value)}
             placeholder={confirmName}
-            className="px-3.5 py-2.5 border border-line-grey rounded-small text-sm outline-none focus:border-anthracite"
+            className="px-3.5 py-2.5 border border-line-grey rounded-small bg-surface text-sm text-anthracite outline-none focus:border-anthracite"
             disabled={isDeleting}
             autoFocus
           />

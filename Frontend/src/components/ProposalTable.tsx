@@ -181,7 +181,7 @@ function ProposalTable({ proposals, onRetry, retryingIds }: Readonly<ProposalTab
                     <>
                       <button
                         type="button"
-                        className="btn btn--primary rounded-l-none border-l border-white/30 px-2"
+                        className="btn btn--primary rounded-l-none border-l border-(--color-on-primary)/30 px-2"
                         popoverTarget={retryMenuId}
                         disabled={retryingIds?.has(proposal.id) ?? false}
                         aria-label={t('proposalOverview.retryMenuAria')}

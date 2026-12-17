@@ -156,7 +156,7 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
         <div className="flex items-center justify-between gap-3 border-t border-line-grey pt-4">
           <button
             type="button"
-            className="btn border-[#a50000]/30 text-[#a50000] hover:bg-[#a50000]/10"
+            className="btn border-red/30 text-red hover:bg-red/10"
             onClick={() => {
               // Close first, so the dialog is gone while the browser goes to Keycloak
               onClose()

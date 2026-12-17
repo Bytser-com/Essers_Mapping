@@ -10,7 +10,7 @@ export default function AccessDeniedPage() {
 
   const title = (
     <div className="flex items-center gap-3">
-      <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#a50000]/10 font-title text-sm font-bold text-[#a50000]">
+      <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-red/10 font-title text-sm font-bold text-red">
         403
       </span>
       <h1 className="m-0 font-title text-xl font-bold text-anthracite">{t('auth.accessDeniedTitle')}</h1>
