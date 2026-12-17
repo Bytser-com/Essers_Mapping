@@ -53,6 +53,8 @@ final class SingleFlightTtlCache<K, V> {
         return loadWithSingleFlight(key, loader);
     }
 
+    // Coalesces concurrent cache misses for the same key onto one CompletableFuture so a burst of
+    // worker threads triggers only a single SFTP lookup ("single-flight").
     private V loadWithSingleFlight(K key, Supplier<V> loader) {
         CompletableFuture<V> ownFuture = new CompletableFuture<>();
         CompletableFuture<V> existing = inFlight.putIfAbsent(key, ownFuture);
@@ -71,6 +73,7 @@ final class SingleFlightTtlCache<K, V> {
             completed = true;
             throw ex;
         } finally {
+            // Also complete exceptionally on Error/interruption so waiting callers never hang forever.
             if (!completed) {
                 ownFuture.completeExceptionally(interruptedExceptionFactory.apply(key));
             }
@@ -90,6 +93,8 @@ final class SingleFlightTtlCache<K, V> {
         }
     }
 
+    // Keeps the cache bounded: first purge expired entries, then evict the oldest 25% by LRU
+    // access sequence to avoid running an eviction pass on every single insert.
     private void store(K key, V value) {
         Instant now = clock.instant();
         if (entries.size() >= maxEntries && !entries.containsKey(key)) {
