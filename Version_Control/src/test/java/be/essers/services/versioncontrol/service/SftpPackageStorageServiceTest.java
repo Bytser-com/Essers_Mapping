@@ -696,8 +696,9 @@ class SftpPackageStorageServiceTest {
     void setActivePackage_invalidParameters_throwIllegalArgument() {
         assertThrows(IllegalArgumentException.class, () -> service.setActivePackage(null, "inbound", "v1", "u"));
         assertThrows(IllegalArgumentException.class, () -> service.setActivePackage(" ", "inbound", "v1", "u"));
+        String tooLongCompany = "a".repeat(21);
         assertThrows(IllegalArgumentException.class,
-                () -> service.setActivePackage("a".repeat(21), "inbound", "v1", "u"));
+                () -> service.setActivePackage(tooLongCompany, "inbound", "v1", "u"));
         assertThrows(IllegalArgumentException.class, () -> service.setActivePackage("Nouryon", " ", "v1", "u"));
         assertThrows(IllegalArgumentException.class, () -> service.setActivePackage("Nouryon", "inbound", null, "u"));
         assertThrows(IllegalArgumentException.class, () -> service.setActivePackage("../etc", "inbound", "v1", "u"));

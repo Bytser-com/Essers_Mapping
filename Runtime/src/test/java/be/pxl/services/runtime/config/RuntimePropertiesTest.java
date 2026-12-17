@@ -1,6 +1,8 @@
 package be.pxl.services.runtime.config;
 
 import java.time.Clock;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 
 import org.apache.sshd.sftp.client.SftpClient;
@@ -25,7 +27,7 @@ class RuntimePropertiesTest {
     @DisplayName("RuntimeSftpProperties applies safe defaults when values are blank or out of range")
     void sftpPropertiesApplyDefaults() {
         RuntimeSftpProperties props = new RuntimeSftpProperties(
-                " ", 70_000, "", null, null, null, null, "", false, -5, 0, -1
+                " ", 70_000, "", null, null, null, null, "", false, -5, 0, -1, false, null
         );
 
         assertEquals(RuntimeSftpProperties.DEFAULT_HOST, props.host());
@@ -37,6 +39,32 @@ class RuntimePropertiesTest {
         assertEquals(RuntimeSftpProperties.DEFAULT_SESSION_WAIT_TIMEOUT_MS, props.sessionWaitTimeoutMs());
         assertEquals(RuntimeSftpProperties.DEFAULT_CONNECT_TIMEOUT_MS, props.connectTimeoutMs());
         assertEquals(RuntimeSftpProperties.DEFAULT_MAX_FILE_SIZE_BYTES, props.maxFileSizeBytes());
+        assertEquals(RuntimeSftpProperties.DEFAULT_ALLOWED_EXTENSIONS, props.allowedExtensions());
+    }
+
+    @Test
+    @DisplayName("RuntimeSftpProperties normalizes configured allowedExtensions and rejects reserved or unsafe entries")
+    void sftpPropertiesNormalizeAllowedExtensions() {
+        RuntimeSftpProperties configured = new RuntimeSftpProperties(
+                "sftp-runtime", 22, "runtimeuser", "", null, null, null, "/", false,
+                5_000L, 4_000, 10_000L, false,
+                Arrays.asList("XML", " .edi ", ".PDF", ".xml", ".tmp", ".part", ".processing", "../bad", ".", " ", null)
+        );
+        assertEquals(List.of(".xml", ".edi", ".pdf"), configured.allowedExtensions());
+
+        RuntimeSftpProperties wildcard = new RuntimeSftpProperties(
+                "sftp-runtime", 22, "runtimeuser", "", null, null, null, "/", false,
+                5_000L, 4_000, 10_000L, false,
+                List.of(".xml", "*")
+        );
+        assertEquals(List.of(), wildcard.allowedExtensions());
+
+        RuntimeSftpProperties allInvalid = new RuntimeSftpProperties(
+                "sftp-runtime", 22, "runtimeuser", "", null, null, null, "/", false,
+                5_000L, 4_000, 10_000L, false,
+                List.of(".tmp", ".part", ".processing", " ")
+        );
+        assertEquals(RuntimeSftpProperties.DEFAULT_ALLOWED_EXTENSIONS, allInvalid.allowedExtensions());
     }
 
     @Test
@@ -45,7 +73,7 @@ class RuntimePropertiesTest {
         RuntimeSftpProperties props = new RuntimeSftpProperties(
                 "sftp-runtime", 22, "runtimeuser", "super-secret-value",
                 "classpath:key.pem", "key-passphrase-value", "classpath:known_hosts",
-                "/", false, 5_000L, 4_000, 10_000L
+                "/", false, 5_000L, 4_000, 10_000L, false, List.of(".xml", ".edi")
         );
 
         String rendered = props.toString();
@@ -83,7 +111,10 @@ class RuntimePropertiesTest {
     void pollerPropertiesSanitizeAndCapInstanceId() {
         String longId = "runtime-pod-1/bad!chars-" + "a".repeat(80);
         RuntimePollerProperties props = new RuntimePollerProperties(
-                false, 2_000L, 500L, 1_000L, 8, 120_000L, 30_000L, 15, longId
+                false, 2_000L, 500L, 1_000L, 8, 120_000L, 30_000L, 15, longId,
+                RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES,
+                RuntimePollerProperties.DEFAULT_CLAIM_SHUFFLE_WINDOW,
+                RuntimePollerProperties.DEFAULT_CANDIDATE_BUFFER_TTL_MS
         );
 
         assertFalse(props.enabled());
@@ -104,10 +135,13 @@ class RuntimePropertiesTest {
         RuntimeSftpProperties sftpProps = new RuntimeSftpProperties(
                 "sftp-runtime", 22, "runtimeuser", "dummy-pw",
                 "classpath:application.properties", "", "classpath:application.properties",
-                "/", false, 5_000L, 8_000, 1_048_576L
+                "/", false, 5_000L, 8_000, 1_048_576L, false, List.of(".xml")
         );
         RuntimePollerProperties pollerProps = new RuntimePollerProperties(
-                true, 5_000L, 1_500L, 3_000L, 6, 300_000L, 60_000L, 20, "pod-a"
+                true, 5_000L, 1_500L, 3_000L, 6, 300_000L, 60_000L, 20, "pod-a",
+                RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES,
+                RuntimePollerProperties.DEFAULT_CLAIM_SHUFFLE_WINDOW,
+                RuntimePollerProperties.DEFAULT_CANDIDATE_BUFFER_TTL_MS
         );
 
         DefaultSftpSessionFactory delegate =

@@ -1,5 +1,10 @@
 package be.pxl.services.runtime.config;
 
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -25,104 +30,79 @@ public record RuntimeSftpProperties(
         int connectTimeoutMs,
         long maxFileSizeBytes,
         boolean partitionProcessedByDate,
-        ProcessedMode processedMode
+        List<String> allowedExtensions
 ) {
-    /**
-     * Strategy for handling claimed XML interfaces in {@code processing/} after successful processing.
-     */
-    public enum ProcessedMode {
-        /** Move into flat {@code processed/<filename>}. */
-        FLAT,
-        /** Move into UTC date-partitioned {@code processed/YYYY-MM-DD/<filename>}. */
-        DATE_PARTITIONED,
-        /** Delete immediately from {@code processing/} after confirmed processing (ideal for 1M+ files/day). */
-        DELETE
-    }
-
     private static final Logger LOGGER = LoggerFactory.getLogger(RuntimeSftpProperties.class);
+    private static final String PREFIX = "sftp.runtime";
 
     public static final String DEFAULT_HOST = "localhost";
     public static final int DEFAULT_PORT = 2223;
-    public static final int MAX_PORT = 65_535;
     public static final String DEFAULT_USER = "runtimeuser";
     public static final String DEFAULT_REMOTE_DIR = "/";
     public static final long DEFAULT_SESSION_WAIT_TIMEOUT_MS = 10_000L;
     public static final int DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
     public static final long DEFAULT_MAX_FILE_SIZE_BYTES = 26_214_400L; // 25 MiB
+    public static final List<String> DEFAULT_ALLOWED_EXTENSIONS = List.of();
+    private static final Set<String> RESERVED_INTERNAL_EXTENSIONS =
+            Set.of(".processing", ".tmp", ".part", ".converted.tmp");
 
     @ConstructorBinding
     public RuntimeSftpProperties {
-        host = defaultIfBlank(host, DEFAULT_HOST);
-        port = validatePort(port);
-        user = defaultIfBlank(user, DEFAULT_USER);
+        host = PropertyValidation.defaultIfBlank(host, DEFAULT_HOST);
+        port = PropertyValidation.validPortOrDefault(LOGGER, PREFIX, port, DEFAULT_PORT);
+        user = PropertyValidation.defaultIfBlank(user, DEFAULT_USER);
         password = password == null ? "" : password;
-        remoteDir = defaultIfBlank(remoteDir, DEFAULT_REMOTE_DIR);
-        sessionWaitTimeoutMs = positiveLongOrDefault(
-                "session-wait-timeout-ms", sessionWaitTimeoutMs, DEFAULT_SESSION_WAIT_TIMEOUT_MS);
-        connectTimeoutMs = positiveIntOrDefault(
-                "connect-timeout-ms", connectTimeoutMs, DEFAULT_CONNECT_TIMEOUT_MS);
-        maxFileSizeBytes = positiveLongOrDefault(
-                "max-file-size-bytes", maxFileSizeBytes, DEFAULT_MAX_FILE_SIZE_BYTES);
-        processedMode = resolveProcessedMode(processedMode, partitionProcessedByDate);
+        remoteDir = PropertyValidation.defaultIfBlank(remoteDir, DEFAULT_REMOTE_DIR);
+        sessionWaitTimeoutMs = PropertyValidation.positiveLongOrDefault(
+                LOGGER, PREFIX, "session-wait-timeout-ms", sessionWaitTimeoutMs, DEFAULT_SESSION_WAIT_TIMEOUT_MS);
+        connectTimeoutMs = PropertyValidation.positiveIntOrDefault(
+                LOGGER, PREFIX, "connect-timeout-ms", connectTimeoutMs, DEFAULT_CONNECT_TIMEOUT_MS);
+        maxFileSizeBytes = PropertyValidation.positiveLongOrDefault(
+                LOGGER, PREFIX, "max-file-size-bytes", maxFileSizeBytes, DEFAULT_MAX_FILE_SIZE_BYTES);
+        allowedExtensions = normalizeAllowedExtensions(allowedExtensions);
     }
 
-    private static String defaultIfBlank(String value, String fallback) {
-        return (value == null || value.isBlank()) ? fallback : value;
-    }
-
-    private static int validatePort(int port) {
-        if (port <= 0 || port > MAX_PORT) {
-            LOGGER.warn("Invalid sftp.runtime.port={} (expected 1..{}); falling back to {}",
-                    port, MAX_PORT, DEFAULT_PORT);
-            return DEFAULT_PORT;
+    private static List<String> normalizeAllowedExtensions(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return DEFAULT_ALLOWED_EXTENSIONS;
         }
-        return port;
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String entry : raw) {
+            if (entry != null && "*".equals(entry.trim())) {
+                return DEFAULT_ALLOWED_EXTENSIONS;
+            }
+            String candidate = sanitizeExtension(entry);
+            if (candidate != null) {
+                normalized.add(candidate);
+            }
+        }
+        return normalized.isEmpty() ? DEFAULT_ALLOWED_EXTENSIONS : List.copyOf(normalized);
     }
 
-    private static long positiveLongOrDefault(String propertyName, long value, long fallback) {
-        if (value <= 0) {
-            LOGGER.warn("Invalid sftp.runtime.{}={}; falling back to {}", propertyName, value, fallback);
-            return fallback;
+    private static String sanitizeExtension(String entry) {
+        if (entry == null) {
+            return null;
         }
-        return value;
+        String trimmed = entry.trim().toLowerCase(Locale.ROOT);
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String dotted = trimmed.startsWith(".") ? trimmed : "." + trimmed;
+        if (dotted.length() < 2 || RESERVED_INTERNAL_EXTENSIONS.contains(dotted) || hasUnsafeChars(dotted)) {
+            LOGGER.warn("Ignoring invalid entry '{}' in {}.allowed-extensions", entry, PREFIX);
+            return null;
+        }
+        return dotted;
     }
 
-    private static int positiveIntOrDefault(String propertyName, int value, int fallback) {
-        if (value <= 0) {
-            LOGGER.warn("Invalid sftp.runtime.{}={}; falling back to {}", propertyName, value, fallback);
-            return fallback;
+    private static boolean hasUnsafeChars(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '/' || ch == '\\' || Character.isWhitespace(ch) || Character.isISOControl(ch)) {
+                return true;
+            }
         }
-        return value;
-    }
-
-    private static ProcessedMode resolveProcessedMode(ProcessedMode mode, boolean partitionProcessedByDate) {
-        if (mode == null) {
-            return partitionProcessedByDate ? ProcessedMode.DATE_PARTITIONED : ProcessedMode.FLAT;
-        }
-        if (mode == ProcessedMode.FLAT && partitionProcessedByDate) {
-            // Preserve legacy SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true override
-            return ProcessedMode.DATE_PARTITIONED;
-        }
-        return mode;
-    }
-
-    public RuntimeSftpProperties(
-            String host,
-            int port,
-            String user,
-            String password,
-            String privateKey,
-            String privateKeyPassphrase,
-            String knownHosts,
-            String remoteDir,
-            boolean allowUnknownKeys,
-            long sessionWaitTimeoutMs,
-            int connectTimeoutMs,
-            long maxFileSizeBytes
-    ) {
-        this(host, port, user, password, privateKey, privateKeyPassphrase, knownHosts,
-                remoteDir, allowUnknownKeys, sessionWaitTimeoutMs, connectTimeoutMs,
-                maxFileSizeBytes, false, ProcessedMode.FLAT);
+        return false;
     }
 
     @Override
@@ -140,7 +120,7 @@ public record RuntimeSftpProperties(
                 + ", connectTimeoutMs=" + connectTimeoutMs
                 + ", maxFileSizeBytes=" + maxFileSizeBytes
                 + ", partitionProcessedByDate=" + partitionProcessedByDate
-                + ", processedMode=" + processedMode
+                + ", allowedExtensions=" + allowedExtensions
                 + "]";
     }
 }

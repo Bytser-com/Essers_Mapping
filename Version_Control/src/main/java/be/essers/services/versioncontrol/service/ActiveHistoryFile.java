@@ -69,7 +69,7 @@ final class ActiveHistoryFile {
     /**
      * Prepends a new activation entry for {@code packageType} and writes atomically via temp file + rename.
      */
-    void record(String companyPath, String packageType, ActiveHistoryEntry entry) {
+    void appendEntry(String companyPath, String packageType, ActiveHistoryEntry entry) {
         String type = packageType.toLowerCase();
         Map<String, List<ActiveHistoryEntry>> historyByType = readAll(companyPath);
         List<ActiveHistoryEntry> updated = new ArrayList<>();

@@ -18,7 +18,6 @@ import org.springframework.web.context.WebApplicationContext;
 import java.util.List;
 import java.util.Map;
 
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -123,6 +122,6 @@ class SecurityConfigTest {
                                 .authorities(new SimpleGrantedAuthority("ROLE_ANALYST"))))
                 .andExpect(status().isOk());
 
-        verify(packageStorageService).setActivePackage(eq("nouryon"), eq("inbound"), eq("v2"), eq("Robbe K."));
+        verify(packageStorageService).setActivePackage("nouryon", "inbound", "v2", "Robbe K.");
     }
 }

@@ -43,9 +43,4 @@ public class SftpConvertedInterfaceDispatcher implements ConvertedInterfaceDispa
                 convertedInterface.packageVersion(),
                 convertedInterface.convertedXmlLength());
     }
-
-    @Override
-    public boolean handlesProcessedFinalization() {
-        return true;
-    }
 }

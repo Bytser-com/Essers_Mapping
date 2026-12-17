@@ -2,12 +2,6 @@ package be.pxl.services.runtime.poller;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Deque;
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
@@ -28,12 +22,7 @@ import org.springframework.stereotype.Component;
 
 import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.config.RuntimeSftpConfig;
-import be.pxl.services.runtime.domain.ClaimReadResult;
-import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
-import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
-import be.pxl.services.runtime.exception.RuntimeStorageException;
-import be.pxl.services.runtime.exception.SharedStorageException;
 import be.pxl.services.runtime.metrics.RuntimeMetrics;
 import be.pxl.services.runtime.processor.InterfaceProcessor;
 import be.pxl.services.runtime.storage.RuntimeInterfaceStorage;
@@ -58,13 +47,14 @@ public class InterfacePoller implements SmartLifecycle {
     }
 
     private final RuntimeInterfaceStorage storage;
-    private final InterfaceProcessor processor;
     private final RuntimePollerProperties properties;
     private final RuntimeMetrics metrics;
     private final TaskScheduler taskScheduler;
     private final ExecutorService workerExecutor;
     private final Clock clock;
     private final Semaphore workerSlots;
+    private final CandidateBuffer candidateBuffer;
+    private final InterfaceWorker worker;
 
     private final Object lifecycleLock = new Object();
     private final ReentrantLock drainLock = new ReentrantLock();
@@ -78,13 +68,6 @@ public class InterfacePoller implements SmartLifecycle {
     private boolean pollInFlight;
     private boolean wakeupRequested;
     private boolean waitingForWorkerSlot;
-    private volatile Instant lastBacklogScanAt = Instant.EPOCH;
-
-    // Local bounded candidate queue guarded strictly by drainLock to avoid O(N^2) SFTP re-scans.
-    private final Deque<IncomingInterface> pendingCandidates = new ArrayDeque<>();
-    private Instant pendingCandidatesFetchedAt = Instant.EPOCH;
-    private int lastFetchedBatchSize;
-    private int estimatedOverflowBacklog;
 
     @Autowired
     public InterfacePoller(
@@ -97,13 +80,14 @@ public class InterfacePoller implements SmartLifecycle {
             Clock clock
     ) {
         this.storage = storage;
-        this.processor = processor;
         this.properties = properties;
         this.metrics = metrics;
         this.taskScheduler = taskScheduler;
         this.workerExecutor = workerExecutor;
         this.clock = clock;
         this.workerSlots = new Semaphore(properties.workerConcurrency());
+        this.candidateBuffer = new CandidateBuffer(storage, properties, metrics, clock);
+        this.worker = new InterfaceWorker(storage, processor, metrics);
     }
 
     @Override
@@ -206,9 +190,11 @@ public class InterfacePoller implements SmartLifecycle {
         } catch (Exception ex) {
             metrics.recordPollError();
             // The cause says what really failed on SFTP (the message only says which scan failed)
-            LOGGER.warn("event=poll_cycle_failed reason=\"{}\" cause=\"{}\"",
-                    FailureReasons.sanitizeLogValue(ex.getMessage()),
-                    FailureReasons.sanitizeLogValue(deepestCause(ex)));
+            if (LOGGER.isWarnEnabled()) {
+                LOGGER.warn("event=poll_cycle_failed reason=\"{}\" cause=\"{}\"",
+                        FailureReasons.sanitizeLogValue(ex.getMessage()),
+                        FailureReasons.sanitizeLogValue(deepestCause(ex)));
+            }
             nextDelay = computeIdleDelayMs();
         }
 
@@ -236,46 +222,41 @@ public class InterfacePoller implements SmartLifecycle {
             recoverStaleOnce();
         } catch (Exception ex) {
             metrics.recordPollError();
-            LOGGER.warn("event=stale_recovery_failed reason=\"{}\"", FailureReasons.sanitizeLogValue(ex.getMessage()));
+            if (LOGGER.isWarnEnabled()) {
+                LOGGER.warn("event=stale_recovery_failed reason=\"{}\"", FailureReasons.sanitizeLogValue(ex.getMessage()));
+            }
         }
         scheduleNextRecovery(properties.staleRecoveryIntervalMs() + nextJitterMs());
     }
 
     private DrainOutcome drainUnderLock() {
         if (stopping.get()) {
-            pendingCandidates.clear();
+            candidateBuffer.clear();
             return DrainOutcome.IDLE;
         }
         if (workerSlots.availablePermits() == 0) {
-            refreshBacklogIfStale();
+            candidateBuffer.refreshBacklogIfStale();
             return DrainOutcome.WORKERS_BUSY;
         }
 
-        ensureCandidateBufferFresh();
-        if (pendingCandidates.isEmpty()) {
+        candidateBuffer.ensureFresh();
+        if (candidateBuffer.isEmpty()) {
             metrics.setBacklogCount(0);
             return DrainOutcome.IDLE;
         }
 
         DrainBatchResult batch = dispatchBufferedCandidates();
-        metrics.setBacklogCount(pendingCandidates.size() + estimatedOverflowBacklog);
+        candidateBuffer.updateBacklogMetric();
         return resolveDrainOutcome(batch);
-    }
-
-    private void ensureCandidateBufferFresh() {
-        Instant now = clock.instant();
-        if (pendingCandidates.isEmpty() || isCandidateBufferExpired(now)) {
-            refillCandidateBuffer(now);
-        }
     }
 
     private DrainBatchResult dispatchBufferedCandidates() {
         int handledCount = 0;
-        while (!pendingCandidates.isEmpty() && !stopping.get()) {
+        while (!candidateBuffer.isEmpty() && !stopping.get()) {
             if (!workerSlots.tryAcquire()) {
                 return new DrainBatchResult(true, handledCount);
             }
-            if (submitToWorker(pendingCandidates.pollFirst())) {
+            if (submitToWorker(candidateBuffer.pollFirst())) {
                 handledCount++;
             }
         }
@@ -287,217 +268,46 @@ public class InterfacePoller implements SmartLifecycle {
             return DrainOutcome.WORKERS_BUSY;
         }
         if (stopping.get()) {
-            pendingCandidates.clear();
-            estimatedOverflowBacklog = 0;
+            candidateBuffer.clear();
             return DrainOutcome.IDLE;
         }
         if (workerSlots.availablePermits() == 0) {
             return DrainOutcome.WORKERS_BUSY;
         }
-        if (!pendingCandidates.isEmpty()) {
+        if (!candidateBuffer.isEmpty()) {
             return DrainOutcome.DRAINED;
         }
         if (batch.handledCount() == 0) {
             return DrainOutcome.IDLE;
         }
-        return (lastFetchedBatchSize >= properties.workerConcurrency() || estimatedOverflowBacklog > 0)
-                ? DrainOutcome.DRAINED
-                : DrainOutcome.IDLE;
+        return candidateBuffer.hasMoreWorkAfterEmptyBuffer() ? DrainOutcome.DRAINED : DrainOutcome.IDLE;
     }
 
     private record DrainBatchResult(boolean workersBusy, int handledCount) {
     }
 
-    private void refillCandidateBuffer(Instant now) {
-        List<IncomingInterface> fetched = storage.listReadyIncoming(Duration.ofMillis(properties.minFileAgeMs()));
-        int observedTotal = Math.max(fetched.size(), storage.lastObservedBacklogCount());
-        lastBacklogScanAt = now;
-        pendingCandidatesFetchedAt = now;
-        lastFetchedBatchSize = fetched.size();
-        estimatedOverflowBacklog = Math.max(0, observedTotal - fetched.size());
-        pendingCandidates.clear();
-        if (!fetched.isEmpty()) {
-            pendingCandidates.addAll(shuffleWithinWindows(fetched, properties.claimShuffleWindow()));
-        }
-        metrics.setBacklogCount(pendingCandidates.size() + estimatedOverflowBacklog);
-    }
-
-    private boolean isCandidateBufferExpired(Instant now) {
-        long ttlMs = properties.candidateBufferTtlMs();
-        if (ttlMs <= 0) {
-            return true;
-        }
-        return Duration.between(pendingCandidatesFetchedAt, now).toMillis() >= ttlMs;
-    }
-
-    /**
-     * Shuffles candidates within bounded FIFO windows so multiple Kubernetes replicas do not
-     * race on the exact same first file while still draining older files ahead of newer ones.
-     */
-    static List<IncomingInterface> shuffleWithinWindows(List<IncomingInterface> candidates, int windowSize) {
-        if (windowSize <= 1 || candidates.size() <= 1) {
-            return candidates;
-        }
-        List<IncomingInterface> result = new ArrayList<>(candidates);
-        ThreadLocalRandom random = ThreadLocalRandom.current();
-        for (int start = 0; start < result.size(); start += windowSize) {
-            int end = Math.min(start + windowSize, result.size());
-            Collections.shuffle(result.subList(start, end), random);
-        }
-        return result;
-    }
-
-    /**
-     * Keeps {@code runtime_sftp_backlog_files} fresh for KEDA/HPA even while all workers
-     * remain saturated for longer than {@code baseIntervalMs}, without re-introducing busy scans.
-     */
-    private void refreshBacklogIfStale() {
-        Instant lastScan = lastBacklogScanAt;
-        Instant now = clock.instant();
-        if (!Instant.EPOCH.equals(lastScan)
-                && Duration.between(lastScan, now).toMillis() >= properties.baseIntervalMs()) {
-            refillCandidateBuffer(now);
-        }
-    }
-
     private boolean submitToWorker(IncomingInterface candidate) {
         try {
-            workerExecutor.execute(() -> claimAndProcess(candidate));
+            workerExecutor.execute(() -> runWorker(candidate));
             return true;
         } catch (RuntimeException ex) {
             workerSlots.release();
-            LOGGER.error("event=interface_dispatch_failed customer={} type={} file={} reason=\"{}\"",
-                    candidate.customer(), candidate.messageType(), candidate.filename(),
-                    FailureReasons.sanitizeLogValue(ex.getMessage()));
+            if (LOGGER.isErrorEnabled()) {
+                LOGGER.error("event=interface_dispatch_failed customer={} type={} file={} reason=\"{}\"",
+                        candidate.customer(), candidate.messageType(), candidate.filename(),
+                        FailureReasons.sanitizeLogValue(ex.getMessage()));
+            }
             return false;
         }
     }
 
-    private void claimAndProcess(IncomingInterface candidate) {
-        long startNanos = System.nanoTime();
-        metrics.workerStarted();
-        boolean claimed = false;
+    private void runWorker(IncomingInterface candidate) {
         try {
-            ClaimReadResult claimResult = claimAndReadCandidate(candidate);
-            switch (claimResult) {
-                case ClaimReadResult.AlreadyClaimed ignored -> {
-                    // Claimed by another pod or worker; release slot without skewing latency metrics.
-                }
-                case ClaimReadResult.PayloadTooLarge(
-                        ClaimedInterface claimedInterface,
-                        InterfacePayloadTooLargeException tooLargeEx
-                ) -> {
-                    claimed = true;
-                    handleProcessingFailure(claimedInterface, tooLargeEx, startNanos);
-                }
-                case ClaimReadResult.TransientReadFailure(
-                        ClaimedInterface claimedInterface,
-                        RuntimeStorageException storageEx
-                ) -> {
-                    claimed = true;
-                    handleTransientStorageFailure(claimedInterface, "read", storageEx, startNanos);
-                }
-                case ClaimReadResult.Ready(ClaimedInterface claimedInterface, byte[] xmlContent) -> {
-                    claimed = true;
-                    processClaimedPayload(claimedInterface, xmlContent, startNanos);
-                }
-            }
+            worker.process(candidate);
         } finally {
-            if (claimed) {
-                metrics.recordProcessingDuration(System.nanoTime() - startNanos);
-            }
-            metrics.workerFinished();
             workerSlots.release();
             wakePollerIfWaiting();
         }
-    }
-
-    private ClaimReadResult claimAndReadCandidate(IncomingInterface candidate) {
-        try {
-            ClaimReadResult result = storage.tryClaimAndRead(candidate, properties.instanceId());
-            return result != null ? result : ClaimReadResult.alreadyClaimed();
-        } catch (Exception ex) {
-            LOGGER.warn("event=interface_claim_failed customer={} type={} file={} reason=\"{}\"",
-                    candidate.customer(), candidate.messageType(), candidate.filename(),
-                    FailureReasons.sanitizeLogValue(ex.getMessage()));
-            return ClaimReadResult.alreadyClaimed();
-        }
-    }
-
-    private void processClaimedPayload(ClaimedInterface claimed, byte[] xmlContent, long startNanos) {
-        try {
-            processor.process(claimed, xmlContent);
-            if (processor.handlesProcessedFinalization() || finalizeProcessed(claimed, startNanos)) {
-                metrics.recordProcessed();
-                LOGGER.info("event=interface_processed customer={} type={} file={} durationMs={} destination=processed",
-                        claimed.customer(), claimed.messageType(), claimed.filename(), elapsedMillis(startNanos));
-            }
-        } catch (SharedStorageException | RuntimeStorageException storageEx) {
-            // Transient SFTP failure (sftp-shared or downstream storage): leave in processing/ for stale-claim recovery instead of error/.
-            handleTransientStorageFailure(claimed, "process", storageEx, startNanos);
-        } catch (Exception ex) {
-            handleProcessingFailure(claimed, ex, startNanos);
-        }
-    }
-
-    private void handleTransientStorageFailure(
-            ClaimedInterface claimed,
-            String stage,
-            Exception storageEx,
-            long startNanos
-    ) {
-        metrics.recordStorageError();
-        LOGGER.warn("event=interface_deferred customer={} type={} file={} stage={} code=TRANSIENT_STORAGE_ERROR "
-                        + "durationMs={} destination=processing reason=\"{}\"",
-                claimed.customer(), claimed.messageType(), claimed.filename(), stage,
-                elapsedMillis(startNanos), FailureReasons.sanitizeLogValue(storageEx.getMessage()));
-        LOGGER.debug("Stack trace for transient storage error on {}", claimed.claimedPath(), storageEx);
-    }
-
-    private void handleProcessingFailure(ClaimedInterface claimed, Exception ex, long startNanos) {
-        FailureReasons.FailureClassification classification = FailureReasons.classify(ex);
-        long durationMs = elapsedMillis(startNanos);
-        String safeReason = FailureReasons.sanitizeLogValue(classification.reason());
-        if (classification.expectedBusinessFailure()) {
-            LOGGER.warn("event=interface_rejected customer={} type={} file={} code={} durationMs={} "
-                            + "destination=error reason=\"{}\"",
-                    claimed.customer(), claimed.messageType(), claimed.filename(),
-                    classification.code(), durationMs, safeReason);
-            LOGGER.debug("Stack trace for expected rejection of {}", claimed.filename(), ex);
-        } else {
-            LOGGER.error("event=interface_error customer={} type={} file={} code={} exception={} durationMs={} "
-                            + "destination=error reason=\"{}\"",
-                    claimed.customer(), claimed.messageType(), claimed.filename(),
-                    classification.code(), ex.getClass().getSimpleName(), durationMs, safeReason, ex);
-        }
-        moveToErrorSafely(claimed, classification.reason());
-        metrics.recordFailed();
-    }
-
-    private boolean finalizeProcessed(ClaimedInterface claimed, long startNanos) {
-        try {
-            storage.moveToProcessed(claimed);
-            return true;
-        } catch (RuntimeStorageException storageEx) {
-            // Processing already succeeded; record storage error without moving to error/.
-            handleTransientStorageFailure(claimed, "finalize", storageEx, startNanos);
-            return false;
-        }
-    }
-
-    private void moveToErrorSafely(ClaimedInterface claimed, String reason) {
-        try {
-            storage.moveToError(claimed, reason);
-        } catch (Exception storageEx) {
-            LOGGER.error("event=interface_move_to_error_failed customer={} type={} file={} reason=\"{}\"",
-                    claimed.customer(), claimed.messageType(), claimed.filename(),
-                    FailureReasons.sanitizeLogValue(storageEx.getMessage()));
-            LOGGER.debug("Stack trace for moveToError failure on {}", claimed.claimedPath(), storageEx);
-        }
-    }
-
-    private static long elapsedMillis(long startNanos) {
-        return TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
     }
 
     private void wakePollerIfWaiting() {
@@ -517,14 +327,7 @@ public class InterfacePoller implements SmartLifecycle {
     }
 
     private void scheduleNextPollLocked(long delayMs) {
-        if (!running.get()) {
-            return;
-        }
-        ScheduledFuture<?> next = taskScheduler.schedule(this::pollAndReschedule, clock.instant().plusMillis(delayMs));
-        ScheduledFuture<?> previous = pollFuture.getAndSet(next);
-        if (previous != null && previous != next) {
-            previous.cancel(false);
-        }
+        scheduleLocked(pollFuture, this::pollAndReschedule, delayMs);
     }
 
     private void scheduleNextRecovery(long delayMs) {
@@ -534,12 +337,15 @@ public class InterfacePoller implements SmartLifecycle {
     }
 
     private void scheduleNextRecoveryLocked(long delayMs) {
+        scheduleLocked(recoveryFuture, this::recoverStaleAndReschedule, delayMs);
+    }
+
+    private void scheduleLocked(AtomicReference<ScheduledFuture<?>> slot, Runnable task, long delayMs) {
         if (!running.get()) {
             return;
         }
-        ScheduledFuture<?> next = taskScheduler.schedule(
-                this::recoverStaleAndReschedule, clock.instant().plusMillis(delayMs));
-        ScheduledFuture<?> previous = recoveryFuture.getAndSet(next);
+        ScheduledFuture<?> next = taskScheduler.schedule(task, clock.instant().plusMillis(delayMs));
+        ScheduledFuture<?> previous = slot.getAndSet(next);
         if (previous != null && previous != next) {
             previous.cancel(false);
         }

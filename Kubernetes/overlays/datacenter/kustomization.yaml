@@ -56,7 +56,6 @@ configMapGenerator:
       - RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS=300000
       - RUNTIME_POLLER_SHUTDOWN_AWAIT_SECONDS=25
       # Keep all processed files archived in UTC daily folders (`processed/YYYY-MM-DD/`)
-      - SFTP_RUNTIME_PROCESSED_MODE=DATE_PARTITIONED
       - SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true
       # Enforce SSH host key verification in enterprise datacenter (mount known_hosts Secret/ConfigMap)
       - SFTP_ALLOW_UNKNOWN_KEYS=false

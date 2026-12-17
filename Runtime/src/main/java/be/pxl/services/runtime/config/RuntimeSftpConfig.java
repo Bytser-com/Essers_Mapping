@@ -11,7 +11,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ResourceLoader;
-import org.springframework.integration.file.remote.session.CachingSessionFactory;
 import org.springframework.integration.file.remote.session.SessionFactory;
 import org.springframework.integration.sftp.session.DefaultSftpSessionFactory;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
@@ -44,26 +43,19 @@ public class RuntimeSftpConfig {
             RuntimeSftpProperties sftpProperties,
             ResourceLoader resourceLoader
     ) {
-        // Dedicated SSH connection per pooled session avoids single-TCP pinning & SSH MaxSessions limits.
-        DefaultSftpSessionFactory factory = new DefaultSftpSessionFactory(false);
-        factory.setHost(sftpProperties.host());
-        factory.setPort(sftpProperties.port());
-        factory.setUser(sftpProperties.user());
-        factory.setTimeout(sftpProperties.connectTimeoutMs());
-        if (!sftpProperties.password().isEmpty()) {
-            factory.setPassword(sftpProperties.password());
-        }
-        if (sftpProperties.privateKey() != null && !sftpProperties.privateKey().isBlank()) {
-            factory.setPrivateKey(resourceLoader.getResource(sftpProperties.privateKey()));
-            if (sftpProperties.privateKeyPassphrase() != null && !sftpProperties.privateKeyPassphrase().isEmpty()) {
-                factory.setPrivateKeyPassphrase(sftpProperties.privateKeyPassphrase());
-            }
-        }
-        if (sftpProperties.knownHosts() != null && !sftpProperties.knownHosts().isBlank()) {
-            factory.setKnownHostsResource(resourceLoader.getResource(sftpProperties.knownHosts()));
-        }
-        factory.setAllowUnknownKeys(sftpProperties.allowUnknownKeys());
-        return factory;
+        return SftpSessionFactorySupport.createDelegateFactory(
+                new SftpSessionFactorySupport.SftpEndpoint(
+                        sftpProperties.host(),
+                        sftpProperties.port(),
+                        sftpProperties.connectTimeoutMs(),
+                        sftpProperties.knownHosts(),
+                        sftpProperties.allowUnknownKeys()),
+                new SftpSessionFactorySupport.SftpCredentials(
+                        sftpProperties.user(),
+                        sftpProperties.password(),
+                        sftpProperties.privateKey(),
+                        sftpProperties.privateKeyPassphrase()),
+                resourceLoader);
     }
 
     @Bean(name = RUNTIME_SFTP_SESSION_FACTORY)
@@ -73,12 +65,8 @@ public class RuntimeSftpConfig {
             RuntimePollerProperties pollerProperties
     ) {
         int poolSize = recommendedSessionPoolSize(pollerProperties.workerConcurrency());
-        CachingSessionFactory<SftpClient.DirEntry> cachingFactory =
-                new CachingSessionFactory<>(delegateFactory, poolSize);
-        cachingFactory.setSessionWaitTimeout(sftpProperties.sessionWaitTimeoutMs());
-        // Avoid per-borrow SFTP round-trips; stale sessions are evicted and retried on transport errors.
-        cachingFactory.setTestSession(false);
-        return cachingFactory;
+        return SftpSessionFactorySupport.createCachingSessionFactory(
+                delegateFactory, poolSize, sftpProperties.sessionWaitTimeoutMs());
     }
 
     @Bean(name = RUNTIME_SFTP_TEMPLATE)

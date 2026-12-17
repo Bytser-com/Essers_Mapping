@@ -1,6 +1,5 @@
 package be.pxl.services.runtime.processor;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -35,12 +34,6 @@ class SftpConvertedInterfaceDispatcherTest {
         assertThatThrownBy(() -> new SftpConvertedInterfaceDispatcher(null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("runtimeInterfaceStorage");
-    }
-
-    @Test
-    @DisplayName("handlesProcessedFinalization returns true so InterfacePoller skips redundant moveToProcessed")
-    void handlesProcessedFinalizationReturnsTrue() {
-        assertThat(dispatcher.handlesProcessedFinalization()).isTrue();
     }
 
     @Test

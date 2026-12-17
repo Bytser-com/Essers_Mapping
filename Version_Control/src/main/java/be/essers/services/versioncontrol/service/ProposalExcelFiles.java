@@ -35,21 +35,24 @@ final class ProposalExcelFiles {
         }
         List<SftpClient.DirEntry> result = new ArrayList<>();
         for (SftpClient.DirEntry entry : entries) {
-            if (SftpFolders.isDirectory(entry)) {
-                continue;
+            if (isCandidateEntry(entry)) {
+                result.add(entry);
             }
-            String name = entry.getFilename();
-            if (name == null || name.isBlank() || name.startsWith(".")) {
-                continue;
-            }
-            String lower = name.toLowerCase(Locale.ROOT);
-            if (ProposalMetadataFile.FILENAME.equals(lower)
-                    || ProposalMetadataFile.FALLBACK_FILENAME.equals(lower)) {
-                continue;
-            }
-            result.add(entry);
         }
         return result;
+    }
+
+    private static boolean isCandidateEntry(SftpClient.DirEntry entry) {
+        if (SftpFolders.isDirectory(entry)) {
+            return false;
+        }
+        String name = entry.getFilename();
+        if (name == null || name.isBlank() || name.startsWith(".")) {
+            return false;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        return !ProposalMetadataFile.FILENAME.equals(lower)
+                && !ProposalMetadataFile.FALLBACK_FILENAME.equals(lower);
     }
 
     /** Resolves an Excel entry for overview listing: prefers metadata filename, else first non-metadata file. */
