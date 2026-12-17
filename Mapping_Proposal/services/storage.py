@@ -350,4 +350,3 @@ class _SftpSession:
         except Exception as error:
             self._remove_temp(temp)
             raise _storage_error(error, 'write', remote) from error
-        
