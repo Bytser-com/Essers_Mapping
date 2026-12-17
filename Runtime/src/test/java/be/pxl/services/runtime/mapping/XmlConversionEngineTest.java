@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
+import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.InvalidXmlException;
 import be.pxl.services.runtime.mapping.model.DataType;
@@ -125,22 +126,25 @@ class XmlConversionEngineTest {
 
         List<Element> addresses = elements(targetDoc, "SHP", "IDOC", "E1SHP", "E1BPADR1");
         assertThat(addresses).hasSize(2);
-        assertThat(childText(addresses.get(0), "CITY")).isEqualTo("Hasselt");
-        assertThat(childText(addresses.get(0), "COUNTRY")).isEqualTo("BE");
-        assertThat(childText(addresses.get(1), "CITY")).isEqualTo("Genk");
-        assertThat(childText(addresses.get(1), "COUNTRY")).isEqualTo("BE");
+        assertAddress(addresses.get(0), "Hasselt", "BE");
+        assertAddress(addresses.get(1), "Genk", "BE");
 
         List<Element> items = elements(targetDoc, "SHP", "IDOC", "E1SHP", "E1BPOBDLVITEM");
         assertThat(items).hasSize(3);
-        assertThat(childText(items.get(0), "DELIV_NUMB")).isEqualTo("DEL-99");
-        assertThat(childText(items.get(0), "QTY")).isEqualTo("10");
-        assertThat(childText(items.get(0), "FACTOR")).isEqualTo("2");
-        assertThat(childText(items.get(1), "DELIV_NUMB")).isEqualTo("DEL-99");
-        assertThat(childText(items.get(1), "QTY")).isEqualTo("20");
-        assertThat(childText(items.get(1), "FACTOR")).isEqualTo("3");
-        assertThat(childText(items.get(2), "DELIV_NUMB")).isEqualTo("DEL-99");
-        assertThat(childText(items.get(2), "QTY")).isEqualTo("30");
-        assertThat(childText(items.get(2), "FACTOR")).isEqualTo("4");
+        assertItem(items.get(0), "DEL-99", "10", "2");
+        assertItem(items.get(1), "DEL-99", "20", "3");
+        assertItem(items.get(2), "DEL-99", "30", "4");
+    }
+
+    private void assertAddress(Element address, String expectedCity, String expectedCountry) {
+        assertThat(childText(address, "CITY")).isEqualTo(expectedCity);
+        assertThat(childText(address, "COUNTRY")).isEqualTo(expectedCountry);
+    }
+
+    private void assertItem(Element item, String expectedDeliv, String expectedQty, String expectedFactor) {
+        assertThat(childText(item, "DELIV_NUMB")).isEqualTo(expectedDeliv);
+        assertThat(childText(item, "QTY")).isEqualTo(expectedQty);
+        assertThat(childText(item, "FACTOR")).isEqualTo(expectedFactor);
     }
 
     @Test
@@ -379,19 +383,21 @@ class XmlConversionEngineTest {
                 fieldRule("/SHP/CITY", "/DELVRY03/CITY1")
         ));
 
+        byte[] emptyPayload = new byte[0];
+        byte[] malformedXml = utf8("<DELVRY03><CITY1>Unclosed</DELVRY03>");
         assertThatThrownBy(() -> engine.convert(null, definition))
                 .isInstanceOf(InvalidXmlException.class);
-        assertThatThrownBy(() -> engine.convert(new byte[0], definition))
+        assertThatThrownBy(() -> engine.convert(emptyPayload, definition))
                 .isInstanceOf(InvalidXmlException.class);
-        assertThatThrownBy(() -> engine.convert(utf8("<DELVRY03><CITY1>Unclosed</DELVRY03>"), definition))
+        assertThatThrownBy(() -> engine.convert(malformedXml, definition))
                 .isInstanceOf(InvalidXmlException.class);
 
-        String xxePayload = """
+        byte[] xxeXml = utf8("""
                 <?xml version="1.0" encoding="UTF-8"?>
                 <!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
                 <DELVRY03><CITY1>&xxe;</CITY1></DELVRY03>
-                """;
-        assertThatThrownBy(() -> engine.convert(utf8(xxePayload), definition))
+                """);
+        assertThatThrownBy(() -> engine.convert(xxeXml, definition))
                 .isInstanceOf(InvalidXmlException.class);
     }
 
@@ -412,6 +418,24 @@ class XmlConversionEngineTest {
         ));
         assertThatThrownBy(() -> engine.convert(source, conflictingRoots))
                 .isInstanceOf(InvalidMappingPackageException.class);
+    }
+
+    @Test
+    void supports_matchesExplicitInputFormatOrMagicByteDetectedType() {
+        ClaimedInterface xmlFile = new ClaimedInterface("nouryon", "inbound", "order.XML", "/processing/order.XML");
+        ClaimedInterface txtFile = new ClaimedInterface("nouryon", "inbound", "order.txt", "/processing/order.txt");
+        ClaimedInterface pdfFile = new ClaimedInterface("nouryon", "inbound", "invoice.pdf", "/processing/invoice.pdf");
+        MappingPackageDefinition autoPkg = new MappingPackageDefinition("3.0", List.of());
+        MappingPackageDefinition xmlPkg = new MappingPackageDefinition("3.0", "xml", List.of());
+        MappingPackageDefinition ediPkg = new MappingPackageDefinition("3.0", "edi", List.of());
+
+        assertThat(engine.format()).isEqualTo("xml");
+        assertThat(engine.supports(txtFile, "xml", autoPkg)).isTrue();
+        assertThat(engine.supports(xmlFile, "unknown", autoPkg)).isTrue();
+        assertThat(engine.supports(pdfFile, "pdf", autoPkg)).isFalse();
+        assertThat(engine.supports(xmlFile, "pdf", autoPkg)).isFalse();
+        assertThat(engine.supports(txtFile, "unknown", xmlPkg)).isTrue();
+        assertThat(engine.supports(xmlFile, "xml", ediPkg)).isFalse();
     }
 
     @Test
@@ -611,7 +635,14 @@ class XmlConversionEngineTest {
     }
 
     private List<Element> elements(Document document, String... absoluteSegments) {
-        return xmlSupport.findElementsFromRoot(document, List.of(absoluteSegments));
+        if (document == null || document.getDocumentElement() == null || absoluteSegments.length == 0) {
+            return List.of();
+        }
+        Element root = document.getDocumentElement();
+        if (!absoluteSegments[0].equals(xmlSupport.localName(root))) {
+            return List.of();
+        }
+        return xmlSupport.findElements(root, List.of(absoluteSegments).subList(1, absoluteSegments.length));
     }
 
     private List<String> texts(Document document, String... absoluteSegments) {

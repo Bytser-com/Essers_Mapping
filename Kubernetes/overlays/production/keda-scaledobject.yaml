@@ -16,13 +16,13 @@ spec:
     name: runtime-backend
   pollingInterval: 15
   cooldownPeriod: 180
-  # 2 minimum active + 1 hot spare = 3 baseline replicas, scaling up to 5 on MiniPC
+  # 1 minimum active + 1 hot spare = 2 baseline replicas, scaling up to 4 on single 8 GiB worker
   # (raise maxReplicaCount to 15+ when running on multi-node worker pools)
-  minReplicaCount: 3
-  maxReplicaCount: 5
+  minReplicaCount: 2
+  maxReplicaCount: 4
   fallback:
     failureThreshold: 3
-    replicas: 3
+    replicas: 2
   advanced:
     restoreToOriginalReplicaCount: false
     horizontalPodAutoscalerConfig:

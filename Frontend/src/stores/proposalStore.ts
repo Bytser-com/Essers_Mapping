@@ -17,6 +17,17 @@ export type ApprovalMessage = {
   message: string;
 };
 
+// The same proposal (customer, version, type), also after it was reloaded as a new object
+function isSameProposal(a: Proposal | null, b: Proposal | null): boolean {
+  return (
+    a !== null &&
+    b !== null &&
+    a.klant === b.klant &&
+    a.versie === b.versie &&
+    (a.proposalType ?? "") === (b.proposalType ?? "")
+  );
+}
+
 export function buildApprovalKey(company: string, version: string, proposalType = ""): string {
   return `${company.trim().toLowerCase()}::${version.trim().toLowerCase()}::${proposalType.trim().toLowerCase()}`;
 }
@@ -53,6 +64,7 @@ type ProposalState = {
   clearApprovalMessage: () => void;
   approvalToast: ApprovalMessage | null;
   clearApprovalToast: () => void;
+  clearToastOnly: () => void;
   approvingKeys: string[];
   fetchProposal: (company: string, proposalType?: string) => Promise<void>;
   refreshProposal: (company: string, proposalType?: string) => Promise<void>;
@@ -77,6 +89,8 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
   setApprovalMessage: (message) => set({ approvalMessage: message }),
   clearApprovalMessage: () => set({ approvalMessage: null }),
   clearApprovalToast: () => set({ approvalToast: null, approvalMessage: null }),
+  // Drops only the toast and keeps the banner on the Proposals page
+  clearToastOnly: () => set({ approvalToast: null }),
 
   fetchProposal: async (company, proposalType) => {
     // An error of an earlier action (e.g. a rejected approval) does not belong to the page being opened
@@ -134,7 +148,10 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
   },
 
   approveProposal: async (company, version, description, override = false) => {
-    const proposalType = get().proposal?.proposalType ?? "";
+    // The approval keeps running after the page navigates away; by the time it finishes the
+    // analyst may have opened another proposal, which must not be cleared or get this error
+    const approved = get().proposal;
+    const proposalType = approved?.proposalType ?? "";
     const key = buildApprovalKey(company, version, proposalType);
     if (get().approvingKeys.includes(key)) {
       return false;
@@ -149,7 +166,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       await approveProposal(company, version, proposalType, description, override);
       const result = buildApprovalMessage(true, override);
       set((state) => ({
-        proposal: null,
+        ...(isSameProposal(state.proposal, approved) ? { proposal: null } : {}),
         approvalMessage: result,
         approvalToast: result,
         approvingKeys: state.approvingKeys.filter((k) => k !== key),
@@ -160,7 +177,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       const msg = err instanceof Error ? err.message : t("errors.unknown");
       const result = buildApprovalMessage(false, override, msg);
       set((state) => ({
-        actionError: msg,
+        ...(isSameProposal(state.proposal, approved) ? { actionError: msg } : {}),
         approvalMessage: result,
         approvalToast: result,
         approvingKeys: state.approvingKeys.filter((k) => k !== key),

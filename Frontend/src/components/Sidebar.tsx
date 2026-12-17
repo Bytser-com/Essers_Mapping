@@ -6,6 +6,7 @@ import iconHomeActive from '../assets/sidebar/icon-home-active.svg'
 import iconVersionControl from '../assets/sidebar/icon-version-control.svg'
 import iconVersionControlActive from '../assets/sidebar/icon-version-control-active.svg'
 import avatar from '../assets/sidebar/avatar.svg'
+import { roleLabel } from '../auth/roleLabel'
 import { useTranslation } from '../i18n'
 import { useAuthStore } from '../stores/authStore'
 import UserSettingsDialog from './UserSettingsDialog'
@@ -48,6 +49,8 @@ const navItems: NavItem[] = [
   },
 ]
 
+// Red sidebar on every page: logo to the proposals, the navigation with the current location
+// (story 319) and the logged-in user, who opens the settings (story 320)
 function Sidebar() {
   const { t } = useTranslation()
   const user = useAuthStore((state) => state.user)
@@ -56,13 +59,7 @@ function Sidebar() {
   const location = currentLocation(pathname, search)
 
   const displayName = user?.name || t('sidebar.role')
-  const roleKey = user?.primaryRole?.toLowerCase()
-  const displayRole =
-    roleKey === 'analyst'
-      ? t('auth.roles.analyst')
-      : roleKey === 'admin'
-        ? t('auth.roles.admin')
-        : user?.primaryRole || t('auth.roles.noRole')
+  const displayRole = roleLabel(user?.primaryRole, t)
 
   return (
     <>

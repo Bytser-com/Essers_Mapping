@@ -13,6 +13,8 @@ public record SftpProperties(
         String basePath,
         boolean allowUnknownKeys
 ) {
+    public static final String DEFAULT_PROPOSALS_DIR = "/Proposals";
+
     public SftpProperties {
         if (host == null || host.isBlank()) {
             host = "localhost";
@@ -27,7 +29,7 @@ public record SftpProperties(
             password = "";
         }
         if (basePath == null || basePath.isBlank()) {
-            basePath = "/Proposals";
+            basePath = DEFAULT_PROPOSALS_DIR;
         }
     }
 }

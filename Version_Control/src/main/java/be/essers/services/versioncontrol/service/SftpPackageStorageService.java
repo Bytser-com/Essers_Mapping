@@ -99,7 +99,7 @@ public class SftpPackageStorageService implements PackageStorageService {
         String previousVersion = previousInfo != null ? previousInfo.version() : null;
         activeByType.put(type, new ActivePackageInfo(resolvedVersion, updatedAt, updatedBy));
         activePackages.write(companyPath, activeByType);
-        activeHistory.record(companyPath, type, new ActiveHistoryEntry(resolvedVersion, previousVersion, updatedAt, updatedBy));
+        activeHistory.appendEntry(companyPath, type, new ActiveHistoryEntry(resolvedVersion, previousVersion, updatedAt, updatedBy));
         log.info("Updated active package for {}/{}: version={}, previous={}, user={}",
                 resolvedCompany, type, resolvedVersion, previousVersion, updatedBy);
 

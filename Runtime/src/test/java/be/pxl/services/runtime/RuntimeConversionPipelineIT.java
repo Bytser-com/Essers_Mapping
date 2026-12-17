@@ -15,14 +15,13 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
@@ -31,11 +30,6 @@ import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
-import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory;
-import org.apache.sshd.server.SshServer;
-import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider;
-import org.apache.sshd.sftp.client.SftpClient;
-import org.apache.sshd.sftp.server.SftpSubsystemFactory;
 import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -46,11 +40,7 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Fallback;
 import org.springframework.context.annotation.Primary;
-import org.springframework.integration.file.remote.session.CachingSessionFactory;
-import org.springframework.integration.sftp.session.DefaultSftpSessionFactory;
-import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -60,6 +50,7 @@ import org.w3c.dom.NodeList;
 import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.config.RuntimeSftpProperties;
 import be.pxl.services.runtime.config.SharedSftpProperties;
+import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.ConvertedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
@@ -73,9 +64,7 @@ import be.pxl.services.runtime.metrics.RuntimeMetrics;
 import be.pxl.services.runtime.poller.InterfacePoller;
 import be.pxl.services.runtime.processor.ConvertedInterfaceDispatcher;
 import be.pxl.services.runtime.processor.InterfaceProcessor;
-import be.pxl.services.runtime.processor.LoggingConvertedInterfaceDispatcher;
 import be.pxl.services.runtime.processor.MappingInterfaceProcessor;
-import be.pxl.services.runtime.processor.MappingPackageInterfaceProcessor;
 import be.pxl.services.runtime.processor.SftpConvertedInterfaceDispatcher;
 import be.pxl.services.runtime.storage.RuntimeInterfaceStorage;
 import be.pxl.services.runtime.storage.SftpMappingPackageStorage;
@@ -121,13 +110,13 @@ class RuntimeConversionPipelineIT {
     @DisplayName("E2E Pipeline: Poller claims from sftp-runtime, loads active v3 package from sftp-shared, converts, dispatches, and isolates errors")
     void endToEndPipelineConvertsValidOrderAndRoutesBrokenAndUnknownToError() throws Exception {
         // 1. Start embedded sftp-shared with real docs/conversion-v3.json as active v3 (+ decoy v4)
-        EmbeddedSftpServer sharedServer = startSftpServer("sftp-shared", SHARED_SFTP_USER);
+        EmbeddedSftpTestServer sharedServer = startSftpServer("sftp-shared", SHARED_SFTP_USER);
         seedActiveNouryonV3Package(sharedServer, true);
 
         // 2. Start embedded sftp-runtime with valid, malformed, and unknown-customer incoming XML files
-        EmbeddedSftpServer runtimeServer = startSftpServer("sftp-runtime", RUNTIME_SFTP_USER);
-        Path nouryonIncoming = Files.createDirectories(runtimeServer.home.resolve("incoming/nouryon/inbound"));
-        Path unknownIncoming = Files.createDirectories(runtimeServer.home.resolve("incoming/unknown_client/inbound"));
+        EmbeddedSftpTestServer runtimeServer = startSftpServer("sftp-runtime", RUNTIME_SFTP_USER);
+        Path nouryonIncoming = Files.createDirectories(runtimeServer.home().resolve("incoming/nouryon/inbound"));
+        Path unknownIncoming = Files.createDirectories(runtimeServer.home().resolve("incoming/unknown_client/inbound"));
 
         Instant readyTimestamp = Instant.now().minus(Duration.ofSeconds(30));
 
@@ -147,12 +136,18 @@ class RuntimeConversionPipelineIT {
         CopyOnWriteArrayList<ConvertedInterface> dispatched = new CopyOnWriteArrayList<>();
         PipelineHarness harness = buildPipelineHarness(
                 sharedServer, runtimeServer, "it", Clock.systemUTC(),
-                Function.identity(), ignored -> dispatched::add);
+                Function.identity(), storage -> {
+                    SftpConvertedInterfaceDispatcher realDispatcher = new SftpConvertedInterfaceDispatcher(storage);
+                    return converted -> {
+                        dispatched.add(converted);
+                        realDispatcher.dispatch(converted);
+                    };
+                });
 
         // 4. Start poller and wait for all 3 incoming files to complete their lifecycle
-        Path nouryonProcessedDir = runtimeServer.home.resolve("processed/nouryon/inbound");
-        Path nouryonErrorDir = runtimeServer.home.resolve("error/nouryon/inbound");
-        Path unknownErrorDir = runtimeServer.home.resolve("error/unknown_client/inbound");
+        Path nouryonProcessedDir = runtimeServer.home().resolve("processed/nouryon/inbound");
+        Path nouryonErrorDir = runtimeServer.home().resolve("error/nouryon/inbound");
+        Path unknownErrorDir = runtimeServer.home().resolve("error/unknown_client/inbound");
 
         harness.poller().start();
 
@@ -170,6 +165,17 @@ class RuntimeConversionPipelineIT {
         // 5. Verify order_valid.xml was converted with v3 package and delivered to dispatcher
         assertThat(dispatched).hasSize(1);
         ConvertedInterface converted = dispatched.get(0);
+        assertConvertedOrderXml(converted);
+
+        // 6. Verify SFTP state on sftp-runtime and metrics
+        assertThat(Files.exists(validOrderFile)).isFalse();
+        assertThat(Files.exists(brokenOrderFile)).isFalse();
+        assertThat(Files.exists(unknownClientFile)).isFalse();
+        assertThat(Files.isRegularFile(TimestampedFiles.processedFile(nouryonProcessedDir, "order_valid.xml"))).isTrue();
+        assertQuarantinedErrorsAndMetrics(runtimeServer.home(), nouryonErrorDir, unknownErrorDir, harness);
+    }
+
+    private static void assertConvertedOrderXml(ConvertedInterface converted) throws Exception {
         assertThat(converted.source().customer()).isEqualTo("nouryon");
         assertThat(converted.source().messageType()).isEqualTo("inbound");
         assertThat(converted.source().filename()).isEqualTo("order_valid.xml");
@@ -177,13 +183,18 @@ class RuntimeConversionPipelineIT {
 
         String convertedXmlText = new String(converted.convertedXml(), StandardCharsets.UTF_8);
         assertThat(convertedXmlText).startsWith("<?xml");
+        assertThat(convertedXmlText).doesNotContain("REGION").doesNotContain("CEONAME");
 
         Document outputDoc = parseOutputDom(converted.convertedXml());
         Element root = outputDoc.getDocumentElement();
         assertThat(root.getTagName()).isEqualTo("SHP_OBDLV_SAVE_REPLICA05");
         Element replica = singleChild(singleChild(root, "IDOC"), "E1SHP_OBDLV_SAVE_REPLICA");
 
-        // Verify addresses
+        assertConvertedAddressesAndPartners(replica);
+        assertConvertedHeaderAndItems(replica);
+    }
+
+    private static void assertConvertedAddressesAndPartners(Element replica) {
         List<Element> addresses = directChildren(replica, "E1BPADR1");
         assertThat(addresses).hasSize(2);
         assertThat(singleChildText(addresses.get(0), "CITY")).isEqualTo("Hasselt");
@@ -198,13 +209,13 @@ class RuntimeConversionPipelineIT {
         assertThat(singleChildText(addresses.get(1), "TEL1_NUMBER")).isEqualTo("+3289778899");
         assertThat(singleChildText(addresses.get(1), "ADDR_NO")).isEqualTo("ID-UNKNOWN_NOURYON");
 
-        // Verify matching partners
         List<Element> partners = directChildren(replica, "E1BPDLVPARTNER");
         assertThat(partners).hasSize(2);
         assertThat(singleChildText(partners.get(0), "PARTNER_NO")).isEqualTo("ID-NRY01_NOURYON");
         assertThat(singleChildText(partners.get(1), "PARTNER_NO")).isEqualTo("ID-UNKNOWN_NOURYON");
+    }
 
-        // Verify 1:N DELIV_NUMB + 0:1 constants
+    private static void assertConvertedHeaderAndItems(Element replica) {
         assertThat(singleChildText(singleChild(replica, "E1BPDLVHDUNITM"), "DELIV_NUMB")).isEqualTo("0080077777");
         assertThat(singleChildText(singleChild(replica, "E1BPDLVITEMRPO"), "DELIV_NUMB")).isEqualTo("0080077777");
         Element header = singleChild(replica, "E1BPOBDLVHDR");
@@ -212,7 +223,6 @@ class RuntimeConversionPipelineIT {
         assertThat(singleChildText(header, "EMPLOYEES")).isEqualTo("10");
         assertThat(singleChildText(header, "TEMPERATURE")).isEqualTo("7.5");
 
-        // Verify all 3 order lines
         List<Element> items = directChildren(replica, "E1BPOBDLVITEM");
         assertThat(items).hasSize(3);
         assertThat(singleChildText(items.get(0), "DLV_QTY_STOCK")).isEqualTo("35");
@@ -221,18 +231,16 @@ class RuntimeConversionPipelineIT {
         assertThat(singleChildText(items.get(1), "NET_WEIGHT_CALC")).isEqualTo("19.25");
         assertThat(singleChildText(items.get(2), "DLV_QTY_STOCK")).isEqualTo("6");
         assertThat(singleChildText(items.get(2), "NET_WEIGHT_CALC")).isEqualTo("1.25");
+    }
 
-        // Verify 1:0 fields omitted
-        assertThat(convertedXmlText).doesNotContain("REGION").doesNotContain("CEONAME");
-
-        // 6. Verify SFTP state on sftp-runtime
-        assertThat(Files.exists(validOrderFile)).isFalse();
-        assertThat(Files.exists(brokenOrderFile)).isFalse();
-        assertThat(Files.exists(unknownClientFile)).isFalse();
-        assertThat(Files.isRegularFile(TimestampedFiles.processedFile(nouryonProcessedDir, "order_valid.xml"))).isTrue();
-
-        assertDirectoryEmpty(runtimeServer.home.resolve("processing/nouryon/inbound"));
-        assertDirectoryEmpty(runtimeServer.home.resolve("processing/unknown_client/inbound"));
+    private static void assertQuarantinedErrorsAndMetrics(
+            Path runtimeHome,
+            Path nouryonErrorDir,
+            Path unknownErrorDir,
+            PipelineHarness harness
+    ) throws IOException {
+        assertDirectoryEmpty(runtimeHome.resolve("processing/nouryon/inbound"));
+        assertDirectoryEmpty(runtimeHome.resolve("processing/unknown_client/inbound"));
 
         String brokenNote = Files.readString(
                 TimestampedFiles.failedFile(nouryonErrorDir, "order_broken.xml.error.txt"), StandardCharsets.UTF_8);
@@ -246,7 +254,6 @@ class RuntimeConversionPipelineIT {
                 .contains("reason=Geen actief mapping package voor deze klant en dit type")
                 .contains("unknown_client");
 
-        // 7. Verify metrics
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count()).isEqualTo(1.0);
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.FILES_FAILED_METRIC).count()).isEqualTo(2.0);
         assertThat(harness.metrics().activeWorkers()).isZero();
@@ -255,11 +262,11 @@ class RuntimeConversionPipelineIT {
     @Test
     @DisplayName("E2E Production Delivery (US 55): SftpConvertedInterfaceDispatcher writes converted XML into processed/ and preserves duplicates")
     void endToEndPipelineWithSftpDispatcherWritesConvertedXmlIntoProcessedAndHandlesDuplicates() throws Exception {
-        EmbeddedSftpServer sharedServer = startSftpServer("sftp-shared-us55", SHARED_SFTP_USER);
+        EmbeddedSftpTestServer sharedServer = startSftpServer("sftp-shared-us55", SHARED_SFTP_USER);
         seedActiveNouryonV3Package(sharedServer, false);
 
-        EmbeddedSftpServer runtimeServer = startSftpServer("sftp-runtime-us55", RUNTIME_SFTP_USER);
-        Path nouryonIncoming = Files.createDirectories(runtimeServer.home.resolve("incoming/nouryon/inbound"));
+        EmbeddedSftpTestServer runtimeServer = startSftpServer("sftp-runtime-us55", RUNTIME_SFTP_USER);
+        Path nouryonIncoming = Files.createDirectories(runtimeServer.home().resolve("incoming/nouryon/inbound"));
         Instant readyTimestamp = Instant.now().minus(Duration.ofSeconds(30));
 
         Path incomingOrder = nouryonIncoming.resolve("order_valid.xml");
@@ -271,7 +278,7 @@ class RuntimeConversionPipelineIT {
                 sharedServer, runtimeServer, "it-us55", Clock.systemUTC(),
                 Function.identity(), SftpConvertedInterfaceDispatcher::new);
 
-        Path processedDir = runtimeServer.home.resolve("processed/nouryon/inbound");
+        Path processedDir = runtimeServer.home().resolve("processed/nouryon/inbound");
         harness.poller().start();
         awaitCondition(Duration.ofSeconds(15), () ->
                 Files.isRegularFile(TimestampedFiles.processedFile(processedDir, "order_valid.xml"))
@@ -286,7 +293,7 @@ class RuntimeConversionPipelineIT {
         assertThat(directChildren(replica, "E1BPADR1")).hasSize(2);
         assertThat(directChildren(replica, "E1BPOBDLVITEM")).hasSize(3);
         assertThat(singleChildText(singleChild(replica, "E1BPOBDLVHDR"), "DELIV_NUMB")).isEqualTo("0080077777");
-        assertDirectoryEmpty(runtimeServer.home.resolve("processing/nouryon/inbound"));
+        assertDirectoryEmpty(runtimeServer.home().resolve("processing/nouryon/inbound"));
 
         // Drop a second order with the exact same filename and verify collision-free preservation.
         // It is a new upload (other upload time), so it is kept next to the first one; only a second
@@ -306,7 +313,7 @@ class RuntimeConversionPipelineIT {
                 assertThat(doc.getDocumentElement().getTagName()).isEqualTo("SHP_OBDLV_SAVE_REPLICA05");
             }
         }
-        assertDirectoryEmpty(runtimeServer.home.resolve("processing/nouryon/inbound"));
+        assertDirectoryEmpty(runtimeServer.home().resolve("processing/nouryon/inbound"));
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.FILES_FAILED_METRIC).count()).isZero();
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.STORAGE_ERRORS_METRIC).count()).isZero();
     }
@@ -315,11 +322,11 @@ class RuntimeConversionPipelineIT {
     @DisplayName("E2E Transient Delivery Failure: retains claim in processing/, increments storage errors, and delivers on recovery")
     @XrayTest(key = "IT2627T06-353")
     void endToEndPipelineRetainsClaimOnTransientDeliveryFailureAndRecoversAfterStaleRecovery() throws Exception {
-        EmbeddedSftpServer sharedServer = startSftpServer("sftp-shared-transient", SHARED_SFTP_USER);
+        EmbeddedSftpTestServer sharedServer = startSftpServer("sftp-shared-transient", SHARED_SFTP_USER);
         seedActiveNouryonV3Package(sharedServer, false);
 
-        EmbeddedSftpServer runtimeServer = startSftpServer("sftp-runtime-transient", RUNTIME_SFTP_USER);
-        Path nouryonIncoming = Files.createDirectories(runtimeServer.home.resolve("incoming/nouryon/inbound"));
+        EmbeddedSftpTestServer runtimeServer = startSftpServer("sftp-runtime-transient", RUNTIME_SFTP_USER);
+        Path nouryonIncoming = Files.createDirectories(runtimeServer.home().resolve("incoming/nouryon/inbound"));
 
         AdjustableClock adjustableClock = new AdjustableClock(Instant.now().minus(Duration.ofMinutes(6)));
         Path incomingOrder = nouryonIncoming.resolve("order_transient.xml");
@@ -332,9 +339,9 @@ class RuntimeConversionPipelineIT {
                 realStorage -> new FailFirstDeliveryStorage(realStorage, failFirstDelivery),
                 SftpConvertedInterfaceDispatcher::new);
 
-        Path processingDir = runtimeServer.home.resolve("processing/nouryon/inbound");
-        Path processedDir = runtimeServer.home.resolve("processed/nouryon/inbound");
-        Path errorDir = runtimeServer.home.resolve("error/nouryon/inbound");
+        Path processingDir = runtimeServer.home().resolve("processing/nouryon/inbound");
+        Path processedDir = runtimeServer.home().resolve("processed/nouryon/inbound");
+        Path errorDir = runtimeServer.home().resolve("error/nouryon/inbound");
 
         harness.poller().start();
 
@@ -377,11 +384,8 @@ class RuntimeConversionPipelineIT {
     }
 
     @Test
-    @DisplayName("Spring wiring: MappingInterfaceProcessor and SftpConvertedInterfaceDispatcher are primary while fallbacks stay @Fallback")
-    void springWiresMappingInterfaceProcessorAndSftpDispatcherAsPrimary() {
-        assertThat(MappingPackageInterfaceProcessor.class.isAnnotationPresent(Fallback.class)).isTrue();
-        assertThat(LoggingConvertedInterfaceDispatcher.class.isAnnotationPresent(Fallback.class)).isTrue();
-
+    @DisplayName("Spring wiring: MappingInterfaceProcessor and SftpConvertedInterfaceDispatcher are wired by default and overridable")
+    void springWiresMappingInterfaceProcessorAndSftpDispatcherByDefault() {
         try (ConfigurableApplicationContext defaultContext = new SpringApplicationBuilder(RuntimeApplication.class)
                 .web(WebApplicationType.NONE)
                 .properties("runtime.poller.enabled=false")
@@ -389,11 +393,9 @@ class RuntimeConversionPipelineIT {
 
             InterfaceProcessor processor = defaultContext.getBean(InterfaceProcessor.class);
             assertThat(processor).isInstanceOf(MappingInterfaceProcessor.class);
-            assertThat(processor.handlesProcessedFinalization()).isTrue();
 
             ConvertedInterfaceDispatcher dispatcher = defaultContext.getBean(ConvertedInterfaceDispatcher.class);
             assertThat(dispatcher).isInstanceOf(SftpConvertedInterfaceDispatcher.class);
-            assertThat(dispatcher.handlesProcessedFinalization()).isTrue();
         }
 
         // Verify a @Primary custom ConvertedInterfaceDispatcher overrides cleanly when needed
@@ -427,12 +429,12 @@ class RuntimeConversionPipelineIT {
         }
     }
 
-    private void seedActiveNouryonV3Package(EmbeddedSftpServer sharedServer, boolean includeDecoyV4) throws IOException {
-        Path nouryonV3Dir = Files.createDirectories(sharedServer.home.resolve("Packages/nouryon/v3/inbound"));
+    private void seedActiveNouryonV3Package(EmbeddedSftpTestServer sharedServer, boolean includeDecoyV4) throws IOException {
+        Path nouryonV3Dir = Files.createDirectories(sharedServer.home().resolve("Packages/nouryon/v3/inbound"));
         Files.writeString(nouryonV3Dir.resolve("MPackage.json"), loadConversionV3Json(), StandardCharsets.UTF_8);
 
         if (includeDecoyV4) {
-            Path nouryonV4Dir = Files.createDirectories(sharedServer.home.resolve("Packages/nouryon/v4/inbound"));
+            Path nouryonV4Dir = Files.createDirectories(sharedServer.home().resolve("Packages/nouryon/v4/inbound"));
             Files.writeString(nouryonV4Dir.resolve("MPackage.json"), """
                     {
                       "schema_version": "3.0",
@@ -449,7 +451,7 @@ class RuntimeConversionPipelineIT {
                     """, StandardCharsets.UTF_8);
         }
 
-        Files.writeString(sharedServer.home.resolve("Packages/nouryon/active.json"), """
+        Files.writeString(sharedServer.home().resolve("Packages/nouryon/active.json"), """
                 {
                   "inbound": {
                     "version": "v3",
@@ -461,23 +463,24 @@ class RuntimeConversionPipelineIT {
     }
 
     private PipelineHarness buildPipelineHarness(
-            EmbeddedSftpServer sharedServer,
-            EmbeddedSftpServer runtimeServer,
+            EmbeddedSftpTestServer sharedServer,
+            EmbeddedSftpTestServer runtimeServer,
             String threadPrefix,
             Clock clock,
             Function<RuntimeInterfaceStorage, RuntimeInterfaceStorage> storageDecorator,
             Function<RuntimeInterfaceStorage, ConvertedInterfaceDispatcher> dispatcherFactory
     ) {
-        SharedSftpProperties sharedProps = new SharedSftpProperties(
-                "127.0.0.1", sharedServer.port(), SHARED_SFTP_USER, sharedServer.password, "/Packages", true, 5_000, 4);
+        SharedSftpProperties sharedProps = RuntimeTestProperties.sharedSftp(
+                sharedServer.port(), SHARED_SFTP_USER, sharedServer.password(), 4, SharedSftpProperties.DEFAULT_CACHE_TTL_MS);
         SftpMappingPackageStorage packageStorage = new SftpMappingPackageStorage(
-                sharedServer.template, sharedProps, new ObjectMapper(), clock);
+                sharedServer.template(), sharedProps, new ObjectMapper(), clock);
 
-        RuntimeSftpProperties runtimeProps = new RuntimeSftpProperties(
-                "127.0.0.1", runtimeServer.port(), RUNTIME_SFTP_USER, runtimeServer.password,
-                null, null, null, "/", true, 5_000L, 5_000, 5 * 1024 * 1024L);
+        RuntimeSftpProperties runtimeProps = RuntimeTestProperties.runtimeSftp(
+                runtimeServer.port(), RUNTIME_SFTP_USER, runtimeServer.password(), 5 * 1024 * 1024L, false);
+        RuntimePollerProperties pollerProperties = RuntimeTestProperties.poller(
+                50L, 0L, 1_000L, 2, 10, threadPrefix + "-pod-1");
         SftpRuntimeInterfaceStorage realStorage = new SftpRuntimeInterfaceStorage(
-                runtimeServer.template, runtimeProps, clock);
+                runtimeServer.template(), runtimeProps, pollerProperties, clock);
         RuntimeInterfaceStorage storage = storageDecorator.apply(realStorage);
 
         MappingPackageParser packageParser = new MappingPackageParser();
@@ -506,8 +509,6 @@ class RuntimeConversionPipelineIT {
             workerExecutor.awaitTermination(5, TimeUnit.SECONDS);
         });
 
-        RuntimePollerProperties pollerProperties = new RuntimePollerProperties(
-                true, 50L, 0L, 1_000L, 2, 300_000L, 60_000L, 10, threadPrefix + "-pod-1");
         InterfacePoller poller = new InterfacePoller(
                 storage, processor, pollerProperties, metrics, scheduler, workerExecutor, Clock.systemUTC());
         closeables.add(poller::stop);
@@ -539,18 +540,8 @@ class RuntimeConversionPipelineIT {
         }
 
         @Override
-        public Optional<ClaimedInterface> tryClaim(IncomingInterface candidate, String instanceId) {
-            return delegate.tryClaim(candidate, instanceId);
-        }
-
-        @Override
-        public byte[] readBytes(ClaimedInterface claimed) {
-            return delegate.readBytes(claimed);
-        }
-
-        @Override
-        public void moveToProcessed(ClaimedInterface claimed) {
-            delegate.moveToProcessed(claimed);
+        public ClaimReadResult tryClaimAndRead(IncomingInterface candidate) {
+            return delegate.tryClaimAndRead(candidate);
         }
 
         @Override
@@ -605,47 +596,10 @@ class RuntimeConversionPipelineIT {
         }
     }
 
-    private EmbeddedSftpServer startSftpServer(String name, String username) throws IOException {
-        Path home = Files.createDirectories(tempDir.resolve(name + "-home"));
-        Path hostKey = tempDir.resolve(name + "-hostkey.ser");
-        String ephemeralPassword = UUID.randomUUID().toString();
-
-        SshServer server = SshServer.setUpDefaultServer();
-        server.setPort(0);
-        server.setKeyPairProvider(new SimpleGeneratorHostKeyProvider(hostKey));
-        server.setPasswordAuthenticator((user, pass, session) ->
-                username.equals(user) && ephemeralPassword.equals(pass));
-        server.setSubsystemFactories(List.of(new SftpSubsystemFactory()));
-        server.setFileSystemFactory(new VirtualFileSystemFactory(home));
-        server.start();
-        closeables.add(() -> server.stop(true));
-
-        DefaultSftpSessionFactory delegateFactory = new DefaultSftpSessionFactory(false);
-        delegateFactory.setHost("127.0.0.1");
-        delegateFactory.setPort(server.getPort());
-        delegateFactory.setUser(username);
-        delegateFactory.setPassword(ephemeralPassword);
-        delegateFactory.setTimeout(5_000);
-        delegateFactory.setAllowUnknownKeys(true);
-        closeables.add(delegateFactory::destroy);
-
-        CachingSessionFactory<SftpClient.DirEntry> cachingFactory = new CachingSessionFactory<>(delegateFactory, 4);
-        cachingFactory.setTestSession(true);
-        closeables.add(cachingFactory::destroy);
-
-        SftpRemoteFileTemplate template = new SftpRemoteFileTemplate(cachingFactory);
-        return new EmbeddedSftpServer(home, server, ephemeralPassword, template);
-    }
-
-    private record EmbeddedSftpServer(
-            Path home,
-            SshServer server,
-            String password,
-            SftpRemoteFileTemplate template
-    ) {
-        int port() {
-            return server.getPort();
-        }
+    private EmbeddedSftpTestServer startSftpServer(String name, String username) throws IOException {
+        EmbeddedSftpTestServer server = EmbeddedSftpTestServer.start(tempDir, name, username, 4, true, false);
+        closeables.add(server);
+        return server;
     }
 
     private static String validMultiLineDelvry03Xml() {
@@ -720,7 +674,10 @@ class RuntimeConversionPipelineIT {
             if (condition.getAsBoolean()) {
                 return;
             }
-            TimeUnit.MILLISECONDS.sleep(50);
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+            if (Thread.interrupted()) {
+                throw new InterruptedException("Interrupted while waiting for pipeline condition");
+            }
         }
         assertThat(condition.getAsBoolean())
                 .as("Timed out after %s waiting for end-to-end conversion pipeline to complete", timeout)

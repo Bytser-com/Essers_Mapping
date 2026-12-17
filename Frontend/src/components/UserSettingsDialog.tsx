@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import avatar from '../assets/sidebar/avatar.svg'
+import { roleLabel } from '../auth/roleLabel'
 import { useTranslation } from '../i18n'
 import type { Language } from '../i18n/language'
 import { useAuthStore } from '../stores/authStore'
@@ -9,6 +10,7 @@ type UserSettingsDialogProps = {
   onClose: () => void
 }
 
+// Icons on both sides of the dark mode switch
 function SunIcon() {
   return (
     <svg
@@ -46,6 +48,8 @@ function MoonIcon() {
   )
 }
 
+// Settings of the logged-in user (story 320): dark mode, language and log out.
+// Opened from the user at the bottom of the sidebar.
 export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDialogProps>) {
   const { t, language, setLanguage } = useTranslation()
   const user = useAuthStore((state) => state.user)
@@ -55,14 +59,9 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
   const isDark = resolvedScheme === 'dark'
 
   const displayName = user?.name || t('sidebar.role')
-  const roleKey = user?.primaryRole?.toLowerCase()
-  const displayRole =
-    roleKey === 'analyst'
-      ? t('auth.roles.analyst')
-      : roleKey === 'admin'
-        ? t('auth.roles.admin')
-        : user?.primaryRole || t('auth.roles.noRole')
+  const displayRole = roleLabel(user?.primaryRole, t)
 
+  // Escape closes the dialog, like the other dialogs of the app
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
@@ -77,6 +76,7 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
     <div
       className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
     >
+      {/* Clicking next to the dialog closes it; tabIndex -1 keeps this button out of the Tab order */}
       <button
         type="button"
         aria-label={t('settings.closeBackdropAriaLabel')}
@@ -156,8 +156,9 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
         <div className="flex items-center justify-between gap-3 border-t border-line-grey pt-4">
           <button
             type="button"
-            className="btn border-[#a50000]/30 text-[#a50000] hover:bg-[#a50000]/10"
+            className="btn border-red/30 text-red hover:bg-red/10"
             onClick={() => {
+              // Close first, so the dialog is gone while the browser goes to Keycloak
               onClose()
               void logout()
             }}

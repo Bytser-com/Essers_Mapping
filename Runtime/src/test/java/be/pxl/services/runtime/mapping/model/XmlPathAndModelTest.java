@@ -12,8 +12,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import be.pxl.services.runtime.mapping.SourceXmlContext;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -66,7 +64,7 @@ class XmlPathAndModelTest {
         assertEquals(qty.hashCode(), duplicate.hashCode());
         assertEquals("/DELVRY03/IDOC/E1EDL24/LFIMG", qty.toString());
         assertNotEquals(qty, item);
-        assertNotEquals(qty, "/DELVRY03/IDOC/E1EDL24/LFIMG");
+        assertNotEquals("/DELVRY03/IDOC/E1EDL24/LFIMG", qty);
     }
 
     @ParameterizedTest
@@ -177,12 +175,9 @@ class XmlPathAndModelTest {
         MappingPackageDefinition pkg = new MappingPackageDefinition(" ", mutableRules);
         mutableRules.clear();
 
+        List<MappingRule> unmodifiableRules = pkg.rules();
         assertEquals("3.0", pkg.schemaVersion());
-        assertEquals(1, pkg.rules().size());
-        assertThrows(UnsupportedOperationException.class, () -> pkg.rules().add(rule));
-
-        SourceXmlContext ctx = path -> path.equals(target) ? List.of("first", "second") : List.of();
-        assertEquals(Optional.of("first"), ctx.resolveFirstValue(target));
-        assertEquals(Optional.empty(), ctx.resolveFirstValue(XmlPath.parse("/TGT/OTHER")));
+        assertEquals(1, unmodifiableRules.size());
+        assertThrows(UnsupportedOperationException.class, () -> unmodifiableRules.add(rule));
     }
 }

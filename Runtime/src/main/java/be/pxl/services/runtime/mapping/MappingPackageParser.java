@@ -46,6 +46,7 @@ public class MappingPackageParser {
 
         JsonNode schemaVersionNode = rootNode.path(FIELD_SCHEMA_VERSION);
         String schemaVersion = parseSchemaVersion(schemaVersionNode);
+        String inputFormat = parseOptionalInputFormat(rootNode.path("meta").path("input_format"));
         boolean explicitSchemaVersion = !schemaVersionNode.isMissingNode()
                 && !schemaVersionNode.isNull()
                 && !schemaVersionNode.asString().isBlank();
@@ -53,7 +54,18 @@ public class MappingPackageParser {
         for (int i = 0; i < mappingsNode.size(); i++) {
             parseMappingEntry(mappingsNode.get(i), i, schemaVersion, explicitSchemaVersion, rules);
         }
-        return new MappingPackageDefinition(schemaVersion, rules);
+        return new MappingPackageDefinition(schemaVersion, inputFormat, rules);
+    }
+
+    private String parseOptionalInputFormat(JsonNode inputFormatNode) {
+        if (inputFormatNode == null || inputFormatNode.isMissingNode() || inputFormatNode.isNull()) {
+            return null;
+        }
+        if (!inputFormatNode.isString()) {
+            throw new InvalidMappingPackageException("'meta.input_format' must be a string");
+        }
+        String raw = inputFormatNode.asString().trim();
+        return raw.isEmpty() ? null : raw.toLowerCase(Locale.ROOT);
     }
 
     private String parseSchemaVersion(JsonNode schemaVersionNode) {

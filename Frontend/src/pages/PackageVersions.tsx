@@ -20,6 +20,7 @@ const ACTION_CELL = 'w-[156px] pr-4 text-right' // 140 + 16
 const HEADER_TEXT = 'py-2.5 text-left align-middle text-[11px] font-bold tracking-[0.66px] text-grey'
 const BODY_CELL = 'py-[13px] align-middle'
 
+// Everything the search box looks in; "Actief Active" lets both languages find the active version
 function getVersionSearchFields(version: PackageVersion): string[] {
   return [
     version.version || '',
@@ -30,8 +31,6 @@ function getVersionSearchFields(version: PackageVersion): string[] {
     version.createdBy || '',
   ]
 }
-
-
 
 // Page of one version with its changes (user story 62); names are encoded for the URL
 function versionDetailPath(company: string, packageType: string, version: string) {
@@ -111,7 +110,7 @@ export default function PackageVersions() {
       <h2 className="m-0 font-title text-base font-bold">{t('packageVersions.heading')}</h2>
 
       <div role="search">
-        <label className="flex w-120 items-center gap-2.5 rounded-small border border-line-grey bg-white px-3.5 py-[11px] focus-within:ring-2 focus-within:ring-anthracite/30">
+        <label className="flex w-120 items-center gap-2.5 rounded-small border border-line-grey bg-surface px-3.5 py-[11px] focus-within:ring-2 focus-within:ring-anthracite/30">
           <img src={iconSearch} alt="" width={18} height={18} />
           <input
             type="search"
@@ -129,7 +128,7 @@ export default function PackageVersions() {
       </div>
 
       {loading && (
-        <div className="rounded-medium border border-line-grey bg-white px-4 py-6">
+        <div className="rounded-medium border border-line-grey bg-surface px-4 py-6">
           <TruckLoader size="sm" label={t('packageVersions.loading')} />
         </div>
       )}
@@ -137,7 +136,7 @@ export default function PackageVersions() {
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-3.25 text-[13px]"
+          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-surface px-4 py-3.25 text-[13px]"
         >
           <span>{t('packageVersions.loadError')}</span>
           <button
@@ -151,13 +150,13 @@ export default function PackageVersions() {
       )}
 
       {!loading && !error && versions?.length === 0 && (
-        <div className="rounded-medium border border-line-grey bg-white px-4 py-6 text-[13px] text-grey">
+        <div className="rounded-medium border border-line-grey bg-surface px-4 py-6 text-[13px] text-grey">
           {t('packageVersions.empty')}
         </div>
       )}
 
       {!loading && versions && versions.length > 0 && (
-        <div className="overflow-hidden rounded-medium border border-line-grey bg-white">
+        <div className="overflow-hidden rounded-medium border border-line-grey bg-surface">
           <table className="w-full table-fixed border-collapse text-[13px] text-anthracite">
             <thead className="border-b border-line-grey bg-background">
               <tr>

@@ -17,12 +17,12 @@ import be.pxl.services.runtime.domain.IncomingInterface;
 
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.INCOMING_DIR;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.extractModifyTime;
-import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isEligibleXmlFile;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isEligibleIncomingFile;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isMissingFileError;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.joinPath;
 
 /**
- * Bounded streaming scanner for ready customer XML files in {@code incoming/} directories
+ * Bounded streaming scanner for ready customer interface files in {@code incoming/} directories
  * with fair round-robin customer rotation and uncapped backlog observation for KEDA/alerts.
  */
 final class SftpIncomingScanner {
@@ -36,13 +36,20 @@ final class SftpIncomingScanner {
     private final SftpDirectoryOperations directoryOps;
     private final String rootDir;
     private final int maxScanEntries;
+    private final List<String> allowedExtensions;
     private final AtomicInteger customerCursor = new AtomicInteger(0);
     private final AtomicInteger observedBacklogCount = new AtomicInteger(0);
 
-    SftpIncomingScanner(SftpDirectoryOperations directoryOps, String rootDir, int maxScanEntries) {
+    SftpIncomingScanner(
+            SftpDirectoryOperations directoryOps,
+            String rootDir,
+            int maxScanEntries,
+            List<String> allowedExtensions
+    ) {
         this.directoryOps = directoryOps;
         this.rootDir = rootDir;
         this.maxScanEntries = maxScanEntries;
+        this.allowedExtensions = List.copyOf(allowedExtensions);
     }
 
     int lastObservedBacklogCount() {
@@ -156,13 +163,13 @@ final class SftpIncomingScanner {
         }
     }
 
-    private static void collectOrCountEligible(
+    private void collectOrCountEligible(
             SftpClient.DirEntry entry,
             IncomingLocation location,
             int targetSize,
             ScanState state
     ) {
-        if (!isEligibleXmlFile(entry, state.cutoff)) {
+        if (!isEligibleIncomingFile(entry, state.cutoff, allowedExtensions)) {
             return;
         }
         state.recordEligible();
