@@ -15,31 +15,32 @@ resources:
   - runtime-public-exposure.yaml
 
 # ==============================================================================
-# REPLICA SCALING (PRODUCTION WITH +1 HOT SPARE)
-# - Preparation Services: 2 min + 1 hot spare = 3 baseline replicas (max 4 via HPA)
-# - Shared SFTPGo:        2 min + 1 hot spare = 3 baseline replicas (max 4 via HPA)
-# - Runtime Services:     2 min + 1 hot spare = 3 baseline replicas (max 5 via HPA)
+# REPLICA SCALING (PRODUCTION — TUNED FOR SINGLE 8 vCPU / 8 GiB WORKER VM)
+# - Preparation Services: 1 min + 1 hot spare = 2 baseline replicas (max 3 via HPA)
+# - Shared SFTPGo:        1 min + 1 hot spare = 2 baseline replicas (max 3 via HPA)
+# - Runtime Services:     1 min + 1 hot spare = 2 baseline replicas (max 4 via KEDA / 3 via HPA)
 # ==============================================================================
 replicas:
   - name: frontend
-    count: 3
+    count: 2
   - name: mapping-converter
-    count: 3
+    count: 2
   - name: mapping-proposal
-    count: 3
+    count: 2
   - name: version-control-backend
-    count: 3
+    count: 2
   - name: sftp-shared
-    count: 3
+    count: 2
   - name: runtime-backend
-    count: 3
+    count: 2
   - name: sftp-runtime
-    count: 3
+    count: 2
 
 # ==============================================================================
-# CONTAINER IMAGES (PRODUCTION: Independent Version Pinning per Microservice)
-# Each service has its own `newTag` entry below, so you can release and pin
-# versions independently (e.g. frontend on v1.2.0 while mapping-proposal runs v2.0.0).
+# CONTAINER IMAGES (PRODUCTION: Bootstrap `v1.0.0` tag for initial sync)
+# Argo CD ignores `.spec.template.spec.containers[].image` (Hybrid GitOps), so
+# ongoing Production releases pin exact tested `@sha256:...` digests via
+# `.github/workflows/service-cd.yml` on `Testing -> main` merges.
 # ==============================================================================
 images:
   # 1. Preparation Stage — NGINX Frontend

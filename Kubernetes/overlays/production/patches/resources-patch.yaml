@@ -1,7 +1,9 @@
 # ==============================================================================
 # PRODUCTION ENVIRONMENT: RESOURCE, QUOTA, PDB & STORAGE SIZING PATCHES
 # Tuned specifically to fit inside an 8 vCPU / 8 GB RAM / 128 GB Disk Worker VM
-# running Longhorn + 5 replicas of each service (25 application pods + 2 SFTP pods)
+# alongside Longhorn, Monitoring, Envoy Gateway, KEDA, Argo CD, and Keycloak.
+# Multi-replica deployments use maxSurge=0 / maxUnavailable=1 so rollouts keep
+# >=1 pod serving traffic without requiring extra surge RAM on a single worker.
 # ==============================================================================
 apiVersion: v1
 kind: ResourceQuota
@@ -21,6 +23,11 @@ kind: Deployment
 metadata:
   name: frontend
 spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   template:
     spec:
       nodeSelector:
@@ -40,6 +47,11 @@ kind: Deployment
 metadata:
   name: mapping-converter
 spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   template:
     spec:
       nodeSelector:
@@ -59,6 +71,11 @@ kind: Deployment
 metadata:
   name: mapping-proposal
 spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   template:
     spec:
       nodeSelector:
@@ -78,6 +95,11 @@ kind: Deployment
 metadata:
   name: version-control-backend
 spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   template:
     spec:
       nodeSelector:
@@ -97,6 +119,11 @@ kind: Deployment
 metadata:
   name: runtime-backend
 spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   template:
     spec:
       nodeSelector:
@@ -116,6 +143,11 @@ kind: Deployment
 metadata:
   name: sftp-shared
 spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   template:
     spec:
       nodeSelector:
@@ -126,6 +158,11 @@ kind: Deployment
 metadata:
   name: sftp-runtime
 spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   template:
     spec:
       nodeSelector:
@@ -136,49 +173,49 @@ kind: PodDisruptionBudget
 metadata:
   name: frontend-pdb
 spec:
-  minAvailable: 2
+  minAvailable: 1
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: mapping-converter-pdb
 spec:
-  minAvailable: 2
+  minAvailable: 1
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: mapping-proposal-pdb
 spec:
-  minAvailable: 2
+  minAvailable: 1
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: version-control-backend-pdb
 spec:
-  minAvailable: 2
+  minAvailable: 1
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: sftp-shared-pdb
 spec:
-  minAvailable: 2
+  minAvailable: 1
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: runtime-backend-pdb
 spec:
-  minAvailable: 2
+  minAvailable: 1
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: sftp-runtime-pdb
 spec:
-  minAvailable: 2
+  minAvailable: 1
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -214,7 +251,7 @@ spec:
         - name: keycloak
           resources:
             requests:
-              cpu: 200m
+              cpu: 150m
               memory: 384Mi
             limits:
               cpu: 1000m
@@ -233,8 +270,8 @@ spec:
         - name: postgres
           resources:
             requests:
-              cpu: 100m
-              memory: 192Mi
+              cpu: 50m
+              memory: 128Mi
             limits:
               cpu: 500m
               memory: 512Mi

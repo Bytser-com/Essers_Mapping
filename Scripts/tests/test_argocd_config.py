@@ -106,6 +106,31 @@ class ArgoCdConfigTests(unittest.TestCase):
                 self.assertIn("imagePullSecrets: []", text)
                 self.assertNotIn("name: ghcr-pull-secret", text)
 
+    def test_argocd_applications_ignore_keda_scaledobject_mutations(self):
+        for env in ("testing", "production"):
+            with self.subTest(env=env):
+                app = (ARGOCD_DIR / "applications" / f"{env}.yaml").read_text(encoding="utf-8")
+                self.assertIn("kind: ScaledObject", app)
+                self.assertIn("keda-operator", app)
+
+    def test_argocd_applications_use_hybrid_image_ignore_for_service_cd(self):
+        for env in ("testing", "production"):
+            with self.subTest(env=env):
+                app = (ARGOCD_DIR / "applications" / f"{env}.yaml").read_text(encoding="utf-8")
+                self.assertIn(".spec.template.spec.containers[].image", app)
+        workflow = (ROOT / ".github/workflows/service-cd.yml").read_text(encoding="utf-8")
+        self.assertIn("needs.select.outputs.branch == 'main' && 'production' || 'testing'", workflow)
+        self.assertNotIn("gitops_handoff:", workflow)
+
+    def test_production_overlay_fits_single_8gb_worker(self):
+        kustomization = (ROOT / "Kubernetes/overlays/production/kustomization.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("count: 3", kustomization)
+        hpa = (ROOT / "Kubernetes/overlays/production/hpa.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("minReplicas: 3", hpa)
+        patch = (ROOT / "Kubernetes/overlays/production/patches/resources-patch.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("minAvailable: 2", patch)
+        self.assertIn("maxSurge: 0", patch)
+
 
 if __name__ == "__main__":
     unittest.main()

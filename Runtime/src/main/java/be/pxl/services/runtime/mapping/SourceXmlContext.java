@@ -1,7 +1,6 @@
 package be.pxl.services.runtime.mapping;
 
 import java.util.List;
-import java.util.Optional;
 
 import be.pxl.services.runtime.mapping.model.XmlPath;
 
@@ -17,9 +16,4 @@ public interface SourceXmlContext {
      * the current repeating element). Returns an empty list if not present.
      */
     List<String> resolveValues(XmlPath sourcePath);
-
-    default Optional<String> resolveFirstValue(XmlPath sourcePath) {
-        List<String> values = resolveValues(sourcePath);
-        return values.isEmpty() ? Optional.empty() : Optional.of(values.getFirst());
-    }
 }

@@ -43,7 +43,7 @@ export default function ApproveProposalDialog({
       <dialog
         open
         aria-labelledby="approve-dialog-title"
-        className="dialog-panel-enter static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white"
+        className="dialog-panel-enter static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-surface"
       >
         <h2 id="approve-dialog-title" className={`m-0 font-title text-xl font-bold ${override ? "text-red" : ""}`}>
           {override ? t("approveDialog.overrideTitle") : t("approveDialog.normalTitle")}
@@ -73,7 +73,7 @@ export default function ApproveProposalDialog({
             rows={3}
             disabled={isSubmitting}
             autoFocus
-            className="px-3.5 py-2.5 border border-line-grey rounded-small text-sm outline-none resize-none focus:border-anthracite"
+            className="px-3.5 py-2.5 border border-line-grey rounded-small bg-surface text-sm text-anthracite outline-none resize-none focus:border-anthracite"
           />
           <div className="flex justify-end text-[11px]">
             <span className="text-grey tabular-nums">

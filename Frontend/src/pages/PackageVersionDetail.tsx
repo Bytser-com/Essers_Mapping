@@ -9,11 +9,11 @@ import { useTranslation } from '../i18n'
 // (Figma "09 · Versie bekijken" → "Lijst – wijzigingen"). Each cell's width includes its padding.
 const MAPPING_CELL = 'w-[268px] pl-4 pr-3' // 16 + 240 + 12
 const OLD_VALUE_CELL = 'w-[435px] pr-3' // 423 + 12
-const NEW_VALUE_CELL = 'pr-4' // rest of the width 
+const NEW_VALUE_CELL = 'pr-4' // rest of the width
 
 const HEADER_TEXT = 'py-2.5 text-left align-middle text-[11px] font-bold tracking-[0.66px] text-grey'
 const BODY_CELL = 'py-[13px] align-middle break-words'
-const MESSAGE_BOX = 'rounded-medium border border-line-grey bg-white px-4 py-6 text-[13px] text-grey'
+const MESSAGE_BOX = 'rounded-medium border border-line-grey bg-surface px-4 py-6 text-[13px] text-grey'
 const EMPTY = '—'
 
 // Highlight colours as on GitHub: removed red, added green
@@ -160,13 +160,13 @@ export default function PackageVersionDetail() {
             </header>
 
             {activatedVersion === version && (
-                <output className="rounded-medium border border-line-grey bg-white px-4 py-3.25 text-[13px]">
+                <output className="rounded-medium border border-line-grey bg-surface px-4 py-3.25 text-[13px]">
                     {t('packageVersionDetail.activatedNotice', { num: versionNumber(version) })}
                 </output>
             )}
 
             {activateError && (
-                <div role="alert" className="rounded-medium border border-red bg-white px-4 py-3.25 text-[13px] text-red">
+                <div role="alert" className="rounded-medium border border-red bg-surface px-4 py-3.25 text-[13px] text-red">
                     {t('packageVersionDetail.activateError')}
                 </div>
             )}
@@ -180,7 +180,7 @@ export default function PackageVersionDetail() {
             {error && (
                 <div
                     role="alert"
-                    className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-3.25 text-[13px]"
+                    className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-surface px-4 py-3.25 text-[13px]"
                 >
                     <span>{t('packageVersionDetail.loadError')}</span>
                     <button
@@ -195,7 +195,7 @@ export default function PackageVersionDetail() {
 
             {!loading && !error && detail && (
                 <>
-                    <section className="rounded-medium border border-line-grey bg-white px-4 py-3.5">
+                    <section className="rounded-medium border border-line-grey bg-surface px-4 py-3.5">
                         <p className="m-0 text-xs text-grey">{t('packageVersionDetail.descriptionHeading')}</p>
                         <p className="m-0 mt-1.5 whitespace-normal wrap-break-word text-[13px] text-anthracite">
                             {detail.description || EMPTY}
@@ -217,7 +217,7 @@ export default function PackageVersionDetail() {
                     )}
 
                     {hasChanges && (
-                        <div className="overflow-hidden rounded-medium border border-line-grey bg-white">
+                        <div className="overflow-hidden rounded-medium border border-line-grey bg-surface">
                             <table className="w-full table-fixed border-collapse text-[13px] text-anthracite">
                                 <thead className="border-b border-line-grey bg-background">
                                     <tr>
@@ -258,7 +258,7 @@ export default function PackageVersionDetail() {
                     <dialog
                         open
                         aria-labelledby="activate-dialog-title"
-                        className="dialog-panel-enter static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white border border-line-grey shadow-lg"
+                        className="dialog-panel-enter static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-surface border border-line-grey shadow-lg"
                     >
                         <h2 id="activate-dialog-title" className="m-0 font-title text-xl font-bold text-anthracite">
                             {t('packageVersionDetail.activateDialogTitle', { num: versionNumber(version) })}

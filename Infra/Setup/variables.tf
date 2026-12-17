@@ -114,7 +114,7 @@ variable "debian_vm_username" {
 
 variable "debian_vm_dns_servers" {
   type        = list(string)
-  default     = ["1.1.1.1", "1.1.0.0"]
+  default     = ["86.54.11.100", "86.54.11.200"]
   description = "The list of DNS servers to be used by the Debian VM."
 }
 

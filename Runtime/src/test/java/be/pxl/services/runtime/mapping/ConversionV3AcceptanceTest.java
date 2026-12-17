@@ -119,59 +119,22 @@ class ConversionV3AcceptanceTest {
         // 2x E1BPADR1
         List<Element> addresses = directChildren(replica, "E1BPADR1");
         assertThat(addresses).hasSize(2);
-
-        Element addr1 = addresses.get(0);
-        assertThat(singleChildText(addr1, "CITY")).isEqualTo("Hasselt");
-        assertThat(singleChildText(addr1, "COUNTRY")).isEqualTo("BE");
-        assertThat(singleChildText(addr1, "STREET")).isEqualTo("Kempische Steenweg 12 Bus A,Hasselt 3500");
-        assertThat(singleChildText(addr1, "TEL1_NUMBER")).isEqualTo("+3211000001");
-        assertThat(singleChildText(addr1, "ADDR_NO")).isEqualTo("ID-CUST001_NOURYON");
-
-        Element addr2 = addresses.get(1);
-        assertThat(singleChildText(addr2, "CITY")).isEqualTo("Antwerp");
-        assertThat(singleChildText(addr2, "COUNTRY")).isEqualTo("BE");
-        assertThat(singleChildText(addr2, "STREET")).isEqualTo("Havenlaan 88 Antwerp 2000");
-        assertThat(singleChildText(addr2, "TEL1_NUMBER")).isEqualTo("+3230000002");
-        assertThat(singleChildText(addr2, "ADDR_NO")).isEqualTo("ID-UNKNOWN_NOURYON");
+        assertAddress(addresses.get(0), "Hasselt", "BE",
+                "Kempische Steenweg 12 Bus A,Hasselt 3500", "+3211000001", "ID-CUST001_NOURYON");
+        assertAddress(addresses.get(1), "Antwerp", "BE",
+                "Havenlaan 88 Antwerp 2000", "+3230000002", "ID-UNKNOWN_NOURYON");
 
         // 2x E1BPDLVPARTNER matching ADDR_NO
-        List<Element> partners = directChildren(replica, "E1BPDLVPARTNER");
-        assertThat(partners).hasSize(2);
-        assertThat(singleChildText(partners.get(0), "PARTNER_NO")).isEqualTo("ID-CUST001_NOURYON");
-        assertThat(singleChildText(partners.get(1), "PARTNER_NO")).isEqualTo("ID-UNKNOWN_NOURYON");
+        assertPartnerNos(replica, "ID-CUST001_NOURYON", "ID-UNKNOWN_NOURYON");
 
-        // 1:N DELIV_NUMB in all 3 target segments
-        assertThat(singleChildText(singleChild(replica, "E1BPDLVHDUNITM"), "DELIV_NUMB")).isEqualTo("0080045678");
-        assertThat(singleChildText(singleChild(replica, "E1BPDLVITEMRPO"), "DELIV_NUMB")).isEqualTo("0080045678");
-        Element header = singleChild(replica, "E1BPOBDLVHDR");
-        assertThat(singleChildText(header, "DELIV_NUMB")).isEqualTo("0080045678");
-
-        // 0:1 constants in E1BPOBDLVHDR
-        assertThat(singleChildText(header, "EMPLOYEES")).isEqualTo("10");
-        assertThat(singleChildText(header, "TEMPERATURE")).isEqualTo("7.5");
+        // 1:N DELIV_NUMB + 0:1 constants
+        assertDeliveryHeader(replica, "0080045678", "10", "7.5");
 
         // 3x E1BPOBDLVITEM with exact DLV_QTY_STOCK and NET_WEIGHT_CALC
-        List<Element> items = directChildren(replica, "E1BPOBDLVITEM");
-        assertThat(items).hasSize(3);
-
-        assertThat(singleChildText(items.get(0), "DLV_QTY_STOCK")).isEqualTo("45");
-        assertThat(singleChildText(items.get(0), "NET_WEIGHT_CALC")).isEqualTo("22.25");
-
-        assertThat(singleChildText(items.get(1), "DLV_QTY_STOCK")).isEqualTo("25");
-        assertThat(singleChildText(items.get(1), "NET_WEIGHT_CALC")).isEqualTo("14.75");
-
-        assertThat(singleChildText(items.get(2), "DLV_QTY_STOCK")).isEqualTo("5");
-        assertThat(singleChildText(items.get(2), "NET_WEIGHT_CALC")).isEqualTo("1.25");
+        assertItemLines(replica, List.of("45", "25", "5"), List.of("22.25", "14.75", "1.25"));
 
         // 1:0 fields REGION and CEONAME must NOT appear anywhere in output XML
-        assertThat(doc.getElementsByTagName("REGION").getLength()).isZero();
-        assertThat(doc.getElementsByTagName("CEONAME").getLength()).isZero();
-        assertThat(outputXml)
-                .doesNotContain("REGION")
-                .doesNotContain("CEONAME")
-                .doesNotContain("LIMBURG-UNMAPPED")
-                .doesNotContain("ANTWERP-UNMAPPED")
-                .doesNotContain("CEO-LINE");
+        assertDroppedFieldsAbsent(doc, outputXml);
     }
 
     @Test
@@ -188,28 +151,14 @@ class ConversionV3AcceptanceTest {
         Element replica = singleChild(singleChild(root, "IDOC"), "E1SHP_OBDLV_SAVE_REPLICA");
 
         // 1:1, CONCAT, and COND produce empty elements; 0:1 constants retain their values
-        Element addr = singleChild(replica, "E1BPADR1");
-        assertThat(singleChildText(addr, "CITY")).isEmpty();
-        assertThat(singleChildText(addr, "COUNTRY")).isEqualTo("BE");
-        assertThat(singleChildText(addr, "STREET")).isEmpty();
-        assertThat(singleChildText(addr, "TEL1_NUMBER")).isEmpty();
-        assertThat(singleChildText(addr, "ADDR_NO")).isEqualTo("ID-UNKNOWN_NOURYON");
-
-        Element partner = singleChild(replica, "E1BPDLVPARTNER");
-        assertThat(singleChildText(partner, "PARTNER_NO")).isEqualTo("ID-UNKNOWN_NOURYON");
+        assertAddress(singleChild(replica, "E1BPADR1"), "", "BE", "", "", "ID-UNKNOWN_NOURYON");
+        assertPartnerNos(replica, "ID-UNKNOWN_NOURYON");
 
         // 1:N missing fields produce empty elements in all 3 segments; constants stay intact
-        assertThat(singleChildText(singleChild(replica, "E1BPDLVHDUNITM"), "DELIV_NUMB")).isEmpty();
-        assertThat(singleChildText(singleChild(replica, "E1BPDLVITEMRPO"), "DELIV_NUMB")).isEmpty();
-        Element header = singleChild(replica, "E1BPOBDLVHDR");
-        assertThat(singleChildText(header, "DELIV_NUMB")).isEmpty();
-        assertThat(singleChildText(header, "EMPLOYEES")).isEqualTo("10");
-        assertThat(singleChildText(header, "TEMPERATURE")).isEqualTo("7.5");
+        assertDeliveryHeader(replica, "", "10", "7.5");
 
         // FORM targets evaluate cleanly with missing vars treated as 0
-        Element item = singleChild(replica, "E1BPOBDLVITEM");
-        assertThat(singleChildText(item, "DLV_QTY_STOCK")).isEqualTo("0");
-        assertThat(singleChildText(item, "NET_WEIGHT_CALC")).isEqualTo("1.25");
+        assertItemLines(replica, List.of("0"), List.of("1.25"));
     }
 
     @Test
@@ -287,43 +236,22 @@ class ConversionV3AcceptanceTest {
 
         // First IDOC: 2 addresses, 3 items
         Element replica1 = singleChild(idocs.get(0), "E1SHP_OBDLV_SAVE_REPLICA");
-        assertThat(singleChildText(singleChild(replica1, "E1BPOBDLVHDR"), "DELIV_NUMB")).isEqualTo("DEL-100");
-        assertThat(singleChildText(singleChild(replica1, "E1BPDLVHDUNITM"), "DELIV_NUMB")).isEqualTo("DEL-100");
-        assertThat(singleChildText(singleChild(replica1, "E1BPDLVITEMRPO"), "DELIV_NUMB")).isEqualTo("DEL-100");
-
+        assertDeliveryNumberInAllSegments(replica1, "DEL-100");
         List<Element> addrList1 = directChildren(replica1, "E1BPADR1");
         assertThat(addrList1).hasSize(2);
-        assertThat(singleChildText(addrList1.get(0), "CITY")).isEqualTo("Hasselt");
-        assertThat(singleChildText(addrList1.get(0), "ADDR_NO")).isEqualTo("ID-P100_NOURYON");
-        assertThat(singleChildText(addrList1.get(1), "CITY")).isEqualTo("Genk");
+        assertAddressCityAndAddrNo(addrList1.get(0), "Hasselt", "ID-P100_NOURYON");
+        assertAddressCityAndAddrNo(addrList1.get(1), "Genk", "ID-AG_NOURYON");
         assertThat(singleChildText(addrList1.get(1), "STREET")).isEqualTo("Side 2 B,Genk 3600");
-        assertThat(singleChildText(addrList1.get(1), "ADDR_NO")).isEqualTo("ID-AG_NOURYON");
-
-        List<Element> items1 = directChildren(replica1, "E1BPOBDLVITEM");
-        assertThat(items1).hasSize(3);
-        assertThat(items1.stream().map(el -> singleChildText(el, "DLV_QTY_STOCK")).toList())
-                .containsExactly("9", "25", "4");
-        assertThat(items1.stream().map(el -> singleChildText(el, "NET_WEIGHT_CALC")).toList())
-                .containsExactly("11.25", "13.25", "9.25");
+        assertItemLines(replica1, List.of("9", "25", "4"), List.of("11.25", "13.25", "9.25"));
 
         // Second IDOC: 1 address, 2 items
         Element replica2 = singleChild(idocs.get(1), "E1SHP_OBDLV_SAVE_REPLICA");
-        assertThat(singleChildText(singleChild(replica2, "E1BPOBDLVHDR"), "DELIV_NUMB")).isEqualTo("DEL-200");
-        assertThat(singleChildText(singleChild(replica2, "E1BPDLVHDUNITM"), "DELIV_NUMB")).isEqualTo("DEL-200");
-        assertThat(singleChildText(singleChild(replica2, "E1BPDLVITEMRPO"), "DELIV_NUMB")).isEqualTo("DEL-200");
-
+        assertDeliveryNumberInAllSegments(replica2, "DEL-200");
         List<Element> addrList2 = directChildren(replica2, "E1BPADR1");
         assertThat(addrList2).hasSize(1);
-        assertThat(singleChildText(addrList2.get(0), "CITY")).isEqualTo("Leuven");
+        assertAddressCityAndAddrNo(addrList2.get(0), "Leuven", "ID-UNKNOWN_NOURYON");
         assertThat(singleChildText(addrList2.get(0), "TEL1_NUMBER")).isEqualTo("dispatch@leuven.example");
-        assertThat(singleChildText(addrList2.get(0), "ADDR_NO")).isEqualTo("ID-UNKNOWN_NOURYON");
-
-        List<Element> items2 = directChildren(replica2, "E1BPOBDLVITEM");
-        assertThat(items2).hasSize(2);
-        assertThat(items2.stream().map(el -> singleChildText(el, "DLV_QTY_STOCK")).toList())
-                .containsExactly("70", "20");
-        assertThat(items2.stream().map(el -> singleChildText(el, "NET_WEIGHT_CALC")).toList())
-                .containsExactly("11.25", "1.25");
+        assertItemLines(replica2, List.of("70", "20"), List.of("11.25", "1.25"));
     }
 
     @Test
@@ -460,36 +388,88 @@ class ConversionV3AcceptanceTest {
 
         List<Element> addresses = directChildren(replica, "E1BPADR1");
         assertThat(addresses).hasSize(2);
-
-        Element addr1 = addresses.get(0);
-        assertThat(addr1.getAttribute("SEGMENT")).isEqualTo("10");
-        assertThat(singleChildText(addr1, "ADDR_NO")).isEqualTo("P-001");
-        assertThat(singleChildText(addr1, "CITY")).isEqualTo("Hasselt");
-        assertThat(singleChildText(addr1, "COUNTRY")).isEqualTo("BE");
-        assertThat(singleChildText(addr1, "NAME_3")).isEmpty();
-        assertThat(singleChildText(addr1, "TEL1_NUMBER")).isEmpty();
-
-        Element addr1Sub = singleChild(addr1, "E1BPADR11");
-        assertThat(addr1Sub.getAttribute("SEGMENT")).isEqualTo("100");
-        assertThat(singleChildText(addr1Sub, "COUNTRYISO")).isEqualTo("BE");
-        assertThat(singleChildText(addr1Sub, "E_MAIL")).isEqualTo("orders@essers.example");
-
-        Element addr2 = addresses.get(1);
-        assertThat(addr2.getAttribute("SEGMENT")).isEqualTo("20");
-        assertThat(singleChildText(addr2, "ADDR_NO")).isEqualTo("P-002");
-        assertThat(singleChildText(addr2, "CITY")).isEqualTo("Genk");
-        assertThat(singleChildText(addr2, "COUNTRY")).isEqualTo("NL");
-        assertThat(singleChildText(addr2, "NAME_3")).isEmpty();
-        assertThat(singleChildText(addr2, "TEL1_NUMBER")).isEmpty();
+        assertLegacyV1Address(addresses.get(0), "10", "P-001", "Hasselt", "BE");
+        assertLegacyV1SubAddress(addresses.get(0), "100", "BE", "orders@essers.example");
+        assertLegacyV1Address(addresses.get(1), "20", "P-002", "Genk", "NL");
 
         List<Element> deadlines = directChildren(replica, "E1BPDLVDEADLN");
         assertThat(deadlines).hasSize(2);
-        assertThat(deadlines.get(0).getAttribute("SEGMENT")).isEqualTo("30");
-        assertThat(singleChildText(deadlines.get(0), "TIMESTAMP_UTC")).isEqualTo("20261201");
-        assertThat(singleChildText(deadlines.get(0), "TIMETYPE")).isEqualTo("006");
-        assertThat(deadlines.get(1).getAttribute("SEGMENT")).isEqualTo("31");
-        assertThat(singleChildText(deadlines.get(1), "TIMESTAMP_UTC")).isEqualTo("20261205");
-        assertThat(singleChildText(deadlines.get(1), "TIMETYPE")).isEqualTo("007");
+        assertDeadline(deadlines.get(0), "30", "20261201", "006");
+        assertDeadline(deadlines.get(1), "31", "20261205", "007");
+    }
+
+    private static void assertAddress(
+            Element addr, String city, String country, String street, String tel, String addrNo) {
+        assertThat(singleChildText(addr, "CITY")).isEqualTo(city);
+        assertThat(singleChildText(addr, "COUNTRY")).isEqualTo(country);
+        assertThat(singleChildText(addr, "STREET")).isEqualTo(street);
+        assertThat(singleChildText(addr, "TEL1_NUMBER")).isEqualTo(tel);
+        assertThat(singleChildText(addr, "ADDR_NO")).isEqualTo(addrNo);
+    }
+
+    private static void assertAddressCityAndAddrNo(Element addr, String city, String addrNo) {
+        assertThat(singleChildText(addr, "CITY")).isEqualTo(city);
+        assertThat(singleChildText(addr, "ADDR_NO")).isEqualTo(addrNo);
+    }
+
+    private static void assertPartnerNos(Element replica, String... expectedPartnerNos) {
+        List<Element> partners = directChildren(replica, "E1BPDLVPARTNER");
+        assertThat(partners.stream().map(el -> singleChildText(el, "PARTNER_NO")).toList())
+                .containsExactly(expectedPartnerNos);
+    }
+
+    private static void assertDeliveryNumberInAllSegments(Element replica, String expectedDeliv) {
+        assertThat(singleChildText(singleChild(replica, "E1BPDLVHDUNITM"), "DELIV_NUMB")).isEqualTo(expectedDeliv);
+        assertThat(singleChildText(singleChild(replica, "E1BPDLVITEMRPO"), "DELIV_NUMB")).isEqualTo(expectedDeliv);
+        assertThat(singleChildText(singleChild(replica, "E1BPOBDLVHDR"), "DELIV_NUMB")).isEqualTo(expectedDeliv);
+    }
+
+    private static void assertDeliveryHeader(Element replica, String deliv, String employees, String temperature) {
+        assertDeliveryNumberInAllSegments(replica, deliv);
+        Element header = singleChild(replica, "E1BPOBDLVHDR");
+        assertThat(singleChildText(header, "EMPLOYEES")).isEqualTo(employees);
+        assertThat(singleChildText(header, "TEMPERATURE")).isEqualTo(temperature);
+    }
+
+    private static void assertItemLines(Element replica, List<String> expectedQty, List<String> expectedWeight) {
+        List<Element> items = directChildren(replica, "E1BPOBDLVITEM");
+        assertThat(items.stream().map(el -> singleChildText(el, "DLV_QTY_STOCK")).toList())
+                .containsExactlyElementsOf(expectedQty);
+        assertThat(items.stream().map(el -> singleChildText(el, "NET_WEIGHT_CALC")).toList())
+                .containsExactlyElementsOf(expectedWeight);
+    }
+
+    private static void assertDroppedFieldsAbsent(Document doc, String outputXml) {
+        assertThat(doc.getElementsByTagName("REGION").getLength()).isZero();
+        assertThat(doc.getElementsByTagName("CEONAME").getLength()).isZero();
+        assertThat(outputXml)
+                .doesNotContain("REGION")
+                .doesNotContain("CEONAME")
+                .doesNotContain("LIMBURG-UNMAPPED")
+                .doesNotContain("ANTWERP-UNMAPPED")
+                .doesNotContain("CEO-LINE");
+    }
+
+    private static void assertLegacyV1Address(Element addr, String segment, String addrNo, String city, String country) {
+        assertThat(addr.getAttribute("SEGMENT")).isEqualTo(segment);
+        assertThat(singleChildText(addr, "ADDR_NO")).isEqualTo(addrNo);
+        assertThat(singleChildText(addr, "CITY")).isEqualTo(city);
+        assertThat(singleChildText(addr, "COUNTRY")).isEqualTo(country);
+        assertThat(singleChildText(addr, "NAME_3")).isEmpty();
+        assertThat(singleChildText(addr, "TEL1_NUMBER")).isEmpty();
+    }
+
+    private static void assertLegacyV1SubAddress(Element addr, String segment, String countryIso, String email) {
+        Element sub = singleChild(addr, "E1BPADR11");
+        assertThat(sub.getAttribute("SEGMENT")).isEqualTo(segment);
+        assertThat(singleChildText(sub, "COUNTRYISO")).isEqualTo(countryIso);
+        assertThat(singleChildText(sub, "E_MAIL")).isEqualTo(email);
+    }
+
+    private static void assertDeadline(Element deadline, String segment, String timestampUtc, String timeType) {
+        assertThat(deadline.getAttribute("SEGMENT")).isEqualTo(segment);
+        assertThat(singleChildText(deadline, "TIMESTAMP_UTC")).isEqualTo(timestampUtc);
+        assertThat(singleChildText(deadline, "TIMETYPE")).isEqualTo(timeType);
     }
 
     @Test

@@ -19,24 +19,14 @@ public record ClaimedInterface(
         Instant uploadedAt
 ) {
     public ClaimedInterface {
-        customer = requireExactNonBlank(customer, "customer");
-        messageType = requireExactNonBlank(messageType, "messageType");
-        filename = requireExactNonBlank(filename, "filename");
-        claimedPath = requireExactNonBlank(claimedPath, "claimedPath");
+        customer = DomainValidation.requireExactNonBlank(customer, "customer");
+        messageType = DomainValidation.requireExactNonBlank(messageType, "messageType");
+        filename = DomainValidation.requireExactNonBlank(filename, "filename");
+        claimedPath = DomainValidation.requireExactNonBlank(claimedPath, "claimedPath");
     }
 
     /** A claim without a known upload time. */
     public ClaimedInterface(String customer, String messageType, String filename, String claimedPath) {
         this(customer, messageType, filename, claimedPath, null);
-    }
-
-    private static String requireExactNonBlank(String value, String field) {
-        if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(field + " must not be blank");
-        }
-        if (!value.equals(value.trim())) {
-            throw new IllegalArgumentException(field + " must not have leading or trailing whitespace");
-        }
-        return value;
     }
 }

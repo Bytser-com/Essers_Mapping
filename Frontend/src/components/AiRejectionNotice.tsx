@@ -40,7 +40,7 @@ export default function AiRejectionNotice({ aiReview }: Readonly<{ aiReview: AiR
   return (
     <div
       role="alert"
-      className="flex flex-col gap-2.5 p-4 rounded-small border border-red/40 bg-[#fee2e2] text-anthracite shadow-xs"
+      className="flex flex-col gap-2.5 p-4 rounded-small border border-red/40 bg-red-light text-anthracite shadow-xs"
     >
       <div className="flex items-start gap-3">
         <img src={iconError} alt="" width={20} height={20} className="mt-0.5 shrink-0" />
@@ -58,7 +58,7 @@ export default function AiRejectionNotice({ aiReview }: Readonly<{ aiReview: AiR
       </div>
 
       {findings.length > 0 && (
-        <ol className="flex flex-col m-0 ml-8 p-0 list-none rounded bg-white/80 border border-red/25 divide-y divide-red/15">
+        <ol className="flex flex-col m-0 ml-8 p-0 list-none rounded bg-surface/80 border border-red/25 divide-y divide-red/15">
           {findings.map((finding, idx) => (
             <li key={idx} className="flex items-start gap-2.5 px-3 py-2 text-xs text-anthracite leading-relaxed">
               <span className="inline-flex items-center justify-center size-4 rounded-full bg-red text-white text-[10px] font-bold shrink-0 mt-0.5">

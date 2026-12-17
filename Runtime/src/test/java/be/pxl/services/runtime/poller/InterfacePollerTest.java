@@ -1,11 +1,8 @@
 package be.pxl.services.runtime.poller;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -26,6 +23,8 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
 
+import be.pxl.services.runtime.MutableTestClock;
+import be.pxl.services.runtime.RuntimeTestProperties;
 import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
@@ -70,7 +69,7 @@ class InterfacePollerTest {
     private ExecutorService workerExecutor;
     private SimpleMeterRegistry meterRegistry;
     private RuntimeMetrics metrics;
-    private MutableClock clock;
+    private MutableTestClock clock;
     private InterfacePoller poller;
 
     @BeforeEach
@@ -81,7 +80,7 @@ class InterfacePollerTest {
         workerExecutor = Executors.newSingleThreadExecutor();
         meterRegistry = new SimpleMeterRegistry();
         metrics = new RuntimeMetrics(meterRegistry);
-        clock = new MutableClock(Instant.parse("2026-11-27T12:00:00Z"));
+        clock = new MutableTestClock(Instant.parse("2026-11-27T12:00:00Z"));
         poller = new InterfacePoller(
                 storage, processor, defaultProperties(1_500L, 4), metrics, taskScheduler, workerExecutor, clock);
     }
@@ -93,45 +92,24 @@ class InterfacePollerTest {
     }
 
     @Test
-    @DisplayName("drainOnce claims, processes, moves file to processed/ and updates metrics without extra scan")
+    @DisplayName("drainOnce claims, processes and updates metrics without extra scan")
     void drainOnceProcessesClaimedFileAndUpdatesMetrics() {
         IncomingInterface incoming = incomingFile("order_1.xml");
         ClaimedInterface claimed = claimedFile("order_1.xml");
 
         when(storage.listReadyIncoming(Duration.ofMillis(3_000L))).thenReturn(List.of(incoming));
-        when(storage.tryClaimAndRead(incoming, INSTANCE_ID)).thenReturn(ClaimReadResult.ready(claimed, SAMPLE_XML));
+        when(storage.tryClaimAndRead(incoming)).thenReturn(ClaimReadResult.ready(claimed, SAMPLE_XML));
 
         DrainOutcome outcome = poller.drainOnce();
         poller.stop();
 
         assertEquals(DrainOutcome.IDLE, outcome);
         verify(processor).process(claimed, SAMPLE_XML);
-        verify(storage).moveToProcessed(claimed);
         assertEquals(0, metrics.backlogCount());
         assertEquals(0, metrics.activeWorkers());
         assertEquals(1.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
         assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
         assertEquals(1L, meterRegistry.get(RuntimeMetrics.PROCESSING_DURATION_METRIC).timer().count());
-    }
-
-    @Test
-    @DisplayName("drainOnce skips redundant moveToProcessed when processor already finalized converted output")
-    void drainOnceSkipsMoveToProcessedWhenProcessorHandlesFinalization() {
-        IncomingInterface incoming = incomingFile("order_converted.xml");
-        ClaimedInterface claimed = claimedFile("order_converted.xml");
-
-        when(processor.handlesProcessedFinalization()).thenReturn(true);
-        when(storage.listReadyIncoming(Duration.ofMillis(3_000L))).thenReturn(List.of(incoming));
-        when(storage.tryClaimAndRead(incoming, INSTANCE_ID)).thenReturn(ClaimReadResult.ready(claimed, SAMPLE_XML));
-
-        DrainOutcome outcome = poller.drainOnce();
-        poller.stop();
-
-        assertEquals(DrainOutcome.IDLE, outcome);
-        verify(processor).process(claimed, SAMPLE_XML);
-        verify(storage, never()).moveToProcessed(any());
-        assertEquals(1.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
-        assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
     }
 
     @Test
@@ -147,7 +125,7 @@ class InterfacePollerTest {
         when(storage.listReadyIncoming(any()))
                 .thenReturn(List.of(incoming))
                 .thenReturn(List.of(incomingFile("q1.xml"), incomingFile("q2.xml"), incomingFile("q3.xml")));
-        when(storage.tryClaimAndRead(incoming, INSTANCE_ID)).thenReturn(ClaimReadResult.ready(claimed, SAMPLE_XML));
+        when(storage.tryClaimAndRead(incoming)).thenReturn(ClaimReadResult.ready(claimed, SAMPLE_XML));
         doAnswer(inv -> {
             workerStarted.countDown();
             releaseWorker.await(5, TimeUnit.SECONDS);
@@ -178,7 +156,7 @@ class InterfacePollerTest {
     void drainOnceSkipsAlreadyClaimedFileAndUpdatesBacklog() {
         IncomingInterface incoming = incomingFile("order_1.xml");
         when(storage.listReadyIncoming(any())).thenReturn(List.of(incoming));
-        when(storage.tryClaimAndRead(incoming, INSTANCE_ID)).thenReturn(ClaimReadResult.alreadyClaimed());
+        when(storage.tryClaimAndRead(incoming)).thenReturn(ClaimReadResult.alreadyClaimed());
 
         DrainOutcome outcome = poller.drainOnce();
         poller.stop();
@@ -186,7 +164,6 @@ class InterfacePollerTest {
         assertEquals(DrainOutcome.IDLE, outcome);
         assertEquals(0, metrics.backlogCount());
         assertEquals(0L, meterRegistry.get(RuntimeMetrics.PROCESSING_DURATION_METRIC).timer().count());
-        verify(storage, never()).readBytes(any());
         verify(processor, never()).process(any(), any());
     }
 
@@ -201,12 +178,12 @@ class InterfacePollerTest {
         ClaimedInterface goodClaimed = claimedFile("good.xml");
 
         when(storage.listReadyIncoming(any())).thenReturn(List.of(badIncoming, oversizedIncoming, goodIncoming));
-        when(storage.tryClaimAndRead(badIncoming, INSTANCE_ID))
+        when(storage.tryClaimAndRead(badIncoming))
                 .thenReturn(ClaimReadResult.ready(badClaimed, SAMPLE_XML));
-        when(storage.tryClaimAndRead(oversizedIncoming, INSTANCE_ID))
+        when(storage.tryClaimAndRead(oversizedIncoming))
                 .thenReturn(ClaimReadResult.payloadTooLarge(
                         oversizedClaimed, new InterfacePayloadTooLargeException("Exceeds 25MB limit")));
-        when(storage.tryClaimAndRead(goodIncoming, INSTANCE_ID))
+        when(storage.tryClaimAndRead(goodIncoming))
                 .thenReturn(ClaimReadResult.ready(goodClaimed, SAMPLE_XML));
         doThrow(new NullPointerException()).when(processor).process(eq(badClaimed), any());
 
@@ -215,33 +192,33 @@ class InterfacePollerTest {
 
         verify(storage).moveToError(badClaimed, "Onverwachte fout bij het verwerken (NullPointerException)");
         verify(storage).moveToError(oversizedClaimed, "Interface is te groot om te verwerken (Exceeds 25MB limit)");
-        verify(storage).moveToProcessed(goodClaimed);
+        verify(processor).process(goodClaimed, SAMPLE_XML);
         assertEquals(2.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
         assertEquals(1.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
     }
 
     @Test
-    @DisplayName("Transient readBytes or moveToProcessed SFTP errors record storage metric without moving to error/")
+    @DisplayName("Transient read or delivery SFTP errors record storage metric without moving to error/")
     void transientStorageErrorsRecordMetricWithoutQuarantine() {
         IncomingInterface readFailIncoming = incomingFile("read_blip.xml");
-        IncomingInterface moveFailIncoming = incomingFile("move_blip.xml");
+        IncomingInterface deliverFailIncoming = incomingFile("deliver_blip.xml");
         ClaimedInterface readFailClaimed = claimedFile("read_blip.xml");
-        ClaimedInterface moveFailClaimed = claimedFile("move_blip.xml");
+        ClaimedInterface deliverFailClaimed = claimedFile("deliver_blip.xml");
 
-        when(storage.listReadyIncoming(any())).thenReturn(List.of(readFailIncoming, moveFailIncoming));
-        when(storage.tryClaimAndRead(readFailIncoming, INSTANCE_ID))
+        when(storage.listReadyIncoming(any())).thenReturn(List.of(readFailIncoming, deliverFailIncoming));
+        when(storage.tryClaimAndRead(readFailIncoming))
                 .thenReturn(ClaimReadResult.transientReadFailure(
                         readFailClaimed, new RuntimeStorageException("SFTP timeout")));
-        when(storage.tryClaimAndRead(moveFailIncoming, INSTANCE_ID))
-                .thenReturn(ClaimReadResult.ready(moveFailClaimed, SAMPLE_XML));
-        doThrow(new RuntimeStorageException("SFTP reset")).when(storage).moveToProcessed(moveFailClaimed);
+        when(storage.tryClaimAndRead(deliverFailIncoming))
+                .thenReturn(ClaimReadResult.ready(deliverFailClaimed, SAMPLE_XML));
+        doThrow(new RuntimeStorageException("SFTP reset")).when(processor).process(eq(deliverFailClaimed), any());
 
         poller.drainOnce();
         poller.stop();
 
         verify(storage, never()).moveToError(any(), any());
         verify(processor, never()).process(eq(readFailClaimed), any());
-        verify(processor).process(moveFailClaimed, SAMPLE_XML);
+        verify(processor).process(deliverFailClaimed, SAMPLE_XML);
         assertEquals(2.0, meterRegistry.get(RuntimeMetrics.STORAGE_ERRORS_METRIC).counter().count());
         assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
         assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_PROCESSED_METRIC).counter().count());
@@ -256,9 +233,9 @@ class InterfacePollerTest {
         ClaimedInterface missingPkgClaimed = claimedFile("no_package.xml");
 
         when(storage.listReadyIncoming(any())).thenReturn(List.of(outageIncoming, missingPkgIncoming));
-        when(storage.tryClaimAndRead(outageIncoming, INSTANCE_ID))
+        when(storage.tryClaimAndRead(outageIncoming))
                 .thenReturn(ClaimReadResult.ready(outageClaimed, SAMPLE_XML));
-        when(storage.tryClaimAndRead(missingPkgIncoming, INSTANCE_ID))
+        when(storage.tryClaimAndRead(missingPkgIncoming))
                 .thenReturn(ClaimReadResult.ready(missingPkgClaimed, SAMPLE_XML));
         doThrow(new SharedStorageException("sftp-shared restarted")).when(processor).process(eq(outageClaimed), any());
         doThrow(new MappingPackageNotFoundException("No outbound mapping package found"))
@@ -268,7 +245,6 @@ class InterfacePollerTest {
         poller.stop();
 
         verify(storage, never()).moveToError(eq(outageClaimed), any());
-        verify(storage, never()).moveToProcessed(outageClaimed);
         verify(storage).moveToError(missingPkgClaimed,
                 "Geen actief mapping package voor deze klant en dit type (No outbound mapping package found)");
         assertEquals(1.0, meterRegistry.get(RuntimeMetrics.STORAGE_ERRORS_METRIC).counter().count());
@@ -298,8 +274,8 @@ class InterfacePollerTest {
         IncomingInterface bad = incomingFile("bad2.xml");
         ClaimedInterface badClaimed = claimedFile("bad2.xml");
         when(storage.listReadyIncoming(any())).thenReturn(List.of(claimErr, bad));
-        when(storage.tryClaimAndRead(claimErr, INSTANCE_ID)).thenThrow(new RuntimeStorageException("claim error"));
-        when(storage.tryClaimAndRead(bad, INSTANCE_ID)).thenReturn(ClaimReadResult.ready(badClaimed, SAMPLE_XML));
+        when(storage.tryClaimAndRead(claimErr)).thenThrow(new RuntimeStorageException("claim error"));
+        when(storage.tryClaimAndRead(bad)).thenReturn(ClaimReadResult.ready(badClaimed, SAMPLE_XML));
         doThrow(new IllegalStateException("invalid")).when(processor).process(eq(badClaimed), any());
         doThrow(new RuntimeStorageException("disk full")).when(storage).moveToError(eq(badClaimed), any());
 
@@ -364,14 +340,13 @@ class InterfacePollerTest {
         IncomingInterface incoming = incomingFile("order_downstream_glitch.xml");
         ClaimedInterface claimed = claimedFile("order_downstream_glitch.xml");
         when(storage.listReadyIncoming(any())).thenReturn(List.of(incoming));
-        when(storage.tryClaimAndRead(incoming, INSTANCE_ID)).thenReturn(ClaimReadResult.ready(claimed, SAMPLE_XML));
+        when(storage.tryClaimAndRead(incoming)).thenReturn(ClaimReadResult.ready(claimed, SAMPLE_XML));
         doThrow(new RuntimeStorageException("downstream SFTP temporarily unreachable"))
                 .when(processor).process(eq(claimed), any());
 
         poller.drainOnce();
         poller.stop();
 
-        verify(storage, never()).moveToProcessed(any());
         verify(storage, never()).moveToError(any(), any());
         assertEquals(1.0, meterRegistry.get(RuntimeMetrics.STORAGE_ERRORS_METRIC).counter().count());
         assertEquals(0.0, meterRegistry.get(RuntimeMetrics.FILES_FAILED_METRIC).counter().count());
@@ -391,14 +366,27 @@ class InterfacePollerTest {
 
         CountDownLatch wave1Started = new CountDownLatch(2);
         CountDownLatch releaseWave1 = new CountDownLatch(1);
+        CountDownLatch wave1Finished = new CountDownLatch(2);
         ExecutorService asyncExec = Executors.newFixedThreadPool(2);
+        ExecutorService trackingExec = mock(ExecutorService.class);
+        doAnswer(inv -> {
+            Runnable task = inv.getArgument(0, Runnable.class);
+            asyncExec.execute(() -> {
+                try {
+                    task.run();
+                } finally {
+                    wave1Finished.countDown();
+                }
+            });
+            return null;
+        }).when(trackingExec).execute(any());
         InterfacePoller asyncPoller = new InterfacePoller(
-                storage, processor, props, metrics, taskScheduler, asyncExec, clock);
+                storage, processor, props, metrics, taskScheduler, trackingExec, clock);
 
         when(storage.listReadyIncoming(any())).thenReturn(List.of(f1, f2, f3, f4));
         for (IncomingInterface f : List.of(f1, f2, f3, f4)) {
             ClaimedInterface c = claimedFile(f.filename());
-            when(storage.tryClaimAndRead(f, INSTANCE_ID)).thenReturn(ClaimReadResult.ready(c, SAMPLE_XML));
+            when(storage.tryClaimAndRead(f)).thenReturn(ClaimReadResult.ready(c, SAMPLE_XML));
         }
         doAnswer(inv -> {
             ClaimedInterface c = inv.getArgument(0);
@@ -418,10 +406,7 @@ class InterfacePollerTest {
 
             // Release wave 1 so slots free up; wave 2 pops f3+f4 from buffer with ZERO extra SFTP scan!
             releaseWave1.countDown();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while (metrics.activeWorkers() > 0 && System.nanoTime() < deadline) {
-                Thread.sleep(10);
-            }
+            assertTrue(wave1Finished.await(5, TimeUnit.SECONDS));
             asyncPoller.drainOnce();
             asyncPoller.stop();
 
@@ -442,10 +427,10 @@ class InterfacePollerTest {
                 incomingFile("w2_a.xml"), incomingFile("w2_b.xml")
         );
 
-        assertEquals(ordered, InterfacePoller.shuffleWithinWindows(ordered, 0));
-        assertEquals(ordered, InterfacePoller.shuffleWithinWindows(ordered, 1));
+        assertEquals(ordered, CandidateBuffer.shuffleWithinWindows(ordered, 0));
+        assertEquals(ordered, CandidateBuffer.shuffleWithinWindows(ordered, 1));
 
-        List<IncomingInterface> shuffled = InterfacePoller.shuffleWithinWindows(ordered, 2);
+        List<IncomingInterface> shuffled = CandidateBuffer.shuffleWithinWindows(ordered, 2);
         assertEquals(4, shuffled.size());
         assertTrue(shuffled.subList(0, 2).containsAll(ordered.subList(0, 2)),
                 "First window must stay ahead of second window");
@@ -469,7 +454,7 @@ class InterfacePollerTest {
                 storage, processor, defaultProperties(0L, 4), metrics, taskScheduler, directExecutor, clock);
         when(storage.listReadyIncoming(any())).thenReturn(batch);
         when(storage.lastObservedBacklogCount()).thenReturn(2_500);
-        when(storage.tryClaimAndRead(any(), eq(INSTANCE_ID))).thenReturn(ClaimReadResult.alreadyClaimed());
+        when(storage.tryClaimAndRead(any())).thenReturn(ClaimReadResult.alreadyClaimed());
 
         DrainOutcome outcome = directPoller.drainOnce();
 
@@ -480,12 +465,12 @@ class InterfacePollerTest {
     @Test
     @DisplayName("Structured logs emit INFO on success, WARN without stack trace on expected errors, and ERROR with stack trace on unexpected bugs")
     void structuredLogsDistinguishSuccessExpectedRejectionTransientAndUnexpectedError() {
-        Logger pollerLogger = (Logger) LoggerFactory.getLogger(InterfacePoller.class);
-        Level originalLevel = pollerLogger.getLevel();
+        Logger workerLogger = (Logger) LoggerFactory.getLogger(InterfaceWorker.class);
+        Level originalLevel = workerLogger.getLevel();
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
-        pollerLogger.setLevel(Level.INFO);
-        pollerLogger.addAppender(appender);
+        workerLogger.setLevel(Level.INFO);
+        workerLogger.addAppender(appender);
 
         try {
             IncomingInterface okIncoming = incomingFile("ok.xml");
@@ -500,14 +485,14 @@ class InterfacePollerTest {
 
             when(storage.listReadyIncoming(any()))
                     .thenReturn(List.of(okIncoming, invalidXmlIncoming, transientIncoming, bugIncoming));
-            when(storage.tryClaimAndRead(okIncoming, INSTANCE_ID))
+            when(storage.tryClaimAndRead(okIncoming))
                     .thenReturn(ClaimReadResult.ready(okClaimed, SAMPLE_XML));
-            when(storage.tryClaimAndRead(invalidXmlIncoming, INSTANCE_ID))
+            when(storage.tryClaimAndRead(invalidXmlIncoming))
                     .thenReturn(ClaimReadResult.ready(invalidXmlClaimed, SAMPLE_XML));
-            when(storage.tryClaimAndRead(transientIncoming, INSTANCE_ID))
+            when(storage.tryClaimAndRead(transientIncoming))
                     .thenReturn(ClaimReadResult.transientReadFailure(
                             transientClaimed, new RuntimeStorageException("NFS glitch")));
-            when(storage.tryClaimAndRead(bugIncoming, INSTANCE_ID))
+            when(storage.tryClaimAndRead(bugIncoming))
                     .thenReturn(ClaimReadResult.ready(bugClaimed, SAMPLE_XML));
 
             doThrow(new InvalidXmlException("Premature end of file"))
@@ -545,8 +530,8 @@ class InterfacePollerTest {
             assertTrue(errorLog.getFormattedMessage().contains("exception=NullPointerException"));
             assertNotNull(errorLog.getThrowableProxy(), "Unexpected runtime bugs must preserve stack trace");
         } finally {
-            pollerLogger.detachAppender(appender);
-            pollerLogger.setLevel(originalLevel);
+            workerLogger.detachAppender(appender);
+            workerLogger.setLevel(originalLevel);
         }
     }
 
@@ -558,9 +543,7 @@ class InterfacePollerTest {
     }
 
     private RuntimePollerProperties defaultProperties(long maxJitterMs, int concurrency) {
-        return new RuntimePollerProperties(
-                true, 5_000L, maxJitterMs, 3_000L, concurrency, 300_000L, 60_000L, 5, INSTANCE_ID
-        );
+        return RuntimeTestProperties.poller(5_000L, maxJitterMs, 3_000L, concurrency, 5, INSTANCE_ID);
     }
 
     private IncomingInterface incomingFile(String name) {
@@ -573,32 +556,5 @@ class InterfacePollerTest {
         return new ClaimedInterface(
                 CUSTOMER, MESSAGE_TYPE, name, PROCESSING_DIR + "/" + name + ".processing"
         );
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant current;
-
-        MutableClock(Instant initial) {
-            this.current = initial;
-        }
-
-        void advance(Duration delta) {
-            this.current = this.current.plus(delta);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return current;
-        }
     }
 }

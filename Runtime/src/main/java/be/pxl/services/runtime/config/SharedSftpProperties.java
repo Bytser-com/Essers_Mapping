@@ -1,5 +1,7 @@
 package be.pxl.services.runtime.config;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
@@ -20,6 +22,9 @@ public record SharedSftpProperties(
         int poolSize,
         Long cacheTtlMs
 ) {
+    private static final Logger LOGGER = LoggerFactory.getLogger(SharedSftpProperties.class);
+    private static final String PREFIX = "sftp.shared";
+
     public static final String DEFAULT_HOST = "localhost";
     public static final int DEFAULT_PORT = 2222;
     public static final String DEFAULT_USER = "shareduser";
@@ -30,45 +35,16 @@ public record SharedSftpProperties(
 
     @ConstructorBinding
     public SharedSftpProperties {
-        if (host == null || host.isBlank()) {
-            host = DEFAULT_HOST;
-        }
-        if (port <= 0 || port > 65_535) {
-            port = DEFAULT_PORT;
-        }
-        if (user == null || user.isBlank()) {
-            user = DEFAULT_USER;
-        }
-        if (password == null) {
-            password = "";
-        }
-        if (packagesPath == null || packagesPath.isBlank()) {
-            packagesPath = DEFAULT_PACKAGES_PATH;
-        }
-        if (timeoutMs <= 0) {
-            timeoutMs = DEFAULT_TIMEOUT_MS;
-        }
-        if (poolSize <= 0) {
-            poolSize = DEFAULT_POOL_SIZE;
-        }
-        if (cacheTtlMs == null) {
-            cacheTtlMs = DEFAULT_CACHE_TTL_MS;
-        } else if (cacheTtlMs < 0) {
-            cacheTtlMs = 0L;
-        }
-    }
-
-    public SharedSftpProperties(
-            String host,
-            int port,
-            String user,
-            String password,
-            String packagesPath,
-            boolean allowUnknownKeys,
-            int timeoutMs,
-            int poolSize
-    ) {
-        this(host, port, user, password, null, packagesPath, allowUnknownKeys, timeoutMs, poolSize, DEFAULT_CACHE_TTL_MS);
+        host = PropertyValidation.defaultIfBlank(host, DEFAULT_HOST);
+        port = PropertyValidation.validPortOrDefault(LOGGER, PREFIX, port, DEFAULT_PORT);
+        user = PropertyValidation.defaultIfBlank(user, DEFAULT_USER);
+        password = password == null ? "" : password;
+        packagesPath = PropertyValidation.defaultIfBlank(packagesPath, DEFAULT_PACKAGES_PATH);
+        timeoutMs = PropertyValidation.positiveIntOrDefault(LOGGER, PREFIX, "timeout-ms", timeoutMs, DEFAULT_TIMEOUT_MS);
+        poolSize = PropertyValidation.positiveIntOrDefault(LOGGER, PREFIX, "pool-size", poolSize, DEFAULT_POOL_SIZE);
+        cacheTtlMs = cacheTtlMs == null
+                ? DEFAULT_CACHE_TTL_MS
+                : PropertyValidation.nonNegativeLongOrZero(LOGGER, PREFIX, "cache-ttl-ms", cacheTtlMs);
     }
 
     // Never print the password, also not when the properties end up in a log

@@ -175,8 +175,9 @@ class ExcelProposalParserTest {
     @DisplayName("Throws IllegalArgumentException when parsing corrupted or non-Excel stream")
     void parse_corruptBytes_throwsException() {
         byte[] garbage = "This is not a zip or excel file".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        ByteArrayInputStream garbageStream = new ByteArrayInputStream(garbage);
         assertThrows(IllegalArgumentException.class,
-                () -> parser.parseProposalRows(new ByteArrayInputStream(garbage)));
+                () -> parser.parseProposalRows(garbageStream));
     }
 
     @Test

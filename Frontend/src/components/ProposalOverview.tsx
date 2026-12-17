@@ -41,11 +41,11 @@ function ProposalOverview() {
   return (
     <section data-testid="proposal-overview" className="flex flex-col gap-4">
       <div className="flex items-center gap-2 leading-[normal]">
-        <h2 className="font-['Montserrat',sans-serif] text-[16px] font-bold text-[#1c1c1f]">{t('proposalOverview.heading')}</h2>
+        <h2 className="font-title text-[16px] font-bold text-anthracite">{t('proposalOverview.heading')}</h2>
         {proposalList && (
           <span
             data-testid="proposal-count"
-            className="rounded-full bg-[#a1a1ab] px-[9px] py-[3px] font-['Inter',sans-serif] text-[12px] font-medium text-white"
+            className="rounded-full bg-mid-grey px-[9px] py-[3px] font-text text-[12px] font-medium text-white"
           >
             {proposalList.total}
           </span>
@@ -53,7 +53,7 @@ function ProposalOverview() {
       </div>
 
       {loading && (
-        <div className="rounded-[12px] border border-[#e3e3e8] bg-white px-4 py-6">
+        <div className="rounded-[12px] border border-line-grey bg-surface px-4 py-6">
           <TruckLoader size="sm" label={t('proposalOverview.loading')} />
         </div>
       )}
@@ -61,13 +61,13 @@ function ProposalOverview() {
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-4 rounded-[12px] border border-[#1c1c1f] bg-[#fee2e2] px-4 py-[13px] font-['Inter',sans-serif] text-[13px] text-[#1c1c1f]"
+          className="flex items-center justify-between gap-4 rounded-[12px] border border-anthracite bg-red-light px-4 py-[13px] font-text text-[13px] text-anthracite"
         >
           <span>{t('proposalOverview.loadError')}</span>
           <button
             type="button"
             onClick={() => void fetchProposals()}
-            className="rounded-[8px] border border-[#1c1c1f] bg-white px-4 py-[10px] text-[14px] leading-[normal] font-semibold text-[#1c1c1f] hover:bg-[#f4f4f6]"
+            className="rounded-[8px] border border-anthracite bg-surface px-4 py-[10px] text-[14px] leading-[normal] font-semibold text-anthracite hover:bg-background"
           >
             {t('common.retry')}
           </button>
@@ -75,13 +75,13 @@ function ProposalOverview() {
       )}
 
       {retryError && (
-        <div role="alert" className="flex items-center justify-between gap-4 rounded-[12px] border border-[#1c1c1f] bg-[#fee2e2] px-4 py-[13px] font-['Inter',sans-serif] text-[13px] text-[#1c1c1f]">
+        <div role="alert" className="flex items-center justify-between gap-4 rounded-[12px] border border-anthracite bg-red-light px-4 py-[13px] font-text text-[13px] text-anthracite">
           <span>{retryError}</span>
         </div>
       )}
 
       {!loading && proposalList && proposalList.proposals.length === 0 && (
-        <div className="rounded-[12px] border border-[#e3e3e8] bg-white px-4 py-6 font-['Inter',sans-serif] text-[13px] text-[#6b6b73]">
+        <div className="rounded-[12px] border border-line-grey bg-surface px-4 py-6 font-text text-[13px] text-grey">
           {t('proposalOverview.empty')}
         </div>
       )}
