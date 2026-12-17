@@ -24,35 +24,55 @@ def _validate(mapping, source_repeats=None, target_repeats=None):
         [{'path': '/Target/Field', 'repeating_ancestors': target_repeats or []}])[0][0]
 
 
-def test_90_percent_confidence_does_not_inherit_ordinary_ai_review_flag():
+def test_high_confidence_keeps_gemini_yes_even_when_python_would_disagree():
     mapping = _validate(_mapping(confidence=90, ai_review=True))
-    assert mapping['requires_review'] is False
-    assert mapping['review_question'] == ''
-
-
-def test_very_low_confidence_is_exceptional_review():
-    mapping = _validate(_mapping(confidence=35, ai_review=False))
     assert mapping['requires_review'] is True
     assert mapping['review_question']
 
 
-def test_critical_priority_is_exceptional_even_with_high_confidence():
+def test_very_low_confidence_does_not_override_gemini_no():
+    mapping = _validate(_mapping(confidence=35, ai_review=False))
+    assert mapping['requires_review'] is False
+
+
+def test_critical_priority_does_not_override_gemini_no():
     mapping = _validate(_mapping(confidence=95, priority='Critical', ai_review=False))
-    assert mapping['requires_review'] is True
+    assert mapping['requires_review'] is False
+    assert mapping['review_priority'] == 'Critical'
 
 
 def test_repeated_source_into_singleton_keeps_caveat_without_extra_flag():
     mapping = _validate(_mapping(confidence=95, ai_review=False),
                         source_repeats=['/Source'])
     assert mapping['requires_review'] is False
-    assert mapping['review_question'] == ''
     assert 'correct occurrence or qualifier' in mapping['reason']
 
 
-def test_high_confidence_corresponding_repetitions_do_not_force_extra_review():
+def test_high_confidence_corresponding_repetitions_do_not_override_gemini_yes():
     mapping = _validate(_mapping(confidence=90, ai_review=True),
                         source_repeats=['/Source'], target_repeats=['/Target'])
-    assert mapping['requires_review'] is False
+    assert mapping['requires_review'] is True
+
+
+def test_excel_records_gemini_flag_even_for_blank(tmp_path):
+    template = ROOT / 'templates' / 'mapping_template.xlsx'
+    yes = _validate(_mapping(confidence=90, ai_review=True))
+    no = _validate(_mapping(confidence=35, ai_review=False))
+    blank, _, _ = validate_mappings([
+        dict(_mapping(confidence=0, ai_review=False, source=''), rule_type='BLANK')
+    ], [], [{'path': '/Target/Field'}])
+    out = tmp_path / 'gemini_review.xlsx'
+    rows = [yes, dict(no, target_path='/Target/Other'),
+            dict(blank[0], target_path='/Target/Blank')]
+    export_excel(rows, [], [], [], out, template)
+    book = load_workbook(out)
+    try:
+        ws = book['Mapping Proposal']
+        assert [ws[f'K{i}'].value for i in range(3, 6)] == ['Yes', 'No', 'No']
+        from scripts.excel_generator import _summary_values
+        assert _summary_values(rows, [], [], [])['Aantal mappings die review vereisen'] == 1
+    finally:
+        book.close()
 
 
 def test_excel_colors_extend_beyond_64_rows(tmp_path):

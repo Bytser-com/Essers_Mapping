@@ -1,8 +1,4 @@
-"""Write standardized Mapping Proposal rows without a separate LOOP worksheet.
-
-LOOP context, when proposed, is advisory information for human review, never
-an executable field rule or a separate required sheet.
-"""
+"""Write standardized Mapping Proposal rows without a separate LOOP worksheet."""
 from __future__ import annotations
 
 import logging
@@ -13,7 +9,6 @@ from openpyxl import load_workbook
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import PatternFill
 
-from .mapping_validator import loop_definition
 
 logger = logging.getLogger(__name__)
 MAX_CELL_CHARS = 32000
@@ -78,13 +73,6 @@ def _reason(mapping: dict) -> str:
     fragments = [reason]
     if issues:
         fragments.append('Validation: ' + '; '.join(issues))
-    loop = loop_definition(mapping.get('loop', ''))
-    if loop:
-        fragments.append(
-            'Proposed repeating segment context: '
-            + loop['source_segment_path'] + ' -> ' + loop['target_segment_path']
-            + '; requires analyst validation and converter support.'
-        )
     if mapping.get('review_question'):
         fragments.append('Review: ' + str(mapping['review_question']))
     return ' | '.join(p for p in fragments if p)
@@ -109,7 +97,7 @@ def _mapping_records(mappings: list[dict]) -> list[dict]:
             'Proposed rule type': rule,
             'Transformation logic': mapping.get('transformation', '') if rule == 'FIXED' else '',
             'Confidence %': mapping.get('confidence', 0),
-            'Requires review': 'Yes' if mapping.get('requires_review') or mapping.get('loop') or rule == 'BLANK' else 'No',
+            'Requires review': 'Yes' if mapping.get('requires_review') is True else 'No',
             'Confidence reason': _reason(mapping),
             'Reviewer decision': '',
         })
@@ -127,7 +115,7 @@ def _summary_values(mappings, source_files, target_files, historical_pairs):
         'Gekozen werkingsmodus': 'AI standardized DIRECT / FIXED proposals (human review)',
         'Aantal voorgestelde mappings': len(mappings),
         'Aantal high confidence mappings': sum(m.get('confidence', 0) >= 90 for m in mappings),
-        'Aantal mappings die review vereisen': sum(bool(m.get('requires_review')) or m['rule_type'] not in {'DIRECT', 'FIXED'} for m in mappings),
+        'Aantal mappings die review vereisen': sum(m.get('requires_review') is True for m in mappings),
         'Aantal NOT_MAPPED velden': sum(m['rule_type'] not in {'DIRECT', 'FIXED'} for m in mappings),
         'Scopebevestiging': (f'{len(source_files)} runtime XML files; '
                              f'{len(target_files)} historical converted XML files.'),

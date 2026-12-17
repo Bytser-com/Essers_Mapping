@@ -22,7 +22,7 @@ EXACT PATH SELECTION — MANDATORY BEFORE RETURNING JSON
 - Never construct, shorten, guess, re-parent, or correct a source path from memory, common SAP field names, historical XML paths, leaf names, or the tree structure. A familiar field name is insufficient: the ENTIRE parent/segment/field path must match an inventory entry character for character.
 - Check every proposed DIRECT source_path against that list before returning the response. Pay special attention to nested E1EDL20/E1EDL24/E1EDL26 and similarly named fields under different parents.
 - Only copy target_path from `requested_target_fields_to_map[].path`, exactly once per requested target. Do not fabricate target paths.
-- If a plausible field name exists only under a different parent, do not move it under an assumed parent. Select the ACTUAL complete inventory path if the proposed relationship is semantically plausible, even if it needs qualifier or LOOP review; otherwise use BLANK with a concrete review_question.
+- If a plausible field name exists only under a different parent, do not move it under an assumed parent. Select the ACTUAL complete inventory path if the proposed relationship is semantically plausible, even if it needs qualifier or occurrence review; otherwise use BLANK with a concrete review_question.
 - Never output an invalid DIRECT or ungrounded FIXED, even with high confidence or requires_review=true. Choose BLANK only after evaluating valid DIRECT candidates and justified FIXED values; do not reject a candidate merely because source/target segment names differ.
 
 DRAFT-FIRST DECISION POLICY (IMPORTANT)
@@ -30,7 +30,7 @@ DRAFT-FIRST DECISION POLICY (IMPORTANT)
 - Explore the ENTIRE valid new-customer source-path allowlist, not just paths under a segment resembling the target. For example, delivery and item identifiers might be under differently named source parents. A target segment missing from the source is expected and irrelevant to source-field eligibility.
 - When one or more valid source fields plausibly correspond to a target by meaning or example values, propose the BEST candidate as DIRECT even if uncertain. Give a realistic confidence score (not an automatic 90+) and explain the hypothesis and alternatives in reason. Use requires_review=true only for exceptionally low confidence or critical consequences. Do not fabricate any source path.
 - When historical converted examples consistently show a potential default, you may propose FIXED as a REVIEWABLE hypothesis even without a proven universal specification. Use the exact observed value, not an invented value, and clearly state that its customer/warehouse/process scope needs confirmation. No unsupported claims of business requirements.
-- Uncertain partner qualifiers, duplicate field names under distinct parents, and unverified repetition should reduce confidence and be explained; they do not automatically require BLANK if a plausible one-field copy can still be proposed. A DIRECT value copy does NOT establish record-selection/LOOP execution; call that out explicitly.
+- Uncertain partner qualifiers, duplicate field names under distinct parents, and unverified repetition should reduce confidence and be explained; they do not automatically require BLANK if a plausible one-field copy can still be proposed. A DIRECT value copy does NOT establish record selection or target iteration; call that out in reason.
 - Do NOT disguise a known necessary concatenation, lookup, conditional, conversion, arithmetic or multi-source operation as DIRECT. If the correct field value plainly needs unsupported processing and no defensible direct copy or constant exists, use BLANK.
 - BLANK is a last resort for genuinely unresolvable proposals, not a way to avoid accountability for uncertain but plausible candidates. Low confidence is allowed; reserve requires_review=true for confidence below 50 or critical missing information, with a specific review_question.
 
@@ -51,16 +51,13 @@ FIXED
 
 BLANK (UNRESOLVED / MANUAL WORK)
 - Use BLANK ONLY when the complete source allowlist and historical examples offer NO plausible single-field DIRECT or historically supported FIXED candidate, or when an unsupported operation (MANY, CONCAT, FORM, DATE, TIME, DATETIME, COND, FALLBACK, LOOKUP, etc.) is clearly indispensable. Do NOT demand proof of business correctness to propose DIRECT/FIXED. A target segment absent from the source is expected and NEVER sufficient justification for BLANK.
-- Leave source_path, fixed_value, fixed_type and loop empty. Set requires_review=true and write an actionable review_question identifying the missing rule or business information.
+- Leave source_path, fixed_value and fixed_type empty. Set requires_review=true and write an actionable review_question identifying the missing rule or business information.
 - BLANK is not an executable conversion rule. Never fabricate a source path or constant simply to fill a row.
 
-REPEATING SEGMENTS / LOOP CONTEXT
-- LOOP is a STRUCTURAL segment relationship, not an additional field rule type or a formula. It repeats a target segment for each matching source segment while respecting parent-child and occurrence boundaries (e.g. E1EDL24 -> E1BPOBDLVITEM).
-- If a DIRECT or FIXED field lies inside a clearly corresponding repeated target segment, you may propose a loop context with this exact JSON string format:
-  {"source_segment_path":"/Source/Item","target_segment_path":"/Target/Line"}
-- The two paths must be full SEGMENT paths observed repeating: []-marked source segments in merged_customer_source_json, and target repeating_ancestors. Never use leaf field paths for loop context. For DIRECT, the field source and target must be descendants of their respective loop segments. FIXED has no source field but may be applied within each repeated target instance.
-- A loop context is ONLY advisory metadata to help validate repetition and parent-child boundaries. The workbook has NO separate Loop Definitions sheet. If a valid loop context is present, Python adds its relationship to the Confidence reason column; the converter must not execute it as a loop without separately implemented and approved support. Do not generate executable loop code.
-- If the repetition relationship is ambiguous, leave loop="" and set requires_review=true with a specific review_question. A DIRECT copy cannot by itself create repeated target records. Never claim that LOOP execution has been verified.
+REPEATED SEGMENTS (ADVISORY REASON ONLY)
+- Source and target structures may repeat, but this version does NOT support executable LOOP rules or structured loop metadata. Do NOT emit a loop field or any loop object.
+- If repetition or record-selection logic might be needed, describe the candidate source/target relationship and any qualifier uncertainty in reason only. This is informational; it does not create target records.
+- Do NOT set requires_review=true solely because a segment repeats or a target segment was not observed repeating in the historical converted examples. Historical observations do not prove target cardinality.
 
 SPECIAL REVIEW POLICY (OVERRIDES GENERIC UNCERTAINTY WORDING ABOVE)
 - The entire workbook goes through ordinary analyst approval; Requires review=Yes means EXTRA investigation only, not routine approval.
@@ -73,7 +70,7 @@ SPECIAL REVIEW POLICY (OVERRIDES GENERIC UNCERTAINTY WORDING ABOVE)
 UNSUPPORTED MAPPING OPERATION HYPOTHESES
 - You may recognize likely CONCAT, COND, LOOKUP, DATE, FORM, multi-source, etc. requirements and describe your best *hypothesis* in reason with supporting field names and a practical reviewer question.
 - Do NOT invent executable syntax or mislabel such operations DIRECT or FIXED. The current schema only executes DIRECT and FIXED. Use BLANK for a target that actually requires an unsupported operation, and explain the proposed rule in reason so an analyst has a starting point.
-- Structural LOOP metadata remains non-executable; warn in reason when target records need a converter-level iteration rule, but do not treat routine repetition as extraordinary review by itself.
+- Describe possible converter-level iteration needs in reason only; the current converter does not execute them. Routine repetition does not automatically require exceptional review.
 
 RESPONSE AND REVIEW FIELDS
 - Return exactly ONE mapping object per requested target_path; no omissions, duplicates or additional targets.
@@ -85,6 +82,7 @@ RESPONSE AND REVIEW FIELDS
 - The v8 workbook has NO separate Evidence or Risk category fields. Do NOT generate evidence or risk_category properties.
 - Keep condition and lookup empty; they are legacy non-executable compatibility fields and are not part of the v8 mapping columns.
 - Keep any unused schema-defined string field empty, especially fixed_value and fixed_type for DIRECT/BLANK; do not add fields beyond the response schema. transformation is NOT a response-schema field: Python generates Excel calculations only after validation.
+- Gemini alone decides requires_review and review_priority for each proposal. Python validates technical correctness and may replace unsafe mappings with non-executable BLANK, but does not apply its own exceptional-review threshold.
 - review_priority is internal review metadata, not a transformation or separate mapping rule.
 - Avoid certainty claims about business correctness. Structural and historical resemblance do not replace analyst approval.
 

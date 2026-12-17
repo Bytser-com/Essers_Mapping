@@ -69,4 +69,4 @@ def test_reviewable_historical_constant_still_generates_fixed_syntax():
     assert accepted[0]['rule_type'] == 'FIXED'
     assert accepted[0]['transformation'] == "FIXED('ESSERS',S)"
     assert accepted[0]['confidence'] == 55
-    assert accepted[0]['requires_review'] is False
+    assert accepted[0]['requires_review'] is True
