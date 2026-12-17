@@ -80,5 +80,24 @@ describe('fileType magic-byte detection', () => {
       expect(await isExcelFile(text)).toBe(false)
       expect(await isExcelFile(truncatedPk)).toBe(false)
     })
+    it('detects large (>128 KB) XLSX files via head magic + tail central directory without reading the middle', async () => {
+      const headZip = buildMinimalZipWithEntry('[Content_Types].xml')
+      const padding = new Uint8Array(150 * 1024)
+      const entryName = new TextEncoder().encode('xl/workbook.xml')
+      const centralDir = new Uint8Array(46 + entryName.length)
+      centralDir[0] = 0x50
+      centralDir[1] = 0x4b
+      centralDir[2] = 0x01
+      centralDir[3] = 0x02
+      centralDir[28] = entryName.length & 0xff
+      centralDir[29] = (entryName.length >> 8) & 0xff
+      centralDir.set(entryName, 46)
+
+      const largeXlsx = new File([headZip, padding, centralDir], 'large_workbook')
+      const largePlainZip = new File([headZip, padding], 'large_archive.xlsx')
+
+      expect(await isExcelFile(largeXlsx)).toBe(true)
+      expect(await isExcelFile(largePlainZip)).toBe(false)
+    })
   })
 })

@@ -3,6 +3,7 @@
 // trusting filename extensions.
 
 const HEADER_READ_BYTES = 1024
+const XLSX_WINDOW_BYTES = 64 * 1024
 
 const ZIP_LOCAL_MAGIC = [0x50, 0x4b, 0x03, 0x04] as const
 const ZIP_EMPTY_MAGIC = [0x50, 0x4b, 0x05, 0x06] as const
@@ -38,8 +39,8 @@ function startsWithBytes(data: Uint8Array, prefix: readonly number[]): boolean {
   return true
 }
 
-export async function readFileBytes(file: Blob, maxBytes?: number): Promise<Uint8Array> {
-  const slice = maxBytes !== undefined ? file.slice(0, maxBytes) : file
+async function readBlobSlice(file: Blob, start: number, end?: number): Promise<Uint8Array> {
+  const slice = start === 0 && end === undefined ? file : file.slice(start, end)
   if (typeof slice.arrayBuffer === 'function') {
     return new Uint8Array(await slice.arrayBuffer())
   }
@@ -55,6 +56,10 @@ export async function readFileBytes(file: Blob, maxBytes?: number): Promise<Uint
     reader.onerror = () => reject(reader.error ?? new Error('Failed to read file bytes'))
     reader.readAsArrayBuffer(slice)
   })
+}
+
+export async function readFileBytes(file: Blob, maxBytes?: number): Promise<Uint8Array> {
+  return readBlobSlice(file, 0, maxBytes)
 }
 
 function decodeUtf16(bytes: Uint8Array, littleEndian: boolean): string {
@@ -175,14 +180,7 @@ export async function isXmlFile(file: File): Promise<boolean> {
   return isXmlBytes(header)
 }
 
-/**
- * True when raw bytes start with the ZIP local file header (PK\x03\x04) and contain OOXML
- * Excel workbook entries (e.g. xl/workbook.xml or xl/), distinguishing .xlsx from plain ZIP,
- * .docx, or .pptx files.
- */
-export function isXlsxBytes(bytes: Uint8Array): boolean {
-  if (!startsWithBytes(bytes, ZIP_LOCAL_MAGIC)) return false
-
+function containsXlZipEntry(bytes: Uint8Array): boolean {
   const decoder = new TextDecoder('utf-8', { fatal: false })
   // Scan ZIP local file headers (PK\x03\x04) and central directory headers (PK\x01\x02) for xl/ entries.
   for (let i = 0; i + 30 <= bytes.length; i++) {
@@ -214,8 +212,31 @@ export function isXlsxBytes(bytes: Uint8Array): boolean {
   return false
 }
 
-/** True when the file's magic bytes and OOXML container headers identify it as an .xlsx workbook. */
+/**
+ * True when raw bytes start with the ZIP local file header (PK\x03\x04) and contain OOXML
+ * Excel workbook entries (e.g. xl/workbook.xml or xl/), distinguishing .xlsx from plain ZIP,
+ * .docx, or .pptx files.
+ */
+export function isXlsxBytes(bytes: Uint8Array): boolean {
+  if (!startsWithBytes(bytes, ZIP_LOCAL_MAGIC)) return false
+  return containsXlZipEntry(bytes)
+}
+
+/**
+ * True when the file's magic bytes and OOXML container headers identify it as an .xlsx workbook.
+ * For large workbooks (> 128 KB), only the leading 64 KB (local headers) and trailing 64 KB
+ * (ZIP central directory) are read so the browser never buffers or scans multi-megabyte files.
+ */
 export async function isExcelFile(file: File): Promise<boolean> {
-  const bytes = await readFileBytes(file)
-  return isXlsxBytes(bytes)
+  if (file.size <= XLSX_WINDOW_BYTES * 2) {
+    const bytes = await readFileBytes(file)
+    return isXlsxBytes(bytes)
+  }
+
+  const head = await readBlobSlice(file, 0, XLSX_WINDOW_BYTES)
+  if (!startsWithBytes(head, ZIP_LOCAL_MAGIC)) return false
+  if (containsXlZipEntry(head)) return true
+
+  const tail = await readBlobSlice(file, file.size - XLSX_WINDOW_BYTES, file.size)
+  return containsXlZipEntry(tail)
 }

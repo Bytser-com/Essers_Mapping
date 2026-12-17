@@ -3,6 +3,7 @@ import { seedOidcSession } from './authHelpers'
 
 test.beforeEach(async ({ page }) => {
   await seedOidcSession(page)
+  await page.route('**/api/version-control/**', (route) => route.fulfill({ json: [] }))
 })
 
 test.describe('End-to-End (E2E) - Essers Mapping Frontend & Nginx', () => {

@@ -186,7 +186,7 @@ public class SftpProposalStorageService implements ProposalStorageService {
             ProposalLocation location = locate(company, version, proposalType, true);
             SftpClient.DirEntry[] entries = listProposalFolder(location.folderPath());
             ProposalMetadata metadata = metadataFile.read(location.folderPath(), entries);
-            SftpClient.DirEntry existingExcel = ProposalExcelFiles.find(entries, metadata != null ? metadata.filename() : null);
+            SftpClient.DirEntry existingExcel = findExistingExcelForOverwrite(location.folderPath(), entries, metadata);
             String filename = uploadFilename(existingExcel, originalFilename);
             String path = SftpFolders.path(location.folderPath(), filename);
 
@@ -411,6 +411,32 @@ public class SftpProposalStorageService implements ProposalStorageService {
             throw new EntityNotFoundException("No files found in directory '" + folderPath + "'");
         }
         return entries;
+    }
+
+    private SftpClient.DirEntry findExistingExcelForOverwrite(
+            String folderPath, SftpClient.DirEntry[] entries, ProposalMetadata metadata) {
+        String preferredFilename = metadata != null ? metadata.filename() : null;
+        SftpClient.DirEntry preferred = ProposalExcelFiles.findPreferred(entries, preferredFilename);
+        if (preferred != null) {
+            return preferred;
+        }
+        SftpClient.DirEntry unreadableExcelFallback = null;
+        for (SftpClient.DirEntry candidate : ProposalExcelFiles.candidates(entries)) {
+            String candidatePath = SftpFolders.path(folderPath, candidate.getFilename());
+            try {
+                byte[] bytes = readRemoteFile(candidatePath);
+                if (FileTypeDetector.isExcel(bytes)) {
+                    return candidate;
+                }
+            } catch (RuntimeException e) {
+                log.debug("Skipping unreadable overwrite candidate '{}': {}", candidatePath, e.getMessage());
+                String lower = candidate.getFilename().toLowerCase(Locale.ROOT);
+                if (unreadableExcelFallback == null && (lower.endsWith(".xlsx") || lower.endsWith(".xls"))) {
+                    unreadableExcelFallback = candidate;
+                }
+            }
+        }
+        return unreadableExcelFallback;
     }
 
     private ProposalExcel readProposalExcel(ProposalLocation location) {

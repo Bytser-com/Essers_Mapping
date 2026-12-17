@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import type { Proposal } from "../types/proposal";
 import { authFetch } from "./authFetch";
+import { isExcelFile } from "./fileType";
 import { toStepStatus } from "./stepStatus";
 
 export const VERSION_CONTROL_API = import.meta.env.VITE_VERSION_CONTROL_API || "/api/version-control";
@@ -253,8 +254,6 @@ export async function getProposalFile(company: string, version: string, proposal
   }
   return res.json();
 }
-
-import { isExcelFile } from "./fileType";
 
 /** Shown when a file that is not an Excel workbook is chosen, dropped or refused by Version Control. */
 export const EXCEL_ONLY_MESSAGE = "Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard";

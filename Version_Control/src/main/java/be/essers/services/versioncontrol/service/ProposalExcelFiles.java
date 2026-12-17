@@ -52,7 +52,7 @@ final class ProposalExcelFiles {
         return result;
     }
 
-    /** Resolves the Excel entry when overwriting: prefers metadata filename, else first non-metadata file. */
+    /** Resolves an Excel entry for overview listing: prefers metadata filename, else first non-metadata file. */
     static SftpClient.DirEntry find(SftpClient.DirEntry[] entries, String preferredFilename) {
         SftpClient.DirEntry preferred = findPreferred(entries, preferredFilename);
         if (preferred != null) {
