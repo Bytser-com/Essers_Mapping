@@ -280,7 +280,7 @@ def ai_batch_size() -> int:
 
 def gemini_max_attempts() -> int:
     """Legacy setting for Gemini attempts."""
-    return _int_env('GEMINI_MAX_ATTEMPTS', 20, 1)
+    return _int_env('GEMINI_MAX_ATTEMPTS', 150, 1)
 
 
 def ai_max_attempts(provider: str) -> int:

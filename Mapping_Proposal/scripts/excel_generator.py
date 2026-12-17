@@ -10,6 +10,8 @@ from copy import copy
 from pathlib import Path
 
 from openpyxl import load_workbook
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import PatternFill
 
 from .mapping_validator import loop_definition
 
@@ -140,6 +142,33 @@ def _write_summary(workbook, summary_values):
             sheet.cell(row, 2).value = summary_values[key]
 
 
+def _extend_conditional_coloring(sheet, last_data_row: int) -> None:
+    """Expand the template rules beyond its sample 64 rows.
+
+    The template's confidence (J) and review (K) rules stop at row 64.
+    Openpyxl can also discard Excel-only extension formatting, so provide
+    standard supported rule-type highlighting in H:I explicitly.
+    """
+    final = max(last_data_row, 64)
+    existing = []
+    for cell_range, rules in list(sheet.conditional_formatting._cf_rules.items()):
+        address = str(cell_range.sqref)
+        if address in {'J3:J64', 'K3:K64'}:
+            existing.append((address[0], list(rules)))
+            del sheet.conditional_formatting[address]
+    for col, rules in existing:
+        for rule in rules:
+            sheet.conditional_formatting.add(f'{col}3:{col}{final}', rule)
+    # Use standard formula rules rather than Excel-specific extensions.
+    for value, color in [('DIRECT', 'DFF2E1'), ('FIXED', 'E3EDFC'),
+                         ('BLANK', 'FCE8D5')]:
+        sheet.conditional_formatting.add(
+            f'H3:I{final}',
+            FormulaRule(formula=[f'$H3="{value}"'],
+                        fill=PatternFill(fill_type='solid', fgColor=color)),
+        )
+
+
 def export_excel(mappings, source_inventory, source_files, target_files,
                  output_path: str | Path, template_path: str | Path,
                  historical_pairs=None, selected_historical_examples=None,
@@ -157,6 +186,7 @@ def export_excel(mappings, source_inventory, source_files, target_files,
     sheet = workbook[MAPPING_SHEET]
     _prepare_data_rows(sheet, 3)
     _write_records(sheet, _mapping_records(mappings), 2, 3)
+    _extend_conditional_coloring(sheet, 2 + len(mappings))
     # The template's Rule Types sheet is a reference guide, never cleared.
     _write_summary(workbook, _summary_values(mappings, source_files, target_files,
                                              historical_pairs))

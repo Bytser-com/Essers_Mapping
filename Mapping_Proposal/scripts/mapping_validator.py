@@ -136,25 +136,42 @@ def _normalize_confidence(value, problems: list[str]) -> int:
     return confidence
 
 
-def _requires_review(value, problems: list[str], rule: str) -> bool:
-    """Determine whether the proposal requires human review."""
+# 'Requires review' means EXTRA investigation, not the ordinary analyst approval
+# every proposal already receives. Confidence alone never proves business accuracy.
+EXTRA_REVIEW_BELOW = 50
+HIGH_PRIORITY_BELOW = 70
+
+
+def _requires_review(mapping: dict, problems: list[str], rule: str) -> bool:
+    """Reserve the Excel highlight for low certainty and exceptional risks.
+
+    Do not copy Gemini's often over-used boolean verbatim. Keep all safety
+    issues in validation_issues regardless of their review-display priority.
+    """
+    confidence = mapping['confidence']
+    priority = _clean(mapping.get('review_priority')).lower()
     return (
-        value is True
-        or str(value).lower() in {'true', 'yes', '1'}
-        or bool(problems)
-        or rule in {'BLANK', 'NOT_MAPPED', 'REVIEW_REQUIRED'}
+        rule in {'BLANK', 'NOT_MAPPED', 'REVIEW_REQUIRED'}
+        or bool(mapping.get('_critical_review'))
+        or bool(problems) and any(
+            'parent-child' in issue.lower() or 'source path' in issue.lower()
+            or 'source segment has no observed' in issue.lower()
+            for issue in problems
+        )
+        or confidence < EXTRA_REVIEW_BELOW
+        or priority == 'critical'
+        or (priority == 'high' and confidence < HIGH_PRIORITY_BELOW)
     )
 
 
 def _normalize_review_priority(mapping: dict, problems: list[str]) -> None:
-    """Assign review priority when a proposal requires review."""
-    if (
-        mapping['requires_review']
-        and str(mapping['review_priority']).lower() not in ('high', 'critical')
-    ):
-        mapping['review_priority'] = (
-            'High' if problems else (mapping['review_priority'] or 'Medium')
-        )
+    """Avoid an alarming priority when no extra investigation is required."""
+    if not mapping['requires_review']:
+        mapping['review_priority'] = 'Low'
+    elif mapping['rule_type'] == 'BLANK' or problems:
+        mapping['review_priority'] = 'High'
+    elif _clean(mapping.get('review_priority')).lower() not in ('high', 'critical'):
+        mapping['review_priority'] = 'Medium'
 
 
 def _add_review_question(mapping: dict, question: str) -> None:
@@ -257,6 +274,7 @@ def _normalize_mapping(mapping: dict, source_paths: set[str],
             # This is a question about *historical observations*, not proof that
             # the target schema cannot repeat. Keep the loop as advisory metadata.
             if target_field and target_segment not in target_field.get('repeating_ancestors', []):
+                mapping['_critical_review'] = True
                 problems.append('LOOP target segment not observed repeating in historical converted XML; '
                                 'target cardinality remains unverified')
                 _add_review_question(
@@ -271,10 +289,9 @@ def _normalize_mapping(mapping: dict, source_paths: set[str],
                     'for each corresponding record? Confirm converter support.',
                 )
         # LOOP is advisory and not yet executable by the converter.
-        mapping['requires_review'] = True
+        # Valid loop context is advisory; ordinary analyst approval still applies.
     elif _clean(mapping.get('loop')):
         mapping['loop'] = ''
-        mapping['requires_review'] = True
         _add_review_question(mapping, 'What repeating source/target context was intended?')
 
     # DIRECT does not select one occurrence from a repeating source on its own.
@@ -282,14 +299,19 @@ def _normalize_mapping(mapping: dict, source_paths: set[str],
     source_repeats = (source_field or {}).get('repeating_ancestors', [])
     target_repeats = (target_field or {}).get('repeating_ancestors', [])
     if rule == 'DIRECT' and source_repeats and not loop_definition(mapping.get('loop', '')):
-        mapping['requires_review'] = True
-        _add_review_question(
-            mapping,
-            f'Which occurrence of repeating source segment {source_repeats[-1]} '
-            f'supplies {target_path}? Verify the required qualifier or selection rule.',
-        )
+        # Repetition alone is NOT an exceptional-review trigger. Analysts
+        # already review every proposal; preserve the occurrence caveat in the
+        # reason without painting high-confidence mappings as review-required.
+        if not target_repeats:
+            caveat = (
+                f'Note: source segment {source_repeats[-1]} repeats; the '
+                'correct occurrence or qualifier still needs normal analyst approval.'
+            )
+            current_reason = _clean(mapping.get('reason'))
+            if caveat not in current_reason:
+                mapping['reason'] = f'{current_reason} {caveat}'.strip()
     if rule in {'DIRECT', 'FIXED'} and target_repeats and not loop_definition(mapping.get('loop', '')):
-        mapping['requires_review'] = True
+        # Target iteration is a converter-level concern, not automatic low confidence.
         _add_review_question(
             mapping,
             f'How should repeating target segment {target_repeats[-1]} be created '
@@ -300,7 +322,11 @@ def _normalize_mapping(mapping: dict, source_paths: set[str],
     mapping['source_path'] = source_path
     mapping['rule_type'] = rule
     mapping['confidence'] = _normalize_confidence(mapping['confidence'], problems)
-    mapping['requires_review'] = _requires_review(mapping['requires_review'], problems, rule)
+    mapping['requires_review'] = _requires_review(mapping, problems, rule)
+    if not mapping['requires_review']:
+        # Avoid displaying routine/obsolete review questions when the field is
+        # not marked for exceptional investigation. Business reasoning remains.
+        mapping['review_question'] = ''
     if mapping['requires_review'] and not _clean(mapping.get('review_question')):
         if rule in {'BLANK', 'NOT_MAPPED', 'REVIEW_REQUIRED'}:
             _add_review_question(mapping, f'Which source or business rule should populate {target_path}?')
@@ -309,6 +335,7 @@ def _normalize_mapping(mapping: dict, source_paths: set[str],
         else:
             _add_review_question(mapping, f'What uncertainty must be resolved for {target_path}?')
     _normalize_review_priority(mapping, problems)
+    mapping.pop('_critical_review', None)
     mapping['validation_issues'] = problems
     return problems
 

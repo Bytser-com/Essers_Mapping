@@ -71,7 +71,7 @@ def test_loop_context_must_respect_source_and_target_boundaries():
     accepted, rejected, issues = validate_mappings(
         [_mapping('/Source/Item/Value', loop=loop)], sources, targets)
     assert not rejected and not issues
-    assert accepted[0]['requires_review'] is True
+    assert accepted[0]['requires_review'] is False
     wrong_loop = json.dumps({'source_segment_path': '/Source/Other', 'target_segment_path': '/Target/Line'})
     _, _, issues = validate_mappings([_mapping('/Source/Item/Value', loop=wrong_loop)], sources, targets)
     assert issues and any('parent-child' in i for i in issues[0]['issues'])
@@ -138,7 +138,7 @@ def test_validator_does_not_restore_removed_v8_fields():
     assert 'evidence' not in accepted[0]
 
 
-def test_direct_from_repeated_source_requires_specific_occurrence_question():
+def test_direct_from_repeated_source_is_normal_review_not_exceptional():
     source = '/Source/Partner/CITY1'
     target = '/Target/Header/CITY'
     accepted, rejected, issues = validate_mappings(
@@ -147,9 +147,10 @@ def test_direct_from_repeated_source_requires_specific_occurrence_question():
         [{'path': target, 'repeating_ancestors': []}],
     )
     assert not rejected and not issues
-    assert accepted[0]['requires_review'] is True
-    assert 'Which occurrence of repeating source segment /Source/Partner' in accepted[0]['review_question']
-    assert 'qualifier or selection rule' in accepted[0]['review_question']
+    assert accepted[0]['requires_review'] is False
+    assert accepted[0]['review_question'] == ''
+    assert 'source segment /Source/Partner repeats' in accepted[0]['reason']
+    assert 'correct occurrence or qualifier' in accepted[0]['reason']
 
 
 def test_loop_target_not_seen_repeating_is_unverified_not_impossible():
@@ -178,5 +179,5 @@ def test_review_question_is_added_when_ai_only_sets_review_flag():
         [{'path': '/Source/ID'}], [{'path': '/Target/Line/Value'}],
     )
     assert not rejected and not issues
-    assert accepted[0]['requires_review'] is True
-    assert 'uncertainty must be resolved' in accepted[0]['review_question']
+    assert accepted[0]['requires_review'] is False
+    assert accepted[0]['review_question'] == ''
