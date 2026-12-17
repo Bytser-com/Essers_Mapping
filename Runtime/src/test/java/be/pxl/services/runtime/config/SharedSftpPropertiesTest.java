@@ -10,7 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SharedSftpPropertiesTest {
 
     private static SharedSftpProperties withPort(int port) {
-        return new SharedSftpProperties("sftp-shared", port, "shareduser", "secret", "/Packages", false, 5000, 4);
+        return new SharedSftpProperties(
+                "sftp-shared", port, "shareduser", "secret", null, "/Packages", false, 5000, 4,
+                SharedSftpProperties.DEFAULT_CACHE_TTL_MS);
     }
 
     @Test
@@ -35,7 +37,7 @@ class SharedSftpPropertiesTest {
     @Test
     @DisplayName("TC-52-03 settings that are not filled in get the defaults")
     void emptySettingsGetDefaults() {
-        SharedSftpProperties properties = new SharedSftpProperties(null, 0, " ", null, "", true, 0, 0);
+        SharedSftpProperties properties = new SharedSftpProperties(null, 0, " ", null, null, "", true, 0, 0, null);
 
         assertEquals(SharedSftpProperties.DEFAULT_HOST, properties.host());
         assertEquals(SharedSftpProperties.DEFAULT_PORT, properties.port());

@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
 
+import be.pxl.services.runtime.RuntimeTestProperties;
 import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
@@ -534,9 +535,7 @@ class InterfacePollerTest {
     }
 
     private RuntimePollerProperties defaultProperties(long maxJitterMs, int concurrency) {
-        return new RuntimePollerProperties(
-                true, 5_000L, maxJitterMs, 3_000L, concurrency, 300_000L, 60_000L, 5, INSTANCE_ID
-        );
+        return RuntimeTestProperties.poller(5_000L, maxJitterMs, 3_000L, concurrency, 5, INSTANCE_ID);
     }
 
     private IncomingInterface incomingFile(String name) {

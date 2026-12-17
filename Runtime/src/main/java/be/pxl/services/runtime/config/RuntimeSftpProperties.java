@@ -52,25 +52,6 @@ public record RuntimeSftpProperties(
                 LOGGER, PREFIX, "max-file-size-bytes", maxFileSizeBytes, DEFAULT_MAX_FILE_SIZE_BYTES);
     }
 
-    public RuntimeSftpProperties(
-            String host,
-            int port,
-            String user,
-            String password,
-            String privateKey,
-            String privateKeyPassphrase,
-            String knownHosts,
-            String remoteDir,
-            boolean allowUnknownKeys,
-            long sessionWaitTimeoutMs,
-            int connectTimeoutMs,
-            long maxFileSizeBytes
-    ) {
-        this(host, port, user, password, privateKey, privateKeyPassphrase, knownHosts,
-                remoteDir, allowUnknownKeys, sessionWaitTimeoutMs, connectTimeoutMs,
-                maxFileSizeBytes, false);
-    }
-
     @Override
     public String toString() {
         return "RuntimeSftpProperties[host=" + host

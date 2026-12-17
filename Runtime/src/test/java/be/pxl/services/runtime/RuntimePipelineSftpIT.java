@@ -12,7 +12,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -21,11 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
-import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory;
-import org.apache.sshd.server.SshServer;
-import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider;
 import org.apache.sshd.sftp.client.SftpClient;
-import org.apache.sshd.sftp.server.SftpSubsystemFactory;
 import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,7 +32,6 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.integration.file.remote.SessionCallback;
 import org.springframework.integration.file.remote.session.CachingSessionFactory;
-import org.springframework.integration.sftp.session.DefaultSftpSessionFactory;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import tools.jackson.databind.ObjectMapper;
@@ -73,14 +67,10 @@ class RuntimePipelineSftpIT {
     @TempDir
     Path tempDir;
 
+    private EmbeddedSftpTestServer runtimeServer;
+    private EmbeddedSftpTestServer sharedServer;
     private Path runtimeHome;
     private Path sharedHome;
-    private SshServer runtimeSshServer;
-    private SshServer sharedSshServer;
-    private DefaultSftpSessionFactory runtimeDelegate;
-    private DefaultSftpSessionFactory sharedDelegate;
-    private CachingSessionFactory<SftpClient.DirEntry> runtimeFactory;
-    private CachingSessionFactory<SftpClient.DirEntry> sharedFactory;
     private ThreadPoolTaskScheduler scheduler;
     private ExecutorService workerExecutor;
     private AtomicInteger sharedSftpExecutions;
@@ -90,24 +80,13 @@ class RuntimePipelineSftpIT {
 
     @BeforeEach
     void setUp() throws Exception {
-        runtimeHome = Files.createDirectories(tempDir.resolve("sftp-runtime"));
-        sharedHome = Files.createDirectories(tempDir.resolve("sftp-shared"));
-        String runtimePass = UUID.randomUUID().toString();
-        String sharedPass = UUID.randomUUID().toString();
-
-        runtimeSshServer = startSftpServer(runtimeHome, tempDir.resolve("runtime-hostkey.ser"), RUNTIME_USER, runtimePass);
-        sharedSshServer = startSftpServer(sharedHome, tempDir.resolve("shared-hostkey.ser"), SHARED_USER, sharedPass);
-
-        runtimeDelegate = createSessionFactory(runtimeSshServer.getPort(), RUNTIME_USER, runtimePass);
-        sharedDelegate = createSessionFactory(sharedSshServer.getPort(), SHARED_USER, sharedPass);
-
-        runtimeFactory = new CachingSessionFactory<>(runtimeDelegate, 6);
-        runtimeFactory.setTestSession(true);
-        sharedFactory = new CachingSessionFactory<>(sharedDelegate, 6);
-        sharedFactory.setTestSession(true);
+        runtimeServer = EmbeddedSftpTestServer.start(tempDir, "sftp-runtime", RUNTIME_USER, 6, true, false);
+        sharedServer = EmbeddedSftpTestServer.start(tempDir, "sftp-shared", SHARED_USER, 6, true, false);
+        runtimeHome = runtimeServer.home();
+        sharedHome = sharedServer.home();
 
         sharedSftpExecutions = new AtomicInteger();
-        SftpRemoteFileTemplate countingSharedTemplate = new SftpRemoteFileTemplate(sharedFactory) {
+        SftpRemoteFileTemplate countingSharedTemplate = new SftpRemoteFileTemplate(sharedServer.cachingFactory()) {
             @Override
             public <T> T execute(SessionCallback<SftpClient.DirEntry, T> callback) {
                 sharedSftpExecutions.incrementAndGet();
@@ -116,21 +95,18 @@ class RuntimePipelineSftpIT {
         };
 
         Clock clock = Clock.systemUTC();
-        RuntimePollerProperties pollerProps = new RuntimePollerProperties(
-                true, 100L, 0L, 0L, 4, 300_000L, 60_000L, 10, "it-pod-1"
-        );
+        RuntimePollerProperties pollerProps = RuntimeTestProperties.poller(100L, 0L, 0L, 4, 10, "it-pod-1");
         SftpRuntimeInterfaceStorage runtimeStorage = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(runtimeFactory),
-                new RuntimeSftpProperties(
-                        "127.0.0.1", runtimeSshServer.getPort(), RUNTIME_USER, runtimePass,
-                        null, null, null, "/", true, 5_000L, 5_000, 1_048_576L),
+                runtimeServer.template(),
+                RuntimeTestProperties.runtimeSftp(
+                        runtimeServer.port(), RUNTIME_USER, runtimeServer.password(), 1_048_576L, false),
                 pollerProps,
                 clock
         );
         SftpMappingPackageStorage packageStorage = new SftpMappingPackageStorage(
                 countingSharedTemplate,
-                new SharedSftpProperties("127.0.0.1", sharedSshServer.getPort(), SHARED_USER, sharedPass,
-                        null, "/Packages", true, 5_000, 6, 30_000L),
+                RuntimeTestProperties.sharedSftp(
+                        sharedServer.port(), SHARED_USER, sharedServer.password(), 6, 30_000L),
                 new ObjectMapper(),
                 clock
         );
@@ -181,23 +157,11 @@ class RuntimePipelineSftpIT {
         if (scheduler != null) {
             scheduler.shutdown();
         }
-        if (runtimeFactory != null) {
-            runtimeFactory.destroy();
+        if (runtimeServer != null) {
+            runtimeServer.close();
         }
-        if (sharedFactory != null) {
-            sharedFactory.destroy();
-        }
-        if (runtimeDelegate != null) {
-            runtimeDelegate.destroy();
-        }
-        if (sharedDelegate != null) {
-            sharedDelegate.destroy();
-        }
-        if (runtimeSshServer != null) {
-            runtimeSshServer.stop(true);
-        }
-        if (sharedSshServer != null) {
-            sharedSshServer.stop(true);
+        if (sharedServer != null) {
+            sharedServer.close();
         }
     }
 
@@ -336,15 +300,14 @@ class RuntimePipelineSftpIT {
         List<InterfacePoller> podPollers = new ArrayList<>();
 
         SftpMappingPackageStorage sharedPkgCache = new SftpMappingPackageStorage(
-                new SftpRemoteFileTemplate(sharedFactory) {
+                new SftpRemoteFileTemplate(sharedServer.cachingFactory()) {
                     @Override
                     public <T> T execute(SessionCallback<SftpClient.DirEntry, T> callback) {
                         sharedSftpExecutions.incrementAndGet();
                         return super.execute(callback);
                     }
                 },
-                new SharedSftpProperties("127.0.0.1", sharedSshServer.getPort(), SHARED_USER,
-                        "", null, "/Packages", true, 5_000, 10, 30_000L),
+                RuntimeTestProperties.sharedSftp(sharedServer.port(), SHARED_USER, "", 10, 30_000L),
                 new ObjectMapper(),
                 clock
         );
@@ -353,16 +316,17 @@ class RuntimePipelineSftpIT {
 
         try {
             for (int p = 1; p <= 3; p++) {
-                CachingSessionFactory<SftpClient.DirEntry> podFactory = new CachingSessionFactory<>(runtimeDelegate, 10);
+                CachingSessionFactory<SftpClient.DirEntry> podFactory =
+                        new CachingSessionFactory<>(runtimeServer.delegateFactory(), 10);
                 podFactory.setTestSession(false);
                 podFactories.add(podFactory);
 
+                RuntimePollerProperties podPollerProps = new RuntimePollerProperties(
+                        true, 100L, 25L, 0L, 8, 300_000L, 60_000L, 10, "pod-" + p, 60, 16, 15_000L);
                 SftpRuntimeInterfaceStorage podStorage = new SftpRuntimeInterfaceStorage(
                         new SftpRemoteFileTemplate(podFactory),
-                        new RuntimeSftpProperties(
-                                "127.0.0.1", runtimeSshServer.getPort(), RUNTIME_USER, "",
-                                null, null, null, "/", true, 5_000L, 5_000, 1_048_576L, true),
-                        new RuntimePollerProperties(true, 100L, 25L, 0L, 8, 300_000L, 60_000L, 10, "pod-" + p, 60, 16, 15_000L),
+                        RuntimeTestProperties.runtimeSftp(runtimeServer.port(), RUNTIME_USER, "", 1_048_576L, true),
+                        podPollerProps,
                         clock
                 );
                 MappingInterfaceProcessor podProcessor = new MappingInterfaceProcessor(
@@ -399,7 +363,7 @@ class RuntimePipelineSftpIT {
                             totalInvocations.incrementAndGet();
                             processedKeys.add(claimed.customer() + "/" + claimed.filename());
                         },
-                        new RuntimePollerProperties(true, 100L, 25L, 0L, 8, 300_000L, 60_000L, 10, "pod-" + p, 60, 16, 15_000L),
+                        podPollerProps,
                         podMetrics,
                         podScheduler,
                         podExec,
@@ -433,28 +397,5 @@ class RuntimePipelineSftpIT {
                         "All 40 processed files for " + customer + " must be archived in processed/" + uploadDate);
             }
         }
-    }
-
-    private static SshServer startSftpServer(Path homeDir, Path hostKeyPath, String user, String password)
-            throws Exception {
-        SshServer server = SshServer.setUpDefaultServer();
-        server.setPort(0);
-        server.setKeyPairProvider(new SimpleGeneratorHostKeyProvider(hostKeyPath));
-        server.setPasswordAuthenticator((username, pass, session) -> user.equals(username) && password.equals(pass));
-        server.setSubsystemFactories(List.of(new SftpSubsystemFactory()));
-        server.setFileSystemFactory(new VirtualFileSystemFactory(homeDir));
-        server.start();
-        return server;
-    }
-
-    private static DefaultSftpSessionFactory createSessionFactory(int port, String user, String password) {
-        DefaultSftpSessionFactory factory = new DefaultSftpSessionFactory(false);
-        factory.setHost("127.0.0.1");
-        factory.setPort(port);
-        factory.setUser(user);
-        factory.setPassword(password);
-        factory.setTimeout(5_000);
-        factory.setAllowUnknownKeys(true);
-        return factory;
     }
 }

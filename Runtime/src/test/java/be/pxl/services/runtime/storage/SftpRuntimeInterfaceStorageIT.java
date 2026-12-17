@@ -1,14 +1,10 @@
 package be.pxl.services.runtime.storage;
 
+import be.pxl.services.runtime.EmbeddedSftpTestServer;
 import be.pxl.services.runtime.TimestampedFiles;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.CopyOption;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Duration;
@@ -17,34 +13,21 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.ReentrantLock;
 
-import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory;
-import org.apache.sshd.server.SshServer;
-import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider;
-import org.apache.sshd.sftp.client.SftpClient;
-import org.apache.sshd.sftp.server.SftpFileSystemAccessor;
-import org.apache.sshd.sftp.server.SftpSubsystemFactory;
-import org.apache.sshd.sftp.server.SftpSubsystemProxy;
 import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.integration.file.remote.session.CachingSessionFactory;
-import org.springframework.integration.sftp.session.DefaultSftpSessionFactory;
-import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
 
 import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
@@ -70,94 +53,24 @@ class SftpRuntimeInterfaceStorageIT {
     @TempDir
     Path tempDir;
 
+    private EmbeddedSftpTestServer sftpServer;
     private Path sftpHome;
-    private Path hostKeyPath;
-    private String ephemeralPass;
-    private SshServer sshServer;
-    private DefaultSftpSessionFactory delegateFactory;
-    private CachingSessionFactory<SftpClient.DirEntry> cachingFactory;
     private MutableClock testClock;
     private SftpRuntimeInterfaceStorage storage;
 
     @BeforeEach
     void setUp() throws Exception {
-        sftpHome = Files.createDirectories(tempDir.resolve("sftp-home"));
-        hostKeyPath = tempDir.resolve("hostkey.ser");
-        ephemeralPass = UUID.randomUUID().toString();
-
-        sshServer = startSshServer(0);
-
-        delegateFactory = new DefaultSftpSessionFactory(false);
-        delegateFactory.setHost("127.0.0.1");
-        delegateFactory.setPort(sshServer.getPort());
-        delegateFactory.setUser(SFTP_USER);
-        delegateFactory.setPassword(ephemeralPass);
-        delegateFactory.setTimeout(5_000);
-        delegateFactory.setAllowUnknownKeys(true);
-
-        cachingFactory = new CachingSessionFactory<>(delegateFactory, 4);
-        cachingFactory.setTestSession(false);
-
+        sftpServer = EmbeddedSftpTestServer.start(tempDir, "sftp", SFTP_USER, 4, false, true);
+        sftpHome = sftpServer.home();
         testClock = new MutableClock(Instant.now());
         storage = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 500, false, testClock);
-    }
-
-    private SshServer startSshServer(int port) throws Exception {
-        SshServer server = SshServer.setUpDefaultServer();
-        server.setPort(port);
-        server.setKeyPairProvider(new SimpleGeneratorHostKeyProvider(hostKeyPath));
-        server.setPasswordAuthenticator((username, password, session) ->
-                SFTP_USER.equals(username) && ephemeralPass.equals(password));
-        SftpSubsystemFactory sftpFactory = new SftpSubsystemFactory.Builder()
-                .withFileSystemAccessor(atomicNoOverwriteFileSystemAccessor())
-                .build();
-        server.setSubsystemFactories(List.of(sftpFactory));
-        server.setFileSystemFactory(new VirtualFileSystemFactory(sftpHome));
-        server.start();
-        return server;
-    }
-
-    /**
-     * Enforces atomic no-overwrite rename semantics on the embedded Apache MINA SSHD server,
-     * matching OpenSSH {@code sftp-server} (which uses atomic POSIX {@code link(2)+unlink(2)}).
-     * MINA's default implementation checks {@code Files.exists} and then calls {@code Files.move}
-     * without synchronization, which can silently overwrite under concurrent Linux renames.
-     */
-    private static SftpFileSystemAccessor atomicNoOverwriteFileSystemAccessor() {
-        ReentrantLock renameLock = new ReentrantLock();
-        return new SftpFileSystemAccessor() {
-            @Override
-            public void renameFile(
-                    SftpSubsystemProxy subsystem,
-                    Path oldPath,
-                    Path newPath,
-                    Collection<CopyOption> opts
-            ) throws IOException {
-                renameLock.lock();
-                try {
-                    if (!opts.contains(StandardCopyOption.REPLACE_EXISTING)
-                            && Files.exists(newPath, LinkOption.NOFOLLOW_LINKS)) {
-                        throw new FileAlreadyExistsException(newPath.toString());
-                    }
-                    SftpFileSystemAccessor.super.renameFile(subsystem, oldPath, newPath, opts);
-                } finally {
-                    renameLock.unlock();
-                }
-            }
-        };
+                sftpServer.template(), "/", MAX_FILE_BYTES, 500, false, testClock);
     }
 
     @AfterEach
     void tearDown() throws Exception {
-        if (cachingFactory != null) {
-            cachingFactory.destroy();
-        }
-        if (delegateFactory != null) {
-            delegateFactory.destroy();
-        }
-        if (sshServer != null) {
-            sshServer.stop(true);
+        if (sftpServer != null) {
+            sftpServer.close();
         }
     }
 
@@ -265,7 +178,7 @@ class SftpRuntimeInterfaceStorageIT {
         }
 
         SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 20, false, testClock);
+                sftpServer.template(), "/", MAX_FILE_BYTES, 20, false, testClock);
 
         List<IncomingInterface> batch = cappedStorage.listReadyIncoming(Duration.ofSeconds(3));
 
@@ -282,7 +195,7 @@ class SftpRuntimeInterfaceStorageIT {
     @DisplayName("Real SFTP date-partitioned mode archives into processed/YYYY-MM-DD and self-heals if processed/ is deleted")
     void realSftpDatePartitionedModeArchivesAndSelfHealsWhenParentDeleted() throws Exception {
         SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 50,
+                sftpServer.template(), "/", MAX_FILE_BYTES, 50,
                 true, testClock);
 
         Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/outbound"));
@@ -335,7 +248,7 @@ class SftpRuntimeInterfaceStorageIT {
         }
 
         SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 2, false, testClock);
+                sftpServer.template(), "/", MAX_FILE_BYTES, 2, false, testClock);
 
         assertEquals(2, cappedStorage.recoverStaleClaims(Duration.ofMinutes(5)));
         assertEquals(2, cappedStorage.recoverStaleClaims(Duration.ofMinutes(5)));
@@ -362,9 +275,7 @@ class SftpRuntimeInterfaceStorageIT {
         assertEquals(1, storage.listReadyIncoming(Duration.ofSeconds(3)).size());
 
         // Bounce the embedded SSH server on the exact same port, breaking all pooled SSH connections
-        int port = sshServer.getPort();
-        sshServer.stop(true);
-        sshServer = startSshServer(port);
+        sftpServer.restartOnSamePort();
 
         // Next call hits the dead pooled session -> SftpSessionRetrySupport evicts it and retries cleanly!
         List<IncomingInterface> afterRestart = storage.listReadyIncoming(Duration.ofSeconds(3));
@@ -426,7 +337,7 @@ class SftpRuntimeInterfaceStorageIT {
     @DisplayName("Real SFTP deliverConvertedToProcessed supports DATE_PARTITIONED and recovers orphaned stale .converted.tmp")
     void realSftpDeliverConvertedDatePartitionedAndCleansStaleConvertedTemp() throws Exception {
         SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 50,
+                sftpServer.template(), "/", MAX_FILE_BYTES, 50,
                 true, testClock);
 
         Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/outbound"));
@@ -628,7 +539,7 @@ class SftpRuntimeInterfaceStorageIT {
     @DisplayName("Real SFTP tryClaimAndRead self-heals when another pod removed empty /processing/<customer> while parent was cached")
     void realSftpMultiPodRecoversWhenAnotherPodRemovesEmptyProcessingCustomerFolder() throws Exception {
         SftpRuntimeInterfaceStorage pod2 = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 500, false, testClock);
+                sftpServer.template(), "/", MAX_FILE_BYTES, 500, false, testClock);
 
         Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/outbound"));
         Instant oldTime = testClock.instant().minus(Duration.ofSeconds(30));
@@ -671,7 +582,7 @@ class SftpRuntimeInterfaceStorageIT {
         MutableClock midnightClock = new MutableClock(beforeMidnight);
 
         SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 50,
+                sftpServer.template(), "/", MAX_FILE_BYTES, 50,
                 true, midnightClock);
 
         Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/outbound"));

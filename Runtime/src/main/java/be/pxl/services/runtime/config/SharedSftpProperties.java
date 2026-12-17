@@ -47,19 +47,6 @@ public record SharedSftpProperties(
                 : PropertyValidation.nonNegativeLongOrZero(LOGGER, PREFIX, "cache-ttl-ms", cacheTtlMs);
     }
 
-    public SharedSftpProperties(
-            String host,
-            int port,
-            String user,
-            String password,
-            String packagesPath,
-            boolean allowUnknownKeys,
-            int timeoutMs,
-            int poolSize
-    ) {
-        this(host, port, user, password, null, packagesPath, allowUnknownKeys, timeoutMs, poolSize, DEFAULT_CACHE_TTL_MS);
-    }
-
     // Never print the password, also not when the properties end up in a log
     @Override
     public String toString() {

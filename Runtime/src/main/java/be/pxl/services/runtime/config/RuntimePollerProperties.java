@@ -65,22 +65,6 @@ public record RuntimePollerProperties(
                 LOGGER, PREFIX, "candidate-buffer-ttl-ms", candidateBufferTtlMs);
     }
 
-    public RuntimePollerProperties(
-            boolean enabled,
-            long baseIntervalMs,
-            long maxJitterMs,
-            long minFileAgeMs,
-            int workerConcurrency,
-            long staleClaimTimeoutMs,
-            long staleRecoveryIntervalMs,
-            int shutdownAwaitSeconds,
-            String instanceId
-    ) {
-        this(enabled, baseIntervalMs, maxJitterMs, minFileAgeMs, workerConcurrency,
-                staleClaimTimeoutMs, staleRecoveryIntervalMs, shutdownAwaitSeconds, instanceId,
-                DEFAULT_MAX_SCAN_ENTRIES, DEFAULT_CLAIM_SHUFFLE_WINDOW, DEFAULT_CANDIDATE_BUFFER_TTL_MS);
-    }
-
     /**
      * Normalize a pod/instance identifier so it is clean and bounded for logs and diagnostics.
      */

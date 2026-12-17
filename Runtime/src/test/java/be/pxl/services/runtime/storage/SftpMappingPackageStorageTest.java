@@ -66,7 +66,8 @@ class SftpMappingPackageStorageTest {
             return callback.doInSession(session);
         });
         when(session.finalizeRaw()).thenReturn(true);
-        SharedSftpProperties properties = new SharedSftpProperties("localhost", 22, "shareduser", "", ROOT, true, 0, 0);
+        SharedSftpProperties properties = new SharedSftpProperties(
+                "localhost", 22, "shareduser", "", null, ROOT, true, 0, 0, SharedSftpProperties.DEFAULT_CACHE_TTL_MS);
         storage = new SftpMappingPackageStorage(template, properties, new ObjectMapper(), clock);
     }
 
