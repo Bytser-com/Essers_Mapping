@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from '../i18n'
+import { AuthMessageCard, AuthScreen } from '../components/AuthScreen'
 import TruckLoader from '../components/TruckLoader'
 import { markJustLoggedIn } from '../services/loginTransition'
 import { useAuthStore } from '../stores/authStore'
 
+// Keycloak sends the browser back here after login (/auth/callback): finish the login and go
+// back to the page the user wanted, or show why the login failed
 export default function AuthCallbackPage() {
   const { t } = useTranslation()
   const location = useLocation()
@@ -13,8 +16,10 @@ export default function AuthCallbackPage() {
   const clearLocalAuth = useAuthStore((state) => state.clearLocalAuth)
   const login = useAuthStore((state) => state.login)
   const [asyncError, setAsyncError] = useState<string | null>(null)
+  // React runs effects twice in development; the login code may only be exchanged once
   const handledRef = useRef(false)
 
+  // "access_denied" means the user cancelled the login at Keycloak
   const oauthError = new URLSearchParams(location.search).get('error')
   const oauthErrorMessage = oauthError
     ? oauthError === 'access_denied'
@@ -36,6 +41,7 @@ export default function AuthCallbackPage() {
 
     handleCallback()
       .then((returnTo) => {
+        // Plays the truck entrance once after this login (see LoginTruckEntrance)
         markJustLoggedIn()
         void navigate(returnTo, { replace: true })
       })
@@ -46,31 +52,20 @@ export default function AuthCallbackPage() {
 
   if (callbackError) {
     return (
-      <div
-        data-testid="auth-callback-error"
-        className="flex min-h-screen flex-col items-center justify-center bg-background p-6 text-anthracite"
-      >
-        <div className="flex w-full max-w-md flex-col gap-4 rounded-large border border-line-grey bg-surface p-8 shadow-sm">
-          <h1 className="m-0 font-title text-xl font-bold text-anthracite">
-            {t('auth.callbackErrorTitle')}
-          </h1>
-          <p className="m-0 text-sm text-grey">{callbackError}</p>
-          <div className="flex justify-end pt-2">
-            <button type="button" className="btn btn-primary" onClick={() => void login('/')}>
-              {t('auth.loginAgain')}
-            </button>
-          </div>
-        </div>
-      </div>
+      <AuthScreen testId="auth-callback-error">
+        <AuthMessageCard
+          title={t('auth.callbackErrorTitle')}
+          description={callbackError}
+          actionLabel={t('auth.loginAgain')}
+          onAction={() => void login('/')}
+        />
+      </AuthScreen>
     )
   }
 
   return (
-    <div
-      data-testid="auth-callback-loading"
-      className="flex min-h-screen flex-col items-center justify-center bg-background p-6 text-anthracite"
-    >
+    <AuthScreen testId="auth-callback-loading">
       <TruckLoader label={t('auth.completingLogin')} />
-    </div>
+    </AuthScreen>
   )
 }
