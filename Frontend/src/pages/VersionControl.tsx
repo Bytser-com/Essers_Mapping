@@ -21,6 +21,7 @@ const ACTION_CELL = 'w-[176px] pr-4 text-right' // 160 + 16
 const HEADER_TEXT = 'py-2.5 text-left align-middle text-[11px] font-bold tracking-[0.66px] text-grey'
 const BODY_CELL = 'py-[13px] align-middle'
 
+// Everything the search box looks in: customer, type, version, who and when (raw and as shown)
 function getPackageSearchFields(pkg: MappingPackageOverview): string[] {
   return [
     pkg.company || '',

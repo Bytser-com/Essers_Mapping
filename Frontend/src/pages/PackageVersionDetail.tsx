@@ -9,7 +9,7 @@ import { useTranslation } from '../i18n'
 // (Figma "09 · Versie bekijken" → "Lijst – wijzigingen"). Each cell's width includes its padding.
 const MAPPING_CELL = 'w-[268px] pl-4 pr-3' // 16 + 240 + 12
 const OLD_VALUE_CELL = 'w-[435px] pr-3' // 423 + 12
-const NEW_VALUE_CELL = 'pr-4' // rest of the width 
+const NEW_VALUE_CELL = 'pr-4' // rest of the width
 
 const HEADER_TEXT = 'py-2.5 text-left align-middle text-[11px] font-bold tracking-[0.66px] text-grey'
 const BODY_CELL = 'py-[13px] align-middle break-words'

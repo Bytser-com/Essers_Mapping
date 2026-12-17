@@ -20,6 +20,7 @@ const ACTION_CELL = 'w-[156px] pr-4 text-right' // 140 + 16
 const HEADER_TEXT = 'py-2.5 text-left align-middle text-[11px] font-bold tracking-[0.66px] text-grey'
 const BODY_CELL = 'py-[13px] align-middle'
 
+// Everything the search box looks in; "Actief Active" lets both languages find the active version
 function getVersionSearchFields(version: PackageVersion): string[] {
   return [
     version.version || '',
@@ -30,8 +31,6 @@ function getVersionSearchFields(version: PackageVersion): string[] {
     version.createdBy || '',
   ]
 }
-
-
 
 // Page of one version with its changes (user story 62); names are encoded for the URL
 function versionDetailPath(company: string, packageType: string, version: string) {
