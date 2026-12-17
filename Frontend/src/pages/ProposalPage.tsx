@@ -12,6 +12,7 @@ import TruckLoader from "../components/TruckLoader";
 import { useTranslation } from "../i18n";
 import AiRejectionNotice from "../components/AiRejectionNotice";
 import { POLL_INTERVAL_MS } from "../services/proposalOverviewService";
+import type { Proposal } from "../types/proposal";
 
 type ProposalPageProps = {
   onDownload?: () => void;
@@ -20,8 +21,47 @@ type ProposalPageProps = {
   onDelete?: () => void;
 };
 
+// Status codes and their older Dutch labels; both are checked because older proposals only have the label
 const IN_REVIEW = "In review";
 const AI_CHECKING_REVIEW = "AI_CHECKING_REVIEW";
+const RETURNED = "RETURNED";
+const RETURNED_LABEL = "Teruggestuurd";
+const READY_LABEL = "Klaar om na te kijken";
+// Status codes with a translated label (statuses.* in the i18n files); others show the label as it is
+const TRANSLATED_STATUS_CODES = ["AI_GENERATING", "READY_FOR_REVIEW", "IN_REVIEW", "AI_CHECKING_REVIEW", "RETURNED"] as const;
+type TranslatedStatusCode = (typeof TRANSLATED_STATUS_CODES)[number];
+
+function isTranslatedStatusCode(code: string | undefined): code is TranslatedStatusCode {
+  return TRANSLATED_STATUS_CODES.some((known) => known === code);
+}
+
+// Used when the API does not say which type the downloaded file is
+const EXCEL_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+// Style of the status badge next to the title
+function statusBadgeClass(proposal: Proposal): string {
+  if (proposal.statusCode === "IN_REVIEW" || proposal.status === IN_REVIEW) return "status--review";
+  if (proposal.statusCode === "READY_FOR_REVIEW" || proposal.status === READY_LABEL) return "status--ready";
+  return "status--success";
+}
+
+function statusLabel(proposal: Proposal, t: ReturnType<typeof useTranslation>["t"]): string {
+  const code = proposal.statusCode;
+  return isTranslatedStatusCode(code) ? t(`statuses.${code}`) : proposal.status;
+}
+
+// The API sends the Excel as base64; turn it into a file and let the browser save it
+function saveBase64File(base64: string, contentType: string, filename: string) {
+  const bytes = Uint8Array.from(atob(base64), (char) => char.codePointAt(0) ?? 0);
+  const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
 
 function formatUploadDate(isoDate: string, language: "nl" | "en"): string {
   const date = new Date(isoDate);
@@ -176,23 +216,11 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
 
     const file = await downloadProposal(company, `v${proposal.versie}`);
     if (!file?.fileContentBase64) return;
-    const byteCharacters = atob(file.fileContentBase64);
-    const byteNumbers = new Array(byteCharacters.length);
-    for (let i = 0; i < byteCharacters.length; i++) {
-      byteNumbers[i] = byteCharacters.codePointAt(i);
-    }
-    const byteArray = new Uint8Array(byteNumbers);
-    const blob = new Blob([byteArray], {
-      type: file.contentType || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = file.filename || `MProposal-${proposal.klant}_v${proposal.versie}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    saveBase64File(
+      file.fileContentBase64,
+      file.contentType || EXCEL_CONTENT_TYPE,
+      file.filename || `MProposal-${proposal.klant}_v${proposal.versie}.xlsx`,
+    );
   }
 
   function openDeleteDialog() {
@@ -254,11 +282,12 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const hasReviewFields = reviewCount > 0;
   const approveDisabledReason = getApproveDisabledReason(t, proposal.status, proposal.statusCode);
   // Rejected by the AI on content (not a technical failure): the analyst may override (story 318)
-  const isContentRejected = proposal.statusCode === "RETURNED" && proposal.aiReview?.decision === "REJECTED";
+  const isReturned = proposal.statusCode === RETURNED || proposal.status === RETURNED_LABEL;
+  const isContentRejected = proposal.statusCode === RETURNED && proposal.aiReview?.decision === "REJECTED";
 
   return (
     <main className="flex flex-1 flex-col gap-5 min-h-screen px-8 py-7 bg-background">
-      {/* Top Header */}
+      {/* Breadcrumb, title with status, upload info and the actions */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-1 min-w-[280px] flex-col gap-1.5">
           <nav className="flex items-center gap-2 text-xs text-grey" aria-label={t("proposalPage.breadcrumbAria")}>
@@ -273,23 +302,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
             <h1 className="m-0 font-title text-2xl font-bold">
               {proposal.klant} · v{proposal.versie} · {proposal.proposalType}
             </h1>
-            <span
-              className={`status ${proposal.status === IN_REVIEW
-                ? "status--review"
-                : proposal.status === "Klaar om na te kijken"
-                  ? "status--ready"
-                  : "status--success"
-                }`}
-            >
-              {proposal.statusCode &&
-              (proposal.statusCode === "AI_GENERATING" ||
-                proposal.statusCode === "READY_FOR_REVIEW" ||
-                proposal.statusCode === "IN_REVIEW" ||
-                proposal.statusCode === "AI_CHECKING_REVIEW" ||
-                proposal.statusCode === "RETURNED")
-                ? t(`statuses.${proposal.statusCode}`)
-                : proposal.status}
-            </span>
+            <span className={`status ${statusBadgeClass(proposal)}`}>{statusLabel(proposal, t)}</span>
           </div>
 
           <p className="m-0 text-[13px] text-grey">
@@ -393,7 +406,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
       )}
 
       {/* Rejection notice and findings if proposal was returned / rejected by AI */}
-      {(proposal.statusCode === "RETURNED" || proposal.status === "Teruggestuurd") && (
+      {isReturned && (
         <AiRejectionNotice aiReview={proposal.aiReview} />
       )}
 
@@ -419,7 +432,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
           onConfirm={(typedName) => void handleConfirmDelete(typedName)}
         />
       )}
-    </main >
+    </main>
   );
 }
 
