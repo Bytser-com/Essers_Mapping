@@ -9,15 +9,22 @@ type UploadExcelDialogProps = {
 }
 
 // "Aangepaste Excel uploaden" on the proposal page: the analist replaces the proposal with the
-// Excel they reviewed. Only .xlsx is accepted; anything else is refused before it is sent.
+// Excel they reviewed. Only a real .xlsx is accepted, checked on its content (magic bytes and the
+// OOXML workbook entry), not on the file name; anything else is refused before it is sent.
 export default function UploadExcelDialog({ onCancel, onUpload }: Readonly<UploadExcelDialogProps>) {
   const { t } = useTranslation()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [fileError, setFileError] = useState<string | null>(null)
 
-  function chooseFile(file: File | null) {
-    if (file && !isExcelFile(file)) {
+  async function chooseFile(file: File | null) {
+    if (!file) {
+      setFileError(null)
+      setSelectedFile(null)
+      return
+    }
+    const valid = await isExcelFile(file)
+    if (!valid) {
       setSelectedFile(null)
       setFileError(t('errors.excelOnly'))
       return
@@ -27,14 +34,14 @@ export default function UploadExcelDialog({ onCancel, onUpload }: Readonly<Uploa
   }
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    chooseFile(e.target.files?.[0] ?? null)
+    void chooseFile(e.target.files?.[0] ?? null)
     // Cleared so choosing the same file again still triggers onChange
     e.target.value = ''
   }
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault()
-    chooseFile(e.dataTransfer.files[0] ?? null)
+    void chooseFile(e.dataTransfer.files[0] ?? null)
   }
 
   return (
@@ -71,7 +78,6 @@ export default function UploadExcelDialog({ onCancel, onUpload }: Readonly<Uploa
           <input
             ref={fileInputRef}
             type="file"
-            accept=".xlsx"
             className="hidden"
             onChange={handleFileChange}
           />

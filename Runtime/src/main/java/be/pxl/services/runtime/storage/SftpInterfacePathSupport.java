@@ -35,7 +35,8 @@ final class SftpInterfacePathSupport {
     static final String PROCESSING_SUFFIX = ".processing";
     static final String CONVERTED_TEMP_SUFFIX = ".converted.tmp";
     static final String ERROR_NOTE_SUFFIX = ".error.txt";
-    private static final String XML_EXTENSION = ".xml";
+    private static final String TEMP_UPLOAD_SUFFIX = ".tmp";
+    private static final String PARTIAL_UPLOAD_SUFFIX = ".part";
     private static final long MIN_CLAIM_EPOCH_MILLIS = 1_000_000_000_000L; // 2001-09-09 UTC (13 digits)
 
     private SftpInterfacePathSupport() {
@@ -182,15 +183,29 @@ final class SftpInterfacePathSupport {
                 + "reason=" + safeReason + "\n";
     }
 
+    /**
+     * Any safe regular file in {@code incoming/} (regardless of extension) is eligible once older
+     * than {@code cutoff}, except temporary/staging files ({@code .tmp}, {@code .part},
+     * {@code .processing}, {@code .converted.tmp}). Actual XML validation happens on magic bytes
+     * and file headers when the payload is read.
+     */
     static boolean isEligibleXmlFile(SftpClient.DirEntry entry, Instant cutoff) {
         if (!isRegularFile(entry)) {
             return false;
         }
         String filename = entry.getFilename();
-        if (!isSafeSegment(filename) || !filename.toLowerCase(Locale.ROOT).endsWith(XML_EXTENSION)) {
+        if (!isSafeSegment(filename) || isStagingOrTempFilename(filename)) {
             return false;
         }
         return extractModifyTime(entry).map(modified -> !modified.isAfter(cutoff)).orElse(false);
+    }
+
+    private static boolean isStagingOrTempFilename(String filename) {
+        String lower = filename.toLowerCase(Locale.ROOT);
+        return lower.endsWith(TEMP_UPLOAD_SUFFIX)
+                || lower.endsWith(PARTIAL_UPLOAD_SUFFIX)
+                || lower.endsWith(PROCESSING_SUFFIX)
+                || lower.endsWith(CONVERTED_TEMP_SUFFIX);
     }
 
     static boolean isStaleProcessingFile(SftpClient.DirEntry entry, Instant staleCutoff) {

@@ -27,6 +27,7 @@ from scripts.config import (
     upload_max_files,
     upload_max_total_bytes,
 )
+from scripts.file_type import is_xml_file
 
 CHUNK_BYTES = 64 * 1024
 STAGING_PREFIX = '.upload-'
@@ -94,7 +95,12 @@ def _lower_suffix(name: str) -> str:
     return name[:-len(suffix)] + suffix.lower() if suffix else name
 
 
-def checked_file_names(raw_names: list[str | None], limits: UploadLimits) -> list[str]:
+def checked_file_names(
+    raw_names: list[str | None],
+    limits: UploadLimits,
+    *,
+    check_extensions: bool = True,
+) -> list[str]:
     """The file names to store, or UploadRejected when the names break a rule.
 
     Only the last part of a name is kept (also with backslashes), so "../x.xml" cannot
@@ -111,7 +117,7 @@ def checked_file_names(raw_names: list[str | None], limits: UploadLimits) -> lis
     for name in names:
         if _is_invalid_name(name):
             raise UploadRejected(f'Upload mislukt: de bestandsnaam "{name}" is ongeldig.')
-        if Path(name).suffix.lower() not in limits.allowed_extensions:
+        if check_extensions and Path(name).suffix.lower() not in limits.allowed_extensions:
             raise UploadRejected(f'Upload mislukt: dit is geen {limits.file_type_label}.')
         # Windows and most SFTP servers ignore upper and lower case, so Order.xml and order.xml clash
         key = name.lower()
@@ -123,6 +129,8 @@ def checked_file_names(raw_names: list[str | None], limits: UploadLimits) -> lis
 
 def _check_xml(path: Path, name: str) -> None:
     """Read the XML once without keeping the tree, so a large file does not fill the memory."""
+    if not is_xml_file(path):
+        raise UploadRejected(f'Upload mislukt: "{name}" is geen geldig XML-bestand.')
     try:
         for _event, element in SafeET.iterparse(path, events=('end',)):
             element.clear()
@@ -188,7 +196,13 @@ async def save_uploaded_files(files: list[UploadFile], names: list[str], folder:
                 target.write(chunk)
         if size == 0:
             raise UploadRejected(f'Upload mislukt: "{name}" is leeg.')
-        check = _CONTENT_CHECKS.get(path.suffix.lower())
-        if check:
-            # Parsing a large file takes a moment; do it outside the event loop so other requests go on
-            await asyncio.to_thread(check, path, name)
+        suffix = path.suffix.lower()
+        if suffix in limits.allowed_extensions:
+            check = _CONTENT_CHECKS.get(suffix)
+            if check:
+                # Parsing a large file takes a moment; do it outside the event loop so other requests go on
+                await asyncio.to_thread(check, path, name)
+        elif '.xml' in limits.allowed_extensions and await asyncio.to_thread(is_xml_file, path):
+            await asyncio.to_thread(_check_xml, path, name)
+        else:
+            raise UploadRejected(f'Upload mislukt: dit is geen {limits.file_type_label}.')

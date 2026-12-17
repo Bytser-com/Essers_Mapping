@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import type { Proposal } from "../types/proposal";
 import { authFetch } from "./authFetch";
+import { isExcelFile } from "./fileType";
 import { toStepStatus } from "./stepStatus";
 
 export const VERSION_CONTROL_API = import.meta.env.VITE_VERSION_CONTROL_API || "/api/version-control";
@@ -257,10 +258,7 @@ export async function getProposalFile(company: string, version: string, proposal
 /** Shown when a file that is not an Excel workbook is chosen, dropped or refused by Version Control. */
 export const EXCEL_ONLY_MESSAGE = "Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard";
 
-/** True when the file name has the .xlsx extension (case-insensitive). */
-export function isExcelFile(file: File): boolean {
-  return file.name.toLowerCase().endsWith(".xlsx");
-}
+export { isExcelFile };
 
 export async function uploadProposalFile(company: string, version: string, proposalType: string, file: File): Promise<void> {
   const params = new URLSearchParams({ company, version, proposalType });

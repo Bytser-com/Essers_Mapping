@@ -30,11 +30,23 @@ describe('proposalService', () => {
       await expect(uploadProposalFile('brunos', 'v1', 'inbound', pdf)).rejects.toThrow(EXCEL_ONLY_MESSAGE)
     })
 
-    it('recognises .xlsx files regardless of case', () => {
-      expect(isExcelFile(new File([''], 'a.xlsx'))).toBe(true)
-      expect(isExcelFile(new File([''], 'A.XLSX'))).toBe(true)
-      expect(isExcelFile(new File([''], 'a.pdf'))).toBe(false)
-      expect(isExcelFile(new File([''], 'a.xlsx.pdf'))).toBe(false)
+    it('recognises .xlsx files by magic bytes and OOXML header regardless of extension', async () => {
+      const makeZip = (entry: string) => {
+        const nameBytes = new TextEncoder().encode(entry)
+        const buf = new Uint8Array(30 + nameBytes.length)
+        buf.set([0x50, 0x4b, 0x03, 0x04], 0)
+        buf[26] = nameBytes.length & 0xff
+        buf[27] = (nameBytes.length >> 8) & 0xff
+        buf.set(nameBytes, 30)
+        return buf
+      }
+      const xlsxBytes = makeZip('xl/workbook.xml')
+      expect(await isExcelFile(new File([xlsxBytes], 'a.xlsx'))).toBe(true)
+      expect(await isExcelFile(new File([xlsxBytes], 'A.XLSX'))).toBe(true)
+      expect(await isExcelFile(new File([xlsxBytes], 'proposal_no_ext'))).toBe(true)
+      expect(await isExcelFile(new File(['%PDF-1.4'], 'a.xlsx'))).toBe(false)
+      expect(await isExcelFile(new File([makeZip('word/document.xml')], 'a.xlsx'))).toBe(false)
+      expect(await isExcelFile(new File([''], 'a.pdf'))).toBe(false)
     })
   })
 

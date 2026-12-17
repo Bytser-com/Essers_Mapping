@@ -12,6 +12,8 @@ import zipfile
 from collections import Counter
 from xml.etree import ElementTree as ET
 
+from scripts.file_type import has_zip_magic
+
 NS = {
     "m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
@@ -167,6 +169,8 @@ def read_mapping_proposal(contents: bytes) -> list[dict[str, str]]:
     """Return nonempty mapping rows from the upload, with original row numbers."""
     if not contents or len(contents) > MAX_FILE_BYTES:
         raise InvalidWorkbook("Excel file is empty or exceeds the 5 MB limit.")
+    if not has_zip_magic(contents):
+        raise InvalidWorkbook("Invalid or unsupported .xlsx workbook.")
     try:
         with zipfile.ZipFile(io.BytesIO(contents)) as archive:
             if sum(info.file_size for info in archive.infolist()) > MAX_UNCOMPRESSED_BYTES:

@@ -78,12 +78,12 @@ async def upload_xml(
         metrics.record_upload('rejected_validation')
         raise HTTPException(status_code=400, detail='Upload mislukt: proposal_type is verplicht (field is required).')
 
-    # File types, number of files, sizes and names (user story 292); nothing is stored otherwise
+    # File types (verified by magic bytes/content), number of files, sizes and names (user story 292)
     limits = UploadLimits.from_config()
     remove_stale_staging(incoming_dir())
     staging = incoming_dir() / f'{STAGING_PREFIX}{uuid.uuid4().hex}'
     try:
-        names = checked_file_names([file.filename for file in files], limits)
+        names = checked_file_names([file.filename for file in files], limits, check_extensions=False)
         await save_uploaded_files(files, names, staging, limits)
         return _register_upload(store, customer, prop_type, names, staging, created_by=current_user.display_name)
     except UploadRejected as rejected:
@@ -99,7 +99,6 @@ async def upload_xml(
     finally:
         # A rejected or half-failed upload leaves nothing behind (after success the folder was moved)
         shutil.rmtree(staging, ignore_errors=True)
-
 
 def _register_upload(
     store: ProposalStore,
