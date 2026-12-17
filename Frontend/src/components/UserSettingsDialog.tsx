@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import avatar from '../assets/sidebar/avatar.svg'
+import { roleLabel } from '../auth/roleLabel'
 import { useTranslation } from '../i18n'
 import type { Language } from '../i18n/language'
 import { useAuthStore } from '../stores/authStore'
@@ -58,14 +59,7 @@ export default function UserSettingsDialog({ onClose }: Readonly<UserSettingsDia
   const isDark = resolvedScheme === 'dark'
 
   const displayName = user?.name || t('sidebar.role')
-  // Keycloak role as a translated label; an unknown role is shown as it is
-  const roleKey = user?.primaryRole?.toLowerCase()
-  const displayRole =
-    roleKey === 'analyst'
-      ? t('auth.roles.analyst')
-      : roleKey === 'admin'
-        ? t('auth.roles.admin')
-        : user?.primaryRole || t('auth.roles.noRole')
+  const displayRole = roleLabel(user?.primaryRole, t)
 
   // Escape closes the dialog, like the other dialogs of the app
   useEffect(() => {
