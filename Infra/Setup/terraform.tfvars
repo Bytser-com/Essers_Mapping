@@ -18,7 +18,7 @@ debian_vm_startup_up_delay      = "30"
 debian_vm_startup_down_delay    = "60"
 
 debian_vm_username    = "sysadmin"
-debian_vm_dns_servers = ["192.168.100.1", "1.1.1.1", "1.0.0.1"]
+debian_vm_dns_servers = ["192.168.100.1", "86.54.11.100", "86.54.11.200"]
 
 debian_vm_timeout_create = "10m"
 debian_vm_timeout_update = "10m"

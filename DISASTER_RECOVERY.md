@@ -16,7 +16,7 @@
 
 * **Proxmox VE API (Testing)**: `https://192.168.100.3:8006/api2/json` (Node: `ProxVE-testing`)
 * **Proxmox VE API (Production)**: `https://192.168.0.10:8006/api2/json` (Node: `ProxVE-production`)
-* **Default Network Gateway**: `192.168.100.1` (DNS: `192.168.100.1`, `1.1.1.1`, `1.0.0.1`)
+* **Default Network Gateway**: `192.168.100.1` (DNS: `192.168.100.1`, `86.54.11.100`, `86.54.11.200`)
 
 ---
 
