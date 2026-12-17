@@ -7,6 +7,8 @@ Only the upload router is mounted, so the watcher thread of api.py does not star
 from __future__ import annotations
 
 import json
+import logging
+import types
 
 import pytest
 from fastapi import FastAPI
@@ -448,3 +450,36 @@ def test_upload_rejects_spoofed_xml_extension_with_non_xml_bytes(client, incomin
     assert response.status_code == 400
     assert response.json()['detail'].startswith('Upload mislukt:')
     assert not incoming.exists() or list(incoming.iterdir()) == []
+
+
+# --- Story IT2627T06-294: SFTP errors after a failed upload are logged ------
+@pytest.mark.parametrize('status_update_fails', [False, True])
+def test_failed_status_update_after_a_failed_upload_is_logged(client, incoming, store, monkeypatch, caplog,
+                                                              status_update_fails):
+    def failing_replace(source, target):
+        raise OSError('disk full')
+
+    # Only the router's os.replace fails: the files cannot be handed to the watcher
+    monkeypatch.setattr(upload_router, 'os', types.SimpleNamespace(replace=failing_replace))
+    if status_update_fails:
+        def failing_set_status(*args, **kwargs):
+            raise StorageError('SFTP connection lost')
+
+        monkeypatch.setattr(store, 'set_status', failing_set_status)
+
+    response = client.post('/upload', data={'customer_name': 'Ostavel', 'proposal_type': 'inbound'},
+                           files=[xml('order.xml')])
+
+    # The response is the same whether or not the status update worked
+    assert response.status_code == 500
+    assert response.json()['detail'] == 'Upload mislukt: disk full'
+    errors = [r.getMessage() for r in caplog.records if r.name == 'routers.upload' and r.levelno == logging.ERROR]
+    status_logged = [m for m in errors if 'as failed on SFTP' in m]
+    if status_update_fails:
+        assert len(status_logged) == 1
+        assert status_logged[0].endswith(': SFTP connection lost')
+    else:
+        assert status_logged == []
+        [proposal] = store.list_proposals()
+        assert proposal.ai_status is AiStatus.FAILED
+    assert any('Failed to save uploaded files' in m for m in errors)
