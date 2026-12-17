@@ -1,6 +1,6 @@
 const nl = {
   common: {
-    home: 'Home',
+    home: 'Proposals',
     versionControl: 'Version Control',
     close: 'Sluiten',
     cancel: 'Annuleren',
@@ -32,7 +32,7 @@ const nl = {
     },
   },
   home: {
-    title: 'Home',
+    title: 'Proposals',
     subtitle: 'Upload een interface van een klant. De AI maakt er een mapping proposal van.',
     deleteSuccessTitle: 'Voorstel succesvol verwijderd.',
   },
@@ -156,6 +156,8 @@ const nl = {
     confirmOverride: 'Overschrijven',
   },
   approvalMessages: {
+    inProgressTitle: 'Goedkeuring bezig…',
+    inProgressMessage: 'De AI controleert en converteert het voorstel op de achtergrond.',
     successTitle: 'Voorstel goedgekeurd.',
     successMessage: 'Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.',
     overrideSuccessTitle: 'Voorstel goedgekeurd na overschrijving.',

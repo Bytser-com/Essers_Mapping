@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { type ActiveHistoryEntry, fetchActivationHistory } from '../services/mappingPackageOverviewService'
 import { formatUploadedAt } from '../services/proposalOverviewService'
 import { useTranslation } from '../i18n'
+import TruckLoader from './TruckLoader'
 
 type ActivationHistoryDialogProps = {
   company: string
@@ -51,7 +52,7 @@ export default function ActivationHistoryDialog({ company, packageType, onClose 
   }, [onClose])
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+    <div className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
       <button
         type="button"
         aria-label={t('packageVersions.historyClose')}
@@ -62,7 +63,7 @@ export default function ActivationHistoryDialog({ company, packageType, onClose 
       <dialog
         open
         aria-labelledby="activation-history-title"
-        className="relative m-0 flex max-h-[80vh] w-full max-w-2xl flex-col gap-4 rounded-large border border-line-grey bg-surface p-6 text-anthracite shadow-xl"
+        className="dialog-panel-enter relative m-0 flex max-h-[80vh] w-full max-w-2xl flex-col gap-4 rounded-large border border-line-grey bg-surface p-6 text-anthracite shadow-xl"
       >
         <div className="flex items-start justify-between gap-4">
           <h2 id="activation-history-title" className="m-0 font-title text-lg font-bold">
@@ -74,8 +75,8 @@ export default function ActivationHistoryDialog({ company, packageType, onClose 
         </div>
 
         {loading && (
-          <div className="rounded-medium border border-line-grey bg-white px-4 py-6 text-[13px] text-grey">
-            {t('packageVersions.historyLoading')}
+          <div className="rounded-medium border border-line-grey bg-white px-4 py-6">
+            <TruckLoader size="sm" label={t('packageVersions.historyLoading')} />
           </div>
         )}
 

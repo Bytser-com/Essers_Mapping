@@ -6,7 +6,7 @@ import type { Translations } from './nl'
 
 const en: DeepStringRecord<Translations> = {
   common: {
-    home: 'Home',
+    home: 'Proposals',
     versionControl: 'Version Control',
     close: 'Close',
     cancel: 'Cancel',
@@ -38,7 +38,7 @@ const en: DeepStringRecord<Translations> = {
     },
   },
   home: {
-    title: 'Home',
+    title: 'Proposals',
     subtitle: 'Upload a customer interface. The AI will generate a mapping proposal.',
     deleteSuccessTitle: 'Proposal successfully deleted.',
   },
@@ -162,6 +162,8 @@ const en: DeepStringRecord<Translations> = {
     confirmOverride: 'Override',
   },
   approvalMessages: {
+    inProgressTitle: 'Approval in progress…',
+    inProgressMessage: 'The AI is reviewing and converting the proposal in the background.',
     successTitle: 'Proposal approved.',
     successMessage: 'The proposal has been approved and converted into a Mapping Package.',
     overrideSuccessTitle: 'Proposal approved after override.',

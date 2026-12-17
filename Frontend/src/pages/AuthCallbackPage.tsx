@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from '../i18n'
+import TruckLoader from '../components/TruckLoader'
+import { markJustLoggedIn } from '../services/loginTransition'
 import { useAuthStore } from '../stores/authStore'
 
 export default function AuthCallbackPage() {
@@ -34,6 +36,7 @@ export default function AuthCallbackPage() {
 
     handleCallback()
       .then((returnTo) => {
+        markJustLoggedIn()
         void navigate(returnTo, { replace: true })
       })
       .catch((err) => {
@@ -67,10 +70,7 @@ export default function AuthCallbackPage() {
       data-testid="auth-callback-loading"
       className="flex min-h-screen flex-col items-center justify-center bg-background p-6 text-anthracite"
     >
-      <div className="flex flex-col items-center gap-3">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#a50000] border-t-transparent" />
-        <p className="m-0 text-sm text-grey">{t('auth.completingLogin')}</p>
-      </div>
+      <TruckLoader label={t('auth.completingLogin')} />
     </div>
   )
 }

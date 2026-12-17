@@ -25,7 +25,7 @@ describe('Unit Tests - Frontend Components', () => {
   it('renders the Home page component with expected heading', () => {
     render(<Home />)
     expect(screen.getByTestId('home-page')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Home' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Proposals' })).toBeInTheDocument()
   })
 
   it('renders the deletion success message banner when deleteSuccessMessage is in the store', () => {
