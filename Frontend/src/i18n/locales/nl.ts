@@ -1,6 +1,6 @@
 const nl = {
   common: {
-    home: 'Home',
+    home: 'Proposals',
     versionControl: 'Version Control',
     close: 'Sluiten',
     cancel: 'Annuleren',
@@ -18,7 +18,7 @@ const nl = {
   sidebar: {
     appName: 'AI Mapping Engine',
     role: 'Analist',
-    settingsAriaLabel: 'Analist A, instellingen',
+    settingsAriaLabel: '{{name}}, instellingen',
   },
   settings: {
     closeBackdropAriaLabel: 'Instellingen sluiten',
@@ -32,7 +32,7 @@ const nl = {
     },
   },
   home: {
-    title: 'Home',
+    title: 'Proposals',
     subtitle: 'Upload een interface van een klant. De AI maakt er een mapping proposal van.',
     deleteSuccessTitle: 'Voorstel succesvol verwijderd.',
   },
@@ -156,6 +156,8 @@ const nl = {
     confirmOverride: 'Overschrijven',
   },
   approvalMessages: {
+    inProgressTitle: 'Goedkeuring bezig…',
+    inProgressMessage: 'De AI controleert en converteert het voorstel op de achtergrond.',
     successTitle: 'Voorstel goedgekeurd.',
     successMessage: 'Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.',
     overrideSuccessTitle: 'Voorstel goedgekeurd na overschrijving.',
@@ -197,6 +199,17 @@ const nl = {
     colApprovedAt: 'GOEDGEKEURD OP',
     colBy: 'DOOR',
     colAction: 'ACTIE',
+    historyButtonTitle: 'Activatiegeschiedenis',
+    historyButtonSummary: 'Laatst: {{version}} door {{user}} · {{date}}',
+    historyButtonFallback: 'Huidige actieve versie: {{version}}',
+    historyModalTitle: 'Activatiegeschiedenis — {{company}} ({{type}})',
+    historyLoading: 'Activatiegeschiedenis laden…',
+    historyLoadError: 'De activatiegeschiedenis kon niet geladen worden.',
+    historyEmpty: 'Er zijn nog geen activatiewijzigingen geregistreerd.',
+    historyColChange: 'ACTIEVE VERSIE',
+    historyColBy: 'GEACTIVEERD DOOR',
+    historyColAt: 'GEACTIVEERD OP',
+    historyClose: 'Sluiten',
   },
   packageVersionDetail: {
     versionTitle: 'Versie {{num}}',
@@ -236,6 +249,29 @@ const nl = {
     uploadServerUnreachable: 'Upload mislukt: de server is niet bereikbaar.',
     uploadFailedStatus: 'Upload mislukt (status {{status}}).',
     uploadFailed: 'Upload mislukt.',
+  },
+  auth: {
+    loading: 'Sessie controleren…',
+    redirectingToLogin: 'Doorsturen naar de loginpagina…',
+    completingLogin: 'Inloggen voltooien…',
+    sessionExpiredTitle: 'Sessie verlopen',
+    sessionExpiredDescription: 'Je sessie is verlopen. Log opnieuw in om verder te gaan.',
+    accessDeniedTitle: 'Geen toegang',
+    accessDeniedDescription:
+      'Je account heeft onvoldoende rechten om deze applicatie te gebruiken. Neem contact op met een beheerder.',
+    callbackErrorTitle: 'Inloggen mislukt',
+    callbackErrorDescription: 'Het aanmelden kon niet worden afgerond. Er is geen actieve sessie aangemaakt.',
+    callbackCancelledDescription:
+      'Het inloggen is geannuleerd of geweigerd. Er is geen actieve sessie aangemaakt.',
+    errorTitle: 'Authenticatie fout',
+    errorDescription: 'De authenticatieservice is momenteel niet bereikbaar.',
+    loginAgain: 'Opnieuw inloggen',
+    logout: 'Uitloggen',
+    roles: {
+      analyst: 'Analist',
+      admin: 'Beheerder',
+      noRole: 'Geen rol',
+    },
   },
 } as const
 

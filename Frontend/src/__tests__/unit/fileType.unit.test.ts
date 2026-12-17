@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { isExcelFile, isXlsxBytes, isXmlBytes, isXmlFile } from '../../services/fileType'
 
 /** Builds a minimal ZIP local file header containing the given entry filename. */
-function buildMinimalZipWithEntry(entryName: string): Uint8Array {
+function buildMinimalZipWithEntry(entryName: string): Uint8Array<ArrayBuffer> {
   const nameBytes = new TextEncoder().encode(entryName)
   const header = new Uint8Array(30 + nameBytes.length)
   // PK\x03\x04 local file header signature

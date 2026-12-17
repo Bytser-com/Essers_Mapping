@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import iconSearch from '../assets/version-control/icon-search.svg'
+import TruckLoader from '../components/TruckLoader'
 import {
   type MappingPackageOverview,
 } from '../services/mappingPackageOverviewService'
@@ -104,8 +105,8 @@ export default function VersionControl() {
       </label>
 
       {loading && (
-        <div className="rounded-medium border border-line-grey bg-white px-4 py-6 text-[13px] text-grey">
-          {t('versionControl.loading')}
+        <div className="rounded-medium border border-line-grey bg-white px-4 py-6">
+          <TruckLoader size="sm" label={t('versionControl.loading')} />
         </div>
       )}
 

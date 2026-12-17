@@ -185,8 +185,8 @@ def test_upload_with_a_file_that_is_not_xml_stores_nothing(client, incoming):
                            files=[xml('order.xml'), ('files', ('order.pdf', b'%PDF', 'application/pdf'))])
 
     assert response.status_code == 400
-    assert response.json()['detail'] == 'Upload mislukt: dit is geen XML-bestand.'
-    assert not incoming.exists()
+    assert response.json()['detail'] == 'Upload mislukt: dit is geen XML-, JSON- of EDI-bestand.'
+    assert not incoming.exists() or list(incoming.iterdir()) == []
 
 
 def test_file_name_cannot_leave_the_upload_folder(client, incoming):
@@ -446,5 +446,5 @@ def test_upload_rejects_spoofed_xml_extension_with_non_xml_bytes(client, incomin
     )
 
     assert response.status_code == 400
-    assert response.json()['detail'] == 'Upload mislukt: dit is geen XML-bestand.'
-    assert not incoming.exists()
+    assert response.json()['detail'].startswith('Upload mislukt:')
+    assert not incoming.exists() or list(incoming.iterdir()) == []

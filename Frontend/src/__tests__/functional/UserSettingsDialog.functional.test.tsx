@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Sidebar from '../../components/Sidebar'
 import { LANGUAGE_STORAGE_KEY } from '../../i18n/language'
 import { THEME_STORAGE_KEY } from '../../services/theme'
+import { useAuthStore } from '../../stores/authStore'
 import { useLanguageStore } from '../../stores/languageStore'
 import { useThemeStore } from '../../stores/themeStore'
 
@@ -108,5 +109,41 @@ describe('Sidebar user settings dialog & dark mode toggle', () => {
     expect(within(dialog).getByRole('combobox', { name: 'Language' })).toHaveValue('en')
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument()
     expect(within(dialog).getByText('Analyst')).toBeInTheDocument()
+  })
+
+  it('displays the authenticated user name, role, and triggers logout from the settings dialog', async () => {
+    const logoutMock = vi.fn().mockResolvedValue(undefined)
+    useAuthStore.setState({
+      status: 'authenticated',
+      user: {
+        id: 'u-42',
+        name: 'Lotte Verhoeven',
+        username: 'lotte.verhoeven',
+        email: 'lotte.verhoeven@essers.com',
+        roles: ['analyst'],
+        primaryRole: 'analyst',
+        hasRequiredRole: true,
+      },
+      logout: logoutMock,
+    })
+
+    render(
+      <MemoryRouter>
+        <Sidebar />
+      </MemoryRouter>,
+    )
+
+    const userButton = screen.getByRole('button', { name: /Lotte Verhoeven/i })
+    expect(within(userButton).getByText('Lotte Verhoeven')).toBeInTheDocument()
+    expect(within(userButton).getByText('Analist')).toBeInTheDocument()
+
+    await userEvent.click(userButton)
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: 'Lotte Verhoeven' })).toBeInTheDocument()
+    expect(within(dialog).getByText('lotte.verhoeven@essers.com')).toBeInTheDocument()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uitloggen' }))
+    expect(logoutMock).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

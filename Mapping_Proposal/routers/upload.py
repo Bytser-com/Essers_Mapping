@@ -1,11 +1,14 @@
-"""Upload endpoint for customer XML files (user stories 48 and 60).
+"""Upload endpoint for customer XML files (user stories 48, 60 and 292).
 
 POST /upload  (multipart form)
     customer_name   the customer entered on the Home page
     proposal_type   type of proposal (e.g. inbound, outbound, inboud-accept)
     files           one or more XML files of that customer
 
-The metadata document is first created directly on the shared storage (SFTP server).
+The files are checked first (type, number, size, names; services/upload_files.py) and copied
+in chunks to a hidden staging folder, so nothing is stored when an upload is refused.
+
+The metadata document is then created directly on the shared storage (SFTP server).
 If storing the metadata on SFTP fails, an HTTP error is returned immediately and nothing
 is stored locally.
 
@@ -33,12 +36,20 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 
 from scripts.config import incoming_dir
-from scripts.file_type import is_xml_bytes
+from services.auth import AuthenticatedUser, require_authorized_user
 from services.incoming_watcher import PROPOSAL_REF, UPLOAD_MARKER
 from services.metrics import metrics
 from services.proposals import AiStatus, ProposalStatus, ProposalStore, customer_folder_name
 from services.reuse_claims import claim_failed_version
 from services.storage import proposal_storage
+from services.upload_files import (
+    STAGING_PREFIX,
+    UploadLimits,
+    UploadRejected,
+    checked_file_names,
+    remove_stale_staging,
+    save_uploaded_files,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +66,7 @@ async def upload_xml(
     customer_name: str = Form(''),
     proposal_type: str | None = Form(None),
     store: ProposalStore = Depends(get_proposal_store),
+    current_user: AuthenticatedUser = Depends(require_authorized_user),
 ):
     customer = customer_name.strip()
     if not customer:
@@ -66,18 +78,37 @@ async def upload_xml(
         metrics.record_upload('rejected_validation')
         raise HTTPException(status_code=400, detail='Upload mislukt: proposal_type is verplicht (field is required).')
 
-    # Only keep the file name, so a name like "../x.xml" cannot leave the folder
-    names = [Path(file.filename or '').name for file in files]
-    if not names or any(not name for name in names):
+    # File types (verified by magic bytes/content), number of files, sizes and names (user story 292)
+    limits = UploadLimits.from_config()
+    remove_stale_staging(incoming_dir())
+    staging = incoming_dir() / f'{STAGING_PREFIX}{uuid.uuid4().hex}'
+    try:
+        names = checked_file_names([file.filename for file in files], limits, check_extensions=False)
+        await save_uploaded_files(files, names, staging, limits)
+        return _register_upload(store, customer, prop_type, names, staging, created_by=current_user.display_name)
+    except UploadRejected as rejected:
         metrics.record_upload('rejected_validation')
-        raise HTTPException(status_code=400, detail='Upload mislukt: kies eerst een XML-bestand.')
+        raise HTTPException(status_code=rejected.status_code, detail=rejected.detail) from None
+    except HTTPException:
+        raise
+    except Exception as error:
+        metrics.record_upload('error')
+        logger.error('Failed to receive the uploaded files for %r: %s', customer, error)
+        # The details stay in the log; the analist gets a message without internal paths
+        raise HTTPException(status_code=500, detail='Upload mislukt: de bestanden konden niet ontvangen worden. Probeer het opnieuw.') from None
+    finally:
+        # A rejected or half-failed upload leaves nothing behind (after success the folder was moved)
+        shutil.rmtree(staging, ignore_errors=True)
 
-    file_contents = [(name, await file.read()) for name, file in zip(names, files)]
-    # Validate file type via magic bytes / file header rather than trusting the filename extension
-    if any(not is_xml_bytes(content) for _, content in file_contents):
-        metrics.record_upload('rejected_validation')
-        raise HTTPException(status_code=400, detail='Upload mislukt: dit is geen XML-bestand.')
-
+def _register_upload(
+    store: ProposalStore,
+    customer: str,
+    prop_type: str,
+    names: list[str],
+    staging: Path,
+    created_by: str = 'Analist A',
+) -> dict:
+    """Create the proposal on SFTP and hand the checked files in ``staging`` to the watcher."""
     # Check on SFTP if an active (non-failed) proposal already exists for this company + type
     try:
         if store.has_proposal(customer, proposal_type=prop_type):
@@ -100,8 +131,12 @@ async def upload_xml(
     # If the SFTP server is unreachable or fails, return an error code instead of 200/201.
     try:
         # Only one upload may reuse the version of a failed proposal, also across replicas
-        ref = store.create_proposal(customer, proposal_type=prop_type,
-                                    reuse_guard=lambda key: claim_failed_version(key, incoming_dir()))
+        ref = store.create_proposal(
+            customer,
+            proposal_type=prop_type,
+            created_by=created_by,
+            reuse_guard=lambda key: claim_failed_version(key, incoming_dir()),
+        )
     except Exception as error:
         metrics.record_upload('error')
         logger.error('Failed to create proposal metadata on SFTP for %r: %s', customer, error)
@@ -114,9 +149,8 @@ async def upload_xml(
     upload_id = f'{datetime.now():%Y%m%d-%H%M%S}_{customer_folder_name(customer)}_{uuid.uuid4().hex[:6]}'
     folder = incoming_dir() / upload_id
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        for name, content in file_contents:
-            (folder / name).write_bytes(content)
+        # The checked files become the upload folder in one step
+        os.replace(staging, folder)
 
         # proposal_ref.json links this upload to the proposal already created on SFTP
         temp_ref = folder / f'.{PROPOSAL_REF}.tmp'
@@ -159,6 +193,7 @@ def ai_retry(
     customer: str | None = Query(None),
     version: int | None = Query(None),
     proposal_type: str | None = Query(None, alias='proposalType'),
+    _current_user: AuthenticatedUser = Depends(require_authorized_user),
 ) -> dict:
     """Restart stuck (mislukt) proposals by recovering failed uploads and resetting status."""
     from services.retry import retry_failed_proposals

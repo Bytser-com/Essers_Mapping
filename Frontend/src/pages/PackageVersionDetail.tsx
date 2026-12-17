@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useMappingPackageStore } from '../stores/mappingPackageStore'
+import TruckLoader from '../components/TruckLoader'
 import { formatUploadedAt } from '../services/proposalOverviewService'
 import { useTranslation } from '../i18n'
 
@@ -170,7 +171,11 @@ export default function PackageVersionDetail() {
                 </div>
             )}
 
-            {loading && <div className={MESSAGE_BOX}>{t('packageVersionDetail.loading')}</div>}
+            {loading && (
+                <div className={MESSAGE_BOX}>
+                    <TruckLoader size="sm" label={t('packageVersionDetail.loading')} />
+                </div>
+            )}
 
             {error && (
                 <div
@@ -249,11 +254,11 @@ export default function PackageVersionDetail() {
             )}
 
             {showActivateDialog && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
+                <div className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
                     <dialog
                         open
                         aria-labelledby="activate-dialog-title"
-                        className="static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white border border-line-grey shadow-lg"
+                        className="dialog-panel-enter static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white border border-line-grey shadow-lg"
                     >
                         <h2 id="activate-dialog-title" className="m-0 font-title text-xl font-bold text-anthracite">
                             {t('packageVersionDetail.activateDialogTitle', { num: versionNumber(version) })}

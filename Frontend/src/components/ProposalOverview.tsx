@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import ProposalTable from './ProposalTable'
+import TruckLoader from './TruckLoader'
 import { POLL_INTERVAL_MS, retryTarget, type Proposal } from '../services/proposalOverviewService'
 import { useHomeStore } from '../stores/homeStore'
 import { useTranslation } from '../i18n'
@@ -52,8 +53,8 @@ function ProposalOverview() {
       </div>
 
       {loading && (
-        <div className="rounded-[12px] border border-[#e3e3e8] bg-white px-4 py-6 font-['Inter',sans-serif] text-[13px] text-[#6b6b73]">
-          {t('proposalOverview.loading')}
+        <div className="rounded-[12px] border border-[#e3e3e8] bg-white px-4 py-6">
+          <TruckLoader size="sm" label={t('proposalOverview.loading')} />
         </div>
       )}
 

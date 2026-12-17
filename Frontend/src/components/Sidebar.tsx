@@ -7,6 +7,7 @@ import iconVersionControl from '../assets/sidebar/icon-version-control.svg'
 import iconVersionControlActive from '../assets/sidebar/icon-version-control-active.svg'
 import avatar from '../assets/sidebar/avatar.svg'
 import { useTranslation } from '../i18n'
+import { useAuthStore } from '../stores/authStore'
 import UserSettingsDialog from './UserSettingsDialog'
 import {
   HOME_PATH,
@@ -32,12 +33,12 @@ const TREE_LINE_WIDTH = 18
 const TREE_TEXT_OFFSET = 26
 
 const TREE_LABELS: Record<NavigationSection, string> = {
-  home: 'Huidige locatie in Home',
+  home: 'Huidige locatie in Proposals',
   'version-control': 'Huidige locatie in Version Control',
 }
 
 const navItems: NavItem[] = [
-  { label: 'Home', to: HOME_PATH, section: 'home', icon: iconHome, activeIcon: iconHomeActive },
+  { label: 'Proposals', to: HOME_PATH, section: 'home', icon: iconHome, activeIcon: iconHomeActive },
   {
     label: 'Version Control',
     to: VERSION_CONTROL_PATH,
@@ -49,9 +50,19 @@ const navItems: NavItem[] = [
 
 function Sidebar() {
   const { t } = useTranslation()
+  const user = useAuthStore((state) => state.user)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const { pathname, search } = useLocation()
   const location = currentLocation(pathname, search)
+
+  const displayName = user?.name || t('sidebar.role')
+  const roleKey = user?.primaryRole?.toLowerCase()
+  const displayRole =
+    roleKey === 'analyst'
+      ? t('auth.roles.analyst')
+      : roleKey === 'admin'
+        ? t('auth.roles.admin')
+        : user?.primaryRole || t('auth.roles.noRole')
 
   return (
     <>
@@ -147,13 +158,13 @@ function Sidebar() {
         <button
           type="button"
           onClick={() => setIsSettingsOpen(true)}
-          aria-label={t('sidebar.settingsAriaLabel')}
+          aria-label={t('sidebar.settingsAriaLabel', { name: displayName })}
           className="flex w-full cursor-pointer items-center gap-[10px] rounded-lg px-2 py-[10px] text-left transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white/70"
         >
           <img src={avatar} alt="" width={32} height={32} />
-          <div className="flex flex-col whitespace-nowrap">
-            <p className="text-[13px] font-semibold text-white">Analist A</p>
-            <p className="text-[12px] text-white/75">{t('sidebar.role')}</p>
+          <div className="flex min-w-0 flex-col whitespace-nowrap">
+            <p className="truncate text-[13px] font-semibold text-white">{displayName}</p>
+            <p className="truncate text-[12px] text-white/75">{displayRole}</p>
           </div>
         </button>
       </div>

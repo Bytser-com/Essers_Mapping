@@ -29,8 +29,9 @@ class ArgoCdConfigTests(unittest.TestCase):
         self.assertIn("essers-mapping-production", project)
         self.assertNotIn('kind: "*"', project)
         self.assertNotIn("kind: Secret", project)
-        for kind in ("Deployment", "Service", "Ingress", "NetworkPolicy", "ScaledObject", "PodDisruptionBudget"):
+        for kind in ("Deployment", "StatefulSet", "Job", "Service", "HTTPRoute", "BackendTrafficPolicy", "NetworkPolicy", "ScaledObject", "PodDisruptionBudget"):
             self.assertIn(f"kind: {kind}", project)
+        self.assertNotIn("kind: Ingress", project)
 
     def test_applications_match_branches_and_auto_sync(self):
         expected = {
@@ -54,7 +55,7 @@ class ArgoCdConfigTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/kubernetes-deploy.yml").read_text(encoding="utf-8")
         for var in (
             "LONGHORN_CHART_VERSION",
-            "INGRESS_NGINX_CHART_VERSION",
+            "ENVOY_GATEWAY_CHART_VERSION",
             "PROMETHEUS_STACK_CHART_VERSION",
             "KEDA_CHART_VERSION",
             "METRICS_SERVER_CHART_VERSION",
@@ -76,6 +77,20 @@ class ArgoCdConfigTests(unittest.TestCase):
                 scaled = (ROOT / f"Kubernetes/overlays/{overlay}/keda-scaledobject.yaml").read_text(encoding="utf-8")
                 self.assertIn("http://kube-prometheus-stack-prometheus.monitoring.svc:9090", scaled)
                 self.assertNotIn(".svc.cluster.local", scaled)
+
+    def test_monitoring_operator_netpol_and_skip_addons_wiring(self):
+        netpol = (ROOT / "Kubernetes/cluster-addons/monitoring/network-policies.yaml").read_text(encoding="utf-8")
+        self.assertIn("app: k8s-mon-operator", netpol)
+        self.assertNotIn("app: kube-prometheus-stack-operator", netpol)
+
+        infra = (ROOT / ".github/workflows/infra-pipeline.yml").read_text(encoding="utf-8")
+        self.assertIn("skip_addons:", infra)
+        self.assertIn("inputs.skip_addons", infra)
+
+        deploy = (ROOT / ".github/workflows/kubernetes-deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("steps.addons.outputs.run == 'true'", deploy)
+        self.assertIn(":(top)Kubernetes/cluster-addons", deploy)
+        self.assertNotIn('git diff --name-only "${EVENT_BEFORE}" "${GITHUB_SHA}" | grep -qE', deploy)
 
     def test_service_accounts_use_public_ghcr_pulls(self):
         manifests = [

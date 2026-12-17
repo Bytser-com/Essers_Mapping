@@ -1,42 +1,17 @@
 # ==============================================================================
-# PRODUCTION ENVIRONMENT: DEDICATED PUBLIC LOADBALANCER IPs & INGRESS PATCH
-#   - 192.168.100.201 -> ingress-nginx-controller (Ports 80, 443 -> frontend:8080)
+# PRODUCTION ENVIRONMENT: DEDICATED PUBLIC LOADBALANCER IPs & HTTPROUTE PATCH
+#   - 192.168.100.201 -> Envoy Gateway (Ports 80, 443 -> frontend:8080)
 #   - 192.168.100.202 -> sftp-shared (Port 22, 8080)
 #   - 192.168.100.203 -> sftp-runtime (Port 22, 8080)
 # Hostname: production-essers.shystack.com
 # ==============================================================================
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
 metadata:
-  name: essers-frontend-ingress
-  annotations:
-    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+  name: essers-frontend-route
 spec:
-  tls:
-    - hosts:
-        - production-essers.shystack.com
-      secretName: essers-frontend-production-tls
-  rules:
-    - host: production-essers.shystack.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: frontend
-                port:
-                  number: 8080
-    # Fallback rule for local IP access
-    - http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: frontend
-                port:
-                  number: 8080
+  hostnames:
+    - production-essers.shystack.com
 ---
 apiVersion: v1
 kind: Service

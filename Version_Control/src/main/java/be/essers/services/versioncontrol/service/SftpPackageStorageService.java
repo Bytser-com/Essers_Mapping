@@ -1,5 +1,6 @@
 package be.essers.services.versioncontrol.service;
 
+import be.essers.services.versioncontrol.domain.dto.ActiveHistoryEntry;
 import be.essers.services.versioncontrol.domain.dto.ActivePackageInfo;
 import be.essers.services.versioncontrol.domain.dto.MappingPackage;
 import be.essers.services.versioncontrol.domain.dto.MappingPackageOverviewDto;
@@ -42,6 +43,7 @@ public class SftpPackageStorageService implements PackageStorageService {
 
     private final SftpFolders folders;
     private final ActivePackageFile activePackages;
+    private final ActiveHistoryFile activeHistory;
     private final PackageFolderReader packageReader;
     private final String packagesRoot;
 
@@ -49,6 +51,7 @@ public class SftpPackageStorageService implements PackageStorageService {
                                      @Value("${sftp.packages-path:/Packages}") String packagesRoot) {
         this.folders = new SftpFolders(template);
         this.activePackages = new ActivePackageFile(template, folders, objectMapper);
+        this.activeHistory = new ActiveHistoryFile(template, folders, objectMapper);
         this.packageReader = new PackageFolderReader(template, folders, objectMapper);
         this.packagesRoot = packagesRoot;
     }
@@ -92,13 +95,35 @@ public class SftpPackageStorageService implements PackageStorageService {
         String updatedAt = Instant.now().toString();
         String updatedBy = userOrDefault(user);
         Map<String, ActivePackageInfo> activeByType = activePackages.read(companyPath);
+        ActivePackageInfo previousInfo = activeByType.get(type);
+        String previousVersion = previousInfo != null ? previousInfo.version() : null;
         activeByType.put(type, new ActivePackageInfo(resolvedVersion, updatedAt, updatedBy));
         activePackages.write(companyPath, activeByType);
-        log.info("Updated active package for {}/{}: version={}, user={}",
-                resolvedCompany, type, resolvedVersion, updatedBy);
+        activeHistory.record(companyPath, type, new ActiveHistoryEntry(resolvedVersion, previousVersion, updatedAt, updatedBy));
+        log.info("Updated active package for {}/{}: version={}, previous={}, user={}",
+                resolvedCompany, type, resolvedVersion, previousVersion, updatedBy);
 
         return new MappingPackageOverviewDto(resolvedCompany, resolvedVersion, pkg.createdAt(), pkg.createdBy(),
                 pkg.customerName(), type, resolvedVersion, updatedAt, updatedBy);
+    }
+
+    @Override
+    public List<ActiveHistoryEntry> listActivationHistory(String company, String packageType) {
+        requireText(company, COMPANY_PARAM);
+        requireMaxLength(company);
+        requireText(packageType, PACKAGE_TYPE_PARAM);
+
+        String companyPath = SftpFolders.path(packagesRoot, findCompanyFolder(company));
+        String type = SftpFolders.sanitizeSegment(packageType).toLowerCase();
+        List<ActiveHistoryEntry> history = activeHistory.read(companyPath, type);
+        if (!history.isEmpty()) {
+            return history;
+        }
+        ActivePackageInfo activeInfo = activePackages.read(companyPath).get(type);
+        if (activeInfo != null && activeInfo.version() != null && activeInfo.updatedAt() != null) {
+            return List.of(new ActiveHistoryEntry(activeInfo.version(), null, activeInfo.updatedAt(), activeInfo.updatedBy()));
+        }
+        return List.of();
     }
 
     @Override
@@ -115,8 +140,11 @@ public class SftpPackageStorageService implements PackageStorageService {
         List<PackageVersionDto> result = new ArrayList<>();
         for (String version : newestFirst(versions)) {
             boolean active = isActiveVersion(version, activeInfo, newestVersion);
+            String activatedAt = active && activeInfo != null ? activeInfo.updatedAt() : null;
+            String activatedBy = active && activeInfo != null ? activeInfo.updatedBy() : null;
             for (PackageFolder pkg : validPackagesOfType(SftpFolders.path(companyPath, version), type)) {
-                result.add(new PackageVersionDto(version, active, pkg.createdAt(), pkg.createdBy(), pkg.description()));
+                result.add(new PackageVersionDto(version, active, pkg.createdAt(), pkg.createdBy(),
+                        pkg.description(), activatedAt, activatedBy));
             }
         }
         return result;
@@ -267,14 +295,49 @@ public class SftpPackageStorageService implements PackageStorageService {
         String newestVersion = packagesByVersion.keySet().iterator().next();
         boolean activeExists = activeInfo != null && packagesByVersion.containsKey(activeInfo.version());
         String activeVersion = activeExists ? activeInfo.version() : newestVersion;
-        PackageFolder pkg = packagesByVersion.get(activeVersion);
+        PackageFolder activePkg = packagesByVersion.get(activeVersion);
 
-        boolean hasUpdatedAt = activeInfo != null && activeInfo.updatedAt() != null;
-        boolean hasUpdatedBy = activeInfo != null && activeInfo.updatedBy() != null;
-        String updatedAt = hasUpdatedAt ? activeInfo.updatedAt() : pkg.createdAt();
-        String updatedBy = hasUpdatedBy ? activeInfo.updatedBy() : pkg.createdBy();
-        return new MappingPackageOverviewDto(companyName, activeVersion, pkg.createdAt(), pkg.createdBy(),
-                pkg.customerName(), type, activeVersion, updatedAt, updatedBy);
+        // Last change overall: most recent timestamp across all versions' creation dates and the last activation.
+        String latestAt = activePkg.createdAt();
+        String latestBy = activePkg.createdBy();
+        Instant latestInstant = IsoTimes.parse(latestAt);
+
+        for (PackageFolder candidate : packagesByVersion.values()) {
+            Instant candidateInstant = IsoTimes.parse(candidate.createdAt());
+            if (isMoreRecent(candidateInstant, candidate.createdAt(), latestInstant, latestAt)) {
+                latestAt = candidate.createdAt();
+                latestBy = candidate.createdBy();
+                latestInstant = candidateInstant;
+            }
+        }
+
+        if (activeInfo != null && activeInfo.updatedAt() != null) {
+            Instant activeInstant = IsoTimes.parse(activeInfo.updatedAt());
+            if (isMoreRecent(activeInstant, activeInfo.updatedAt(), latestInstant, latestAt)) {
+                latestAt = activeInfo.updatedAt();
+                latestBy = activeInfo.updatedBy() != null ? activeInfo.updatedBy() : activePkg.createdBy();
+            }
+        }
+
+        return new MappingPackageOverviewDto(companyName, activeVersion, activePkg.createdAt(), activePkg.createdBy(),
+                activePkg.customerName(), type, activeVersion, latestAt, latestBy);
+    }
+
+    private static boolean isMoreRecent(Instant candidateInstant, String candidateRaw,
+                                        Instant currentInstant, String currentRaw) {
+        if (candidateRaw == null || candidateRaw.isBlank()) {
+            return false;
+        }
+        if (currentRaw == null || currentRaw.isBlank()) {
+            return true;
+        }
+        if (candidateInstant != null && currentInstant != null) {
+            return candidateInstant.isAfter(currentInstant);
+        }
+        if (candidateInstant != null) {
+            return true;
+        }
+        return currentInstant == null && candidateRaw.compareTo(currentRaw) > 0;
     }
 
     // First type folder of the latest version, even when its MPackage.json is missing or invalid

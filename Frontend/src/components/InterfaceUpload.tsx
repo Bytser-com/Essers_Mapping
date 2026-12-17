@@ -36,10 +36,13 @@ function InterfaceUpload() {
   const uploadInterface = useHomeStore((state) => state.uploadInterface)
   const serverMessage = useHomeStore((state) => state.uploadError)
   const fileInput = useRef<HTMLInputElement>(null)
+  const dragDepthRef = useRef(0)
   const [customerName, setCustomerName] = useState('')
   const [proposalType, setProposalType] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [uploadError, setUploadError] = useState<UploadError>(null)
+  const [isDragging, setIsDragging] = useState(false)
+  const [isUploading, setIsUploading] = useState(false)
   // Customer name shown in the success message after a successful upload
   const [uploadedFor, setUploadedFor] = useState<string | null>(null)
 
@@ -67,8 +70,24 @@ function InterfaceUpload() {
     setUploadedFor(null)
   }
 
+  function handleDragEnter(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    dragDepthRef.current += 1
+    setIsDragging(true)
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) {
+      setIsDragging(false)
+    }
+  }
+
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
+    dragDepthRef.current = 0
+    setIsDragging(false)
     chooseFiles(event.dataTransfer.files)
   }
 
@@ -98,13 +117,18 @@ function InterfaceUpload() {
     }
 
     // Send all files together: the AI makes one proposal for this upload
-    const succeeded = await uploadInterface(customerName.trim(), proposalType.trim(), files)
-    if (succeeded) {
-      setUploadedFor(customerName.trim())
-      // The files are sent: empty the list, so the same files are not uploaded twice by accident
-      setFiles([])
-    } else {
-      setUploadError('server')
+    setIsUploading(true)
+    try {
+      const succeeded = await uploadInterface(customerName.trim(), proposalType.trim(), files)
+      if (succeeded) {
+        setUploadedFor(customerName.trim())
+        // The files are sent: empty the list, so the same files are not uploaded twice by accident
+        setFiles([])
+      } else {
+        setUploadError('server')
+      }
+    } finally {
+      setIsUploading(false)
     }
   }
 
@@ -163,11 +187,25 @@ function InterfaceUpload() {
         </div>
 
         <div
+          data-testid="upload-dropzone"
+          data-dragging={isDragging ? 'true' : undefined}
+          onDragEnter={handleDragEnter}
           onDragOver={(event) => event.preventDefault()}
+          onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className="flex flex-1 flex-col items-center gap-2 rounded-[10px] border border-dashed border-[#a1a1ab] bg-[#f4f4f6] px-5 py-[18px]"
+          className={`flex flex-1 flex-col items-center gap-2 rounded-[10px] border border-dashed px-5 py-[18px] transition-all duration-150 ${
+            isDragging
+              ? 'scale-[1.01] border-red bg-red-light/40'
+              : 'border-[#a1a1ab] bg-[#f4f4f6]'
+          }`}
         >
-          <img src={iconUpload} alt="" width={26} height={26} />
+          <img
+            src={iconUpload}
+            alt=""
+            width={26}
+            height={26}
+            className={`transition-transform duration-150 ${isDragging ? '-translate-y-0.5 scale-110' : ''}`}
+          />
           <p className="text-[13px] font-semibold">{t('upload.dropzoneTitle')}</p>
           <button
             type="button"
@@ -190,7 +228,7 @@ function InterfaceUpload() {
               {files.map((file, index) => (
                 <li
                   key={`${file.name}-${index}`}
-                  className="flex items-center gap-2 rounded-full border border-[#e3e3e8] bg-white py-1 pr-2 pl-3 text-[12px] font-semibold"
+                  className="upload-chip-enter flex items-center gap-2 rounded-full border border-[#e3e3e8] bg-white py-1 pr-2 pl-3 text-[12px] font-semibold"
                 >
                   {file.name}
                   <button
@@ -211,7 +249,8 @@ function InterfaceUpload() {
           <button
             type="button"
             onClick={handleUpload}
-            className="cursor-pointer rounded-lg bg-[#1c1c1f] px-4 py-[10px] text-[14px] font-semibold text-white transition-opacity hover:opacity-85"
+            disabled={isUploading}
+            className="cursor-pointer rounded-lg bg-[#1c1c1f] px-4 py-[10px] text-[14px] font-semibold text-white transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {t('common.upload')}
           </button>
@@ -219,7 +258,7 @@ function InterfaceUpload() {
       </section>
 
       {uploadError && (
-        <div role="alert" className="flex items-center gap-3 rounded-lg border border-[#1c1c1f] bg-[#fee2e2] px-4 py-3">
+        <div role="alert" className="banner-enter flex items-center gap-3 rounded-lg border border-[#1c1c1f] bg-[#fee2e2] px-4 py-3">
           <img src={iconError} alt="" width={18} height={18} />
           <div className="flex flex-col gap-[2px]">
             {uploadError === 'customer' ? (
@@ -250,7 +289,7 @@ function InterfaceUpload() {
       )}
 
       {uploadedFor && (
-        <div role="status" className="flex items-center gap-3 rounded-lg border border-[#1c1c1f] bg-white px-4 py-3">
+        <div role="status" className="banner-enter flex items-center gap-3 rounded-lg border border-[#1c1c1f] bg-white px-4 py-3">
           <img src={iconSuccess} alt="" width={18} height={18} />
           <div className="flex flex-col gap-[2px]">
             <p className="text-[13px] font-semibold">

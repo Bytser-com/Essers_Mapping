@@ -61,7 +61,9 @@ function decodeUtf16(bytes: Uint8Array, littleEndian: boolean): string {
   const len = bytes.length - (bytes.length % 2)
   let out = ''
   for (let i = 0; i < len; i += 2) {
-    const code = littleEndian ? bytes[i] | (bytes[i + 1] << 8) : (bytes[i] << 8) | bytes[i + 1]
+    const b0 = bytes[i] ?? 0
+    const b1 = bytes[i + 1] ?? 0
+    const code = littleEndian ? b0 | (b1 << 8) : (b0 << 8) | b1
     out += String.fromCharCode(code)
   }
   return out
@@ -75,7 +77,7 @@ function decodeHeaderText(bytes: Uint8Array): string | null {
   if (sample.length >= 4 && sample[0] === 0x00 && sample[1] === 0x00 && sample[2] === 0xfe && sample[3] === 0xff) {
     let out = ''
     for (let i = 4; i + 3 < sample.length; i += 4) {
-      const cp = ((sample[i] << 24) | (sample[i + 1] << 16) | (sample[i + 2] << 8) | sample[i + 3]) >>> 0
+      const cp = (((sample[i] ?? 0) << 24) | ((sample[i + 1] ?? 0) << 16) | ((sample[i + 2] ?? 0) << 8) | (sample[i + 3] ?? 0)) >>> 0
       if (cp > 0x10ffff) return null
       out += String.fromCodePoint(cp)
     }
@@ -84,7 +86,7 @@ function decodeHeaderText(bytes: Uint8Array): string | null {
   if (sample.length >= 4 && sample[0] === 0xff && sample[1] === 0xfe && sample[2] === 0x00 && sample[3] === 0x00) {
     let out = ''
     for (let i = 4; i + 3 < sample.length; i += 4) {
-      const cp = ((sample[i + 3] << 24) | (sample[i + 2] << 16) | (sample[i + 1] << 8) | sample[i]) >>> 0
+      const cp = (((sample[i + 3] ?? 0) << 24) | ((sample[i + 2] ?? 0) << 16) | ((sample[i + 1] ?? 0) << 8) | (sample[i] ?? 0)) >>> 0
       if (cp > 0x10ffff) return null
       out += String.fromCodePoint(cp)
     }
@@ -188,7 +190,7 @@ export function isXlsxBytes(bytes: Uint8Array): boolean {
 
     // Local file header: PK\x03\x04, filename length at +26, filename starts at +30
     if (bytes[i + 2] === 0x03 && bytes[i + 3] === 0x04) {
-      const nameLen = bytes[i + 26] | (bytes[i + 27] << 8)
+      const nameLen = (bytes[i + 26] ?? 0) | ((bytes[i + 27] ?? 0) << 8)
       if (nameLen > 0 && i + 30 + nameLen <= bytes.length) {
         const name = decoder.decode(bytes.subarray(i + 30, i + 30 + nameLen)).toLowerCase()
         if (name === 'xl/workbook.xml' || name.startsWith('xl/')) {
@@ -199,7 +201,7 @@ export function isXlsxBytes(bytes: Uint8Array): boolean {
 
     // Central directory header: PK\x01\x02, filename length at +28, filename starts at +46
     if (bytes[i + 2] === 0x01 && bytes[i + 3] === 0x02 && i + 46 <= bytes.length) {
-      const nameLen = bytes[i + 28] | (bytes[i + 29] << 8)
+      const nameLen = (bytes[i + 28] ?? 0) | ((bytes[i + 29] ?? 0) << 8)
       if (nameLen > 0 && i + 46 + nameLen <= bytes.length) {
         const name = decoder.decode(bytes.subarray(i + 46, i + 46 + nameLen)).toLowerCase()
         if (name === 'xl/workbook.xml' || name.startsWith('xl/')) {

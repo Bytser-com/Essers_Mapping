@@ -1,0 +1,95 @@
+# ==============================================================================
+# CERT-MANAGER CERTIFICATES FOR ENVOY GATEWAY — TESTING
+# Issued via DNS-01 (Cloudflare) or self-signed fallback for direct LAN IP access.
+# Stored in `envoy-gateway-system` and referenced by `Gateway/essers-gateway`.
+# ==============================================================================
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: essers-frontend-testing-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: essers-frontend-testing-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - testing-essers.shystack.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: essers-runtime-testing-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: essers-runtime-testing-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - runtime-testing-essers.shystack.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: essers-sftp-shared-testing-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: essers-sftp-shared-testing-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - sftp-shared-testing-essers.shystack.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: essers-sftp-runtime-testing-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: essers-sftp-runtime-testing-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - sftp-runtime-testing-essers.shystack.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: grafana-testing-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: grafana-testing-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - monitor-testing.shystack.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: grafana-local-testing-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: grafana-local-testing-tls
+  issuerRef:
+    name: selfsigned-cluster-issuer
+    kind: ClusterIssuer
+  dnsNames:
+    - grafana.testing.essers.local
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: essers-lan-fallback-testing-tls
+  namespace: envoy-gateway-system
+spec:
+  secretName: essers-lan-fallback-testing-tls
+  issuerRef:
+    name: selfsigned-cluster-issuer
+    kind: ClusterIssuer
+  ipAddresses:
+    - 192.168.100.101

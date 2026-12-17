@@ -6,7 +6,7 @@ import type { Translations } from './nl'
 
 const en: DeepStringRecord<Translations> = {
   common: {
-    home: 'Home',
+    home: 'Proposals',
     versionControl: 'Version Control',
     close: 'Close',
     cancel: 'Cancel',
@@ -24,7 +24,7 @@ const en: DeepStringRecord<Translations> = {
   sidebar: {
     appName: 'AI Mapping Engine',
     role: 'Analyst',
-    settingsAriaLabel: 'Analist A, settings',
+    settingsAriaLabel: '{{name}}, settings',
   },
   settings: {
     closeBackdropAriaLabel: 'Close settings',
@@ -38,7 +38,7 @@ const en: DeepStringRecord<Translations> = {
     },
   },
   home: {
-    title: 'Home',
+    title: 'Proposals',
     subtitle: 'Upload a customer interface. The AI will generate a mapping proposal.',
     deleteSuccessTitle: 'Proposal successfully deleted.',
   },
@@ -162,6 +162,8 @@ const en: DeepStringRecord<Translations> = {
     confirmOverride: 'Override',
   },
   approvalMessages: {
+    inProgressTitle: 'Approval in progress…',
+    inProgressMessage: 'The AI is reviewing and converting the proposal in the background.',
     successTitle: 'Proposal approved.',
     successMessage: 'The proposal has been approved and converted into a Mapping Package.',
     overrideSuccessTitle: 'Proposal approved after override.',
@@ -203,6 +205,17 @@ const en: DeepStringRecord<Translations> = {
     colApprovedAt: 'APPROVED AT',
     colBy: 'BY',
     colAction: 'ACTION',
+    historyButtonTitle: 'Activation history',
+    historyButtonSummary: 'Last: {{version}} by {{user}} · {{date}}',
+    historyButtonFallback: 'Current active version: {{version}}',
+    historyModalTitle: 'Activation history — {{company}} ({{type}})',
+    historyLoading: 'Loading activation history…',
+    historyLoadError: 'Activation history could not be loaded.',
+    historyEmpty: 'No activation changes have been recorded yet.',
+    historyColChange: 'ACTIVE VERSION',
+    historyColBy: 'ACTIVATED BY',
+    historyColAt: 'ACTIVATED AT',
+    historyClose: 'Close',
   },
   packageVersionDetail: {
     versionTitle: 'Version {{num}}',
@@ -242,6 +255,29 @@ const en: DeepStringRecord<Translations> = {
     uploadServerUnreachable: 'Upload failed: the server is unreachable.',
     uploadFailedStatus: 'Upload failed (status {{status}}).',
     uploadFailed: 'Upload failed.',
+  },
+  auth: {
+    loading: 'Checking session…',
+    redirectingToLogin: 'Redirecting to login…',
+    completingLogin: 'Completing sign-in…',
+    sessionExpiredTitle: 'Session expired',
+    sessionExpiredDescription: 'Your session has expired. Please log in again to continue.',
+    accessDeniedTitle: 'Access denied',
+    accessDeniedDescription:
+      'Your account does not have sufficient permissions to access this application. Contact an administrator.',
+    callbackErrorTitle: 'Sign-in failed',
+    callbackErrorDescription: 'Authentication could not be completed. No active session was created.',
+    callbackCancelledDescription:
+      'Sign-in was cancelled or denied. No active session was created.',
+    errorTitle: 'Authentication error',
+    errorDescription: 'The authentication service is currently unavailable.',
+    loginAgain: 'Log in again',
+    logout: 'Log out',
+    roles: {
+      analyst: 'Analyst',
+      admin: 'Administrator',
+      noRole: 'No role',
+    },
   },
 }
 

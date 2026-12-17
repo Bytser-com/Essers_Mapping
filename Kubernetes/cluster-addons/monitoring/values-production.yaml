@@ -2,7 +2,7 @@
 # PROMETHEUS & GRAFANA MONITORING HELM VALUES — PRODUCTION ENVIRONMENT
 # Chart: prometheus-community/kube-prometheus-stack
 # Target: Production Cluster (MiniPC Worker: 8 vCPU / 8 GiB RAM / 128 GB Disk)
-# Ingress LoadBalancer IP: 192.168.100.201
+# Envoy Gateway LoadBalancer IP: 192.168.100.201
 # ==============================================================================
 # Install command:
 #   # 1. Create admin secret first:
@@ -98,28 +98,9 @@ grafana:
       drop:
         - ALL
 
-  # Ingress routing via NGINX Ingress Controller on 192.168.100.201
+  # Routed via Envoy Gateway HTTPRoute (`cluster-addons/monitoring/gateway/httproute-production.yaml`)
   ingress:
-    enabled: true
-    ingressClassName: nginx
-    annotations:
-      cert-manager.io/cluster-issuer: "letsencrypt-prod"
-      nginx.ingress.kubernetes.io/ssl-redirect: "true"
-      nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
-      nginx.ingress.kubernetes.io/proxy-body-size: "10m"
-      nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
-      nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
-    hosts:
-      - monitor-production.shystack.com
-      - grafana.essers.example.com
-    paths:
-      - /
-    pathType: Prefix
-    tls:
-      - secretName: grafana-production-tls
-        hosts:
-          - monitor-production.shystack.com
-          - grafana.essers.example.com
+    enabled: false
 
   # Persistent storage via Longhorn (Production: 5Gi RWO, fits 128GB MiniPC disk budget)
   persistence:

@@ -31,12 +31,18 @@ spec:
       kind: ServiceAccount
     - group: apps
       kind: Deployment
+    - group: apps
+      kind: StatefulSet
     - group: autoscaling
       kind: HorizontalPodAutoscaler
+    - group: batch
+      kind: Job
+    - group: gateway.envoyproxy.io
+      kind: BackendTrafficPolicy
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
     - group: keda.sh
       kind: ScaledObject
-    - group: networking.k8s.io
-      kind: Ingress
     - group: networking.k8s.io
       kind: NetworkPolicy
     - group: policy
