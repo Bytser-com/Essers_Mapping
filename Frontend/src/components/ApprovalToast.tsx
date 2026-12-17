@@ -81,8 +81,19 @@ function ApprovalToastContent() {
 
 function RouterAwareApprovalToast() {
   const location = useLocation()
-  // On the Proposals page (`/`), the top banner already displays the approval result.
-  if (location.pathname === '/') {
+  const onProposalsPage = location.pathname === '/'
+  const hasResult = useProposalStore((state) => state.approvalToast !== null)
+  const clearToastOnly = useProposalStore((state) => state.clearToastOnly)
+
+  // On the Proposals page (`/`) the top banner already shows the result. The toast is dropped
+  // there, so the same result does not pop up again later on another page.
+  useEffect(() => {
+    if (onProposalsPage && hasResult) {
+      clearToastOnly()
+    }
+  }, [onProposalsPage, hasResult, clearToastOnly])
+
+  if (onProposalsPage) {
     return null
   }
   return <ApprovalToastContent />

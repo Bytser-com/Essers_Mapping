@@ -64,6 +64,7 @@ type ProposalState = {
   clearApprovalMessage: () => void;
   approvalToast: ApprovalMessage | null;
   clearApprovalToast: () => void;
+  clearToastOnly: () => void;
   approvingKeys: string[];
   fetchProposal: (company: string, proposalType?: string) => Promise<void>;
   refreshProposal: (company: string, proposalType?: string) => Promise<void>;
@@ -88,6 +89,8 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
   setApprovalMessage: (message) => set({ approvalMessage: message }),
   clearApprovalMessage: () => set({ approvalMessage: null }),
   clearApprovalToast: () => set({ approvalToast: null, approvalMessage: null }),
+  // Drops only the toast and keeps the banner on the Proposals page
+  clearToastOnly: () => set({ approvalToast: null }),
 
   fetchProposal: async (company, proposalType) => {
     // An error of an earlier action (e.g. a rejected approval) does not belong to the page being opened
