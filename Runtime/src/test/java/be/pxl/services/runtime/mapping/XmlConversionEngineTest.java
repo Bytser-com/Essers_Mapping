@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
+import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.InvalidXmlException;
 import be.pxl.services.runtime.mapping.model.DataType;
@@ -417,6 +418,21 @@ class XmlConversionEngineTest {
         ));
         assertThatThrownBy(() -> engine.convert(source, conflictingRoots))
                 .isInstanceOf(InvalidMappingPackageException.class);
+    }
+
+    @Test
+    void supports_matchesExplicitInputFormatOrXmlFilenameFallback() {
+        ClaimedInterface xmlFile = new ClaimedInterface("nouryon", "inbound", "order.XML", "/processing/order.XML");
+        ClaimedInterface ediFile = new ClaimedInterface("nouryon", "inbound", "order.edi", "/processing/order.edi");
+        MappingPackageDefinition autoPkg = new MappingPackageDefinition("3.0", List.of());
+        MappingPackageDefinition xmlPkg = new MappingPackageDefinition("3.0", "xml", List.of());
+        MappingPackageDefinition ediPkg = new MappingPackageDefinition("3.0", "edi", List.of());
+
+        assertThat(engine.format()).isEqualTo("xml");
+        assertThat(engine.supports(xmlFile, autoPkg)).isTrue();
+        assertThat(engine.supports(ediFile, autoPkg)).isFalse();
+        assertThat(engine.supports(ediFile, xmlPkg)).isTrue();
+        assertThat(engine.supports(xmlFile, ediPkg)).isFalse();
     }
 
     @Test

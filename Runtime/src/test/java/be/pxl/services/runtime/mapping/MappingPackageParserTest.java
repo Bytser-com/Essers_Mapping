@@ -19,6 +19,7 @@ import be.pxl.services.runtime.mapping.model.XmlPath;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -446,6 +447,36 @@ class MappingPackageParserTest {
 
         JsonNode root = readJson("{\"mappings\":[{\"target_path\":\"/TGT/A\",\"expression\":" + expr + "}]}");
         assertThrows(InvalidMappingPackageException.class, () -> parser.parse(root));
+    }
+
+    @Test
+    @DisplayName("Parses optional meta.input_format in lowercase and rejects non-string values")
+    void parsesOptionalInputFormatMetadata() {
+        MappingPackageDefinition withFormat = parser.parse(readJson("""
+                {
+                  "schema_version": "3.0",
+                  "meta": { "input_format": " EDI " },
+                  "mappings": []
+                }
+                """));
+        assertEquals("edi", withFormat.inputFormat());
+
+        MappingPackageDefinition withoutFormat = parser.parse(readJson("""
+                {
+                  "schema_version": "3.0",
+                  "mappings": []
+                }
+                """));
+        assertNull(withoutFormat.inputFormat());
+
+        JsonNode invalidFormat = readJson("""
+                {
+                  "schema_version": "3.0",
+                  "meta": { "input_format": 123 },
+                  "mappings": []
+                }
+                """);
+        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(invalidFormat));
     }
 
     private JsonNode readJson(String json) {

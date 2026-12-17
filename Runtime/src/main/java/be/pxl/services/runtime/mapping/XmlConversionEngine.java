@@ -1,5 +1,6 @@
 package be.pxl.services.runtime.mapping;
 
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -7,6 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.w3c.dom.Document;
 
+import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.mapping.TargetTreeBuilder.TargetNodeTemplate;
 import be.pxl.services.runtime.mapping.model.MappingPackageDefinition;
@@ -18,8 +20,10 @@ import tools.jackson.databind.JsonNode;
  * compiled {@link TargetNodeTemplate} trees per parsed package definition.
  */
 @Service
-public class XmlConversionEngine {
+public class XmlConversionEngine implements InterfaceConverter {
 
+    public static final String FORMAT_XML = "xml";
+    private static final String XML_EXTENSION = ".xml";
     private static final int MAX_COMPILED_TEMPLATES = 256;
 
     private final XmlDocumentSupport xmlDocumentSupport;
@@ -44,6 +48,22 @@ public class XmlConversionEngine {
         this.mappingPackageParser = Objects.requireNonNull(mappingPackageParser, "mappingPackageParser must not be null");
     }
 
+    @Override
+    public String format() {
+        return FORMAT_XML;
+    }
+
+    @Override
+    public boolean supports(ClaimedInterface claimedInterface, MappingPackageDefinition mappingPackage) {
+        if (mappingPackage != null && mappingPackage.inputFormat() != null) {
+            return FORMAT_XML.equalsIgnoreCase(mappingPackage.inputFormat());
+        }
+        return claimedInterface != null
+                && claimedInterface.filename() != null
+                && claimedInterface.filename().toLowerCase(Locale.ROOT).endsWith(XML_EXTENSION);
+    }
+
+    @Override
     public byte[] convert(byte[] sourceXml, MappingPackageDefinition mappingPackage) {
         if (mappingPackage == null) {
             throw new InvalidMappingPackageException("Mapping package definition must not be null");
