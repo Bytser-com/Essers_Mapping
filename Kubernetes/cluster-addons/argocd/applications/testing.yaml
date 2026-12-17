@@ -33,3 +33,9 @@ spec:
         - /spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt
       jqPathExpressions:
         - .spec.template.spec.containers[].image
+    - group: keda.sh
+      kind: ScaledObject
+      managedFieldsManagers:
+        - keda-operator
+      jsonPointers:
+        - /metadata/labels/scaledobject.keda.sh~1name
