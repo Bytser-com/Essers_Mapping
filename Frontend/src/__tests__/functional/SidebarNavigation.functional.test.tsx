@@ -41,7 +41,7 @@ describe('Sidebar navigation (story 319)', () => {
     renderSidebar('/')
 
     expect(screen.queryByRole('list', { name: 'Huidige locatie in Version Control' })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Proposals' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('TC-319-02 shows customer, type and version as clickable levels on a version page', () => {
@@ -77,7 +77,7 @@ describe('Sidebar navigation (story 319)', () => {
     renderSidebar('/proposals/Klant%20A?proposalType=inbound')
 
     expect(screen.queryByRole('list', { name: 'Huidige locatie in Version Control' })).not.toBeInTheDocument()
-    const tree = screen.getByRole('list', { name: 'Huidige locatie in Home' })
+    const tree = screen.getByRole('list', { name: 'Huidige locatie in Proposals' })
     const link = within(tree).getByRole('link', { name: 'Klant A · inbound' })
     expect(link).toHaveAttribute('href', '/proposals/Klant%20A?proposalType=inbound')
     expect(link).toHaveAttribute('aria-current', 'page')

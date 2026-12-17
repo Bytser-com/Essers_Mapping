@@ -39,7 +39,7 @@ Roles are read from Keycloak's standard realm roles claim (`realm_access.roles`)
 
 | Setting | Recommended Default | Behavior |
 | :--- | :--- | :--- |
-| **Access Token Lifespan** | `5 minutes` (`300s`) | Short-lived Bearer JWT; automatically renewed by the Frontend before expiry while the Keycloak session is active |
+| **Access Token Lifespan** | `10 minutes` (`600s`) | Short-lived Bearer JWT; automatically renewed by the Frontend before expiry while the Keycloak session is active |
 | **SSO Session Idle** | `30 minutes` (`1800s`) | After inactivity past this window, silent refresh fails and the Frontend clears local auth state and prompts re-login |
 | **SSO Session Max** | `8 hours` (`28800s`) | Hard upper bound before full re-authentication is required |
 | **Refresh Token** | Rotation enabled / bound to SSO session | Used securely by the OIDC client to obtain fresh access tokens without user interaction |

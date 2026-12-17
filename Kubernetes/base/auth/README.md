@@ -15,7 +15,7 @@ This directory provides the cluster-native **Keycloak** identity provider backed
   * Management probes & Prometheus metrics on port `9000` (`/auth/health/started`, `/auth/health/ready`, `/auth/health/live`).
 * **Realm Configuration (`realm-configmap.yaml`):**
   * Imported automatically on first boot (`--import-realm`) into PostgreSQL; subsequent restarts preserve all realms, clients, roles, and users stored in PostgreSQL without overwriting them.
-  * Defines realm `essers-mapping` (`sslRequired: external`), roles `analyst` and `viewer`, token/session lifetimes (`300s` access token, `1800s` idle, `28800s` max), and public PKCE (`S256`) SPA client `essers-frontend`.
+  * Defines realm `essers-mapping` (`sslRequired: external`), roles `analyst` and `viewer`, token/session lifetimes (`600s` access token, `1800s` idle, `28800s` max), and public PKCE (`S256`) SPA client `essers-frontend`.
   * Contains **no plaintext user passwords** in Git.
 
 ---
