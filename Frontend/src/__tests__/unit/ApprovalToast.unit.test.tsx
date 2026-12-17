@@ -6,7 +6,7 @@ import { useProposalStore } from '../../stores/proposalStore'
 
 describe('ApprovalToast', () => {
   beforeEach(() => {
-    useProposalStore.setState({ approvalToast: null })
+    useProposalStore.setState({ approvalToast: null, approvalMessage: null, approvingKeys: [] })
   })
 
   afterEach(() => {
@@ -40,13 +40,15 @@ describe('ApprovalToast', () => {
     expect(screen.queryByTestId('approval-toast')).not.toBeInTheDocument()
   })
 
-  it('keeps rejection error toasts open until manually dismissed', async () => {
+  it('keeps rejection error toasts open until manually dismissed and clears approvalMessage too', async () => {
+    const errorMsg = {
+      type: 'error' as const,
+      title: 'Voorstel afgekeurd',
+      message: 'Inconsistenties gevonden door de AI.',
+    }
     useProposalStore.setState({
-      approvalToast: {
-        type: 'error',
-        title: 'Voorstel afgekeurd',
-        message: 'Inconsistenties gevonden door de AI.',
-      },
+      approvalToast: errorMsg,
+      approvalMessage: errorMsg,
     })
 
     render(<ApprovalToast />)
@@ -56,5 +58,17 @@ describe('ApprovalToast', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Melding sluiten' }))
     expect(screen.queryByTestId('approval-toast')).not.toBeInTheDocument()
+    expect(useProposalStore.getState().approvalMessage).toBeNull()
+  })
+
+  it('shows an in-progress toast while a background approval is running', () => {
+    useProposalStore.setState({
+      approvingKeys: ['nouryon::v1::inbound'],
+    })
+
+    render(<ApprovalToast />)
+
+    expect(screen.getByTestId('approval-in-progress-toast')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Goedkeuring bezig…')
   })
 })

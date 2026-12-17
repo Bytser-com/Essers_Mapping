@@ -10,6 +10,7 @@ const SUCCESS_AUTO_DISMISS_MS = 10_000
 function ApprovalToastContent() {
   const { t } = useTranslation()
   const toast = useProposalStore((state) => state.approvalToast)
+  const approvingKeys = useProposalStore((state) => state.approvingKeys)
   const clearApprovalToast = useProposalStore((state) => state.clearApprovalToast)
 
   useEffect(() => {
@@ -23,7 +24,23 @@ function ApprovalToastContent() {
   }, [toast, clearApprovalToast])
 
   if (!toast) {
-    return null
+    if (approvingKeys.length === 0) {
+      return null
+    }
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="approval-in-progress-toast"
+        className="banner-enter fixed top-5 left-1/2 z-50 flex w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 items-center gap-3 rounded-medium border border-line-grey bg-surface px-4 py-3.5 shadow-xl"
+      >
+        <span aria-hidden="true" className="status-dot-live text-anthracite" />
+        <div className="flex flex-col gap-0.5">
+          <p className="m-0 text-[13px] font-semibold text-anthracite">{t('approvalMessages.inProgressTitle')}</p>
+          <p className="m-0 text-[12px] text-grey">{t('approvalMessages.inProgressMessage')}</p>
+        </div>
+      </div>
+    )
   }
 
   const isError = toast.type === 'error'

@@ -61,6 +61,11 @@ describe('LoginTruckEntrance', () => {
     expect(screen.getByTestId('login-truck-entrance')).toBeInTheDocument()
     expect(screen.getByTestId('app-content')).toBeInTheDocument()
 
+    const cab = container.querySelector('.login-cab-group')
+    expect(cab).not.toBeNull()
+    fireEvent.animationEnd(cab!)
+    expect(screen.getByTestId('login-truck-entrance')).toBeInTheDocument()
+
     const truck = container.querySelector('.login-truck-tractor')
     expect(truck).not.toBeNull()
     fireEvent.animationEnd(truck!)

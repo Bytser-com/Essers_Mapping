@@ -1,52 +1,43 @@
 type EssersTruckSvgProps = {
   className?: string
-  showTrailer?: boolean
 }
 
 /**
  * Minimal H.Essers semi-truck SVG styled with CSS theme variables so it adapts
  * cleanly to both light and dark mode.
  */
-export function EssersTruckSvg({ className = 'h-14 w-36', showTrailer = true }: Readonly<EssersTruckSvgProps>) {
+export function EssersTruckSvg({ className = 'h-14 w-36' }: Readonly<EssersTruckSvgProps>) {
   return (
     <svg
-      viewBox={showTrailer ? '0 0 156 60' : '82 6 72 52'}
+      viewBox="0 0 156 60"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
       className={className}
     >
       <g className="truck-chassis">
-        {showTrailer ? (
-          <g>
-            {/* H.Essers Red Trailer */}
-            <rect x="6" y="10" width="84" height="32" rx="3" fill="var(--color-red)" />
-            {/* Crisp white livery stripe */}
-            <rect x="6" y="34" width="84" height="3" fill="#ffffff" fillOpacity="0.9" />
-            {/* Subtle H.ESSERS trailer branding */}
-            <text
-              x="48"
-              y="27"
-              textAnchor="middle"
-              fill="#ffffff"
-              fontFamily="Montserrat, sans-serif"
-              fontWeight="800"
-              fontSize="10.5"
-              letterSpacing="0.9"
-            >
-              H.ESSERS
-            </text>
-            {/* Trailer underframe & coupling */}
-            <rect x="14" y="42" width="76" height="4" rx="1" fill="var(--color-anthracite)" />
-            <rect x="88" y="37" width="9" height="4" rx="1" fill="var(--color-anthracite)" />
-          </g>
-        ) : (
-          /* Fifth-wheel hitch connecting tractor cab directly to the webpage cargo */
-          <g>
-            <rect x="83" y="35" width="15" height="6" rx="1.5" fill="var(--color-anthracite)" />
-            <rect x="86" y="31" width="9" height="5" rx="1" fill="var(--color-red)" />
-          </g>
-        )}
+        <g>
+          {/* H.Essers Red Trailer */}
+          <rect x="6" y="10" width="84" height="32" rx="3" fill="var(--color-red)" />
+          {/* Crisp white livery stripe */}
+          <rect x="6" y="34" width="84" height="3" fill="#ffffff" fillOpacity="0.9" />
+          {/* Subtle H.ESSERS trailer branding */}
+          <text
+            x="48"
+            y="27"
+            textAnchor="middle"
+            fill="#ffffff"
+            fontFamily="Montserrat, sans-serif"
+            fontWeight="800"
+            fontSize="10.5"
+            letterSpacing="0.9"
+          >
+            H.ESSERS
+          </text>
+          {/* Trailer underframe & coupling */}
+          <rect x="14" y="42" width="76" height="4" rx="1" fill="var(--color-anthracite)" />
+          <rect x="88" y="37" width="9" height="4" rx="1" fill="var(--color-anthracite)" />
+        </g>
 
         {/* Tractor Cab */}
         <path
@@ -75,22 +66,18 @@ export function EssersTruckSvg({ className = 'h-14 w-36', showTrailer = true }: 
       </g>
 
       {/* Trailer Wheels */}
-      {showTrailer && (
-        <>
-          <g className="truck-wheel" style={{ transformOrigin: '26px 47px' }}>
-            <circle cx="26" cy="47" r="7.5" fill="var(--color-anthracite)" />
-            <circle cx="26" cy="47" r="3.4" fill="var(--color-line-grey)" />
-            <line x1="26" y1="43.5" x2="26" y2="50.5" stroke="var(--color-anthracite)" strokeWidth="1.4" />
-            <line x1="22.5" y1="47" x2="29.5" y2="47" stroke="var(--color-anthracite)" strokeWidth="1.4" />
-          </g>
-          <g className="truck-wheel" style={{ transformOrigin: '45px 47px' }}>
-            <circle cx="45" cy="47" r="7.5" fill="var(--color-anthracite)" />
-            <circle cx="45" cy="47" r="3.4" fill="var(--color-line-grey)" />
-            <line x1="45" y1="43.5" x2="45" y2="50.5" stroke="var(--color-anthracite)" strokeWidth="1.4" />
-            <line x1="41.5" y1="47" x2="48.5" y2="47" stroke="var(--color-anthracite)" strokeWidth="1.4" />
-          </g>
-        </>
-      )}
+      <g className="truck-wheel" style={{ transformOrigin: '26px 47px' }}>
+        <circle cx="26" cy="47" r="7.5" fill="var(--color-anthracite)" />
+        <circle cx="26" cy="47" r="3.4" fill="var(--color-line-grey)" />
+        <line x1="26" y1="43.5" x2="26" y2="50.5" stroke="var(--color-anthracite)" strokeWidth="1.4" />
+        <line x1="22.5" y1="47" x2="29.5" y2="47" stroke="var(--color-anthracite)" strokeWidth="1.4" />
+      </g>
+      <g className="truck-wheel" style={{ transformOrigin: '45px 47px' }}>
+        <circle cx="45" cy="47" r="7.5" fill="var(--color-anthracite)" />
+        <circle cx="45" cy="47" r="3.4" fill="var(--color-line-grey)" />
+        <line x1="45" y1="43.5" x2="45" y2="50.5" stroke="var(--color-anthracite)" strokeWidth="1.4" />
+        <line x1="41.5" y1="47" x2="48.5" y2="47" stroke="var(--color-anthracite)" strokeWidth="1.4" />
+      </g>
 
       {/* Cab Rear Drive Wheel */}
       <g className="truck-wheel" style={{ transformOrigin: '106px 47px' }}>

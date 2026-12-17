@@ -361,17 +361,6 @@ main .bg-\[\#abf2bc\] {
   }
 }
 
-@keyframes toast-slide-up {
-  from {
-    opacity: 0;
-    transform: translateY(14px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 @keyframes status-dot-pulse {
   0%,
   100% {
@@ -475,14 +464,6 @@ main .bg-\[\#abf2bc\] {
     animation: dialog-backdrop-in 100ms ease-out both;
     @media (prefers-reduced-motion: no-preference) {
       animation: banner-slide-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
-    }
-  }
-
-  /* Floating toast notification entrance */
-  .toast-enter {
-    animation: dialog-backdrop-in 100ms ease-out both;
-    @media (prefers-reduced-motion: no-preference) {
-      animation: toast-slide-up 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
     }
   }
 

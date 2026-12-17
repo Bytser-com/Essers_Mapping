@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useProposalStore } from "../stores/proposalStore";
+import { buildApprovalKey, useProposalStore } from "../stores/proposalStore";
 import iconError from "../assets/home/icon-error.svg";
 import iconSuccess from "../assets/home/icon-success.svg";
 import ApproveProposalDialog from "../components/ApproveProposalDialog";
@@ -101,15 +101,24 @@ function getApproveDisabledReason(
 function useApproveDialog(
   company: string | undefined,
   version: number | undefined,
+  proposalType: string | null | undefined,
   onApprove?: () => void,
   onSubmitted?: () => void,
 ) {
   const approveProposal = useProposalStore((state) => state.approveProposal);
+  const approvingKeys = useProposalStore((state) => state.approvingKeys);
   const [isOpen, setIsOpen] = useState(false);
   // True when the analyst approves despite the AI rejection (story IT2627T06-318)
   const [isOverride, setIsOverride] = useState(false);
 
+  const isApproving = Boolean(
+    company &&
+      version !== undefined &&
+      approvingKeys.includes(buildApprovalKey(company, `v${version}`, proposalType ?? "")),
+  );
+
   function open(override = false) {
+    if (isApproving) return;
     if (onApprove) {
       onApprove();
       return;
@@ -119,7 +128,7 @@ function useApproveDialog(
   }
 
   function confirm(description: string) {
-    if (!company || version === undefined) return;
+    if (!company || version === undefined || isApproving) return;
     setIsOpen(false);
     // Run the AI review/conversion in the background and redirect immediately;
     // ApprovalToast notifies the analyst when the AI accepts or rejects.
@@ -129,7 +138,7 @@ function useApproveDialog(
     }
   }
 
-  return { isOpen, isApproving: false, isOverride, open, close: () => setIsOpen(false), confirm };
+  return { isOpen, isApproving, isOverride, open, close: () => setIsOpen(false), confirm };
 }
 
 export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete }: Readonly<ProposalPageProps>) {
@@ -154,6 +163,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const approveDialog = useApproveDialog(
     company,
     proposal?.versie,
+    proposal?.proposalType,
     onApprove,
     () => {
       void navigate("/");
@@ -329,8 +339,11 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
               type="button"
               className={`btn btn--primary ${isContentRejected ? "rounded-r-none" : ""}`}
               onClick={() => approveDialog.open()}
-              disabled={approveDisabledReason !== undefined}
-              title={approveDisabledReason}
+              disabled={approveDisabledReason !== undefined || approveDialog.isApproving}
+              title={
+                approveDisabledReason ??
+                (approveDialog.isApproving ? t("approvalMessages.inProgressTitle") : undefined)
+              }
             >
               {t("proposalPage.approve")}
             </button>
@@ -343,6 +356,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
                   aria-expanded={isApproveMenuOpen}
                   aria-haspopup="menu"
                   aria-controls="approve-menu"
+                  disabled={approveDialog.isApproving}
                   onClick={() => setIsApproveMenuOpen((prev) => !prev)}
                 >
                   ▾
