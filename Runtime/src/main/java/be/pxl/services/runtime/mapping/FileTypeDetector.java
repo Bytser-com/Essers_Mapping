@@ -75,7 +75,7 @@ public final class FileTypeDetector {
 
     private static String detectBinaryType(byte[] bytes) {
         for (MagicSignature signature : BINARY_SIGNATURES) {
-            if (startsWith(bytes, signature.prefix())) {
+            if (signature.matches(bytes)) {
                 return signature.type();
             }
         }
@@ -123,10 +123,7 @@ public final class FileTypeDetector {
         int len = Math.min(bytes.length, HEADER_READ_BYTES);
         UnicodeBom matchedBom = matchUnicodeBom(bytes, len);
         if (matchedBom != null) {
-            int offset = matchedBom.prefix().length;
-            // Truncate to a whole code-unit boundary so the 1024-byte slice never ends mid-character.
-            int aligned = ((len - offset) / matchedBom.unitBytes()) * matchedBom.unitBytes();
-            return decodeStrict(bytes, offset, aligned, matchedBom.charset());
+            return matchedBom.decode(bytes, len);
         }
         // Skip an optional UTF-8 BOM (EF BB BF) before checking BOM-less UTF-16 XML or UTF-8 text.
         int offset = (len >= UTF8_BOM.length && startsWith(bytes, UTF8_BOM)) ? UTF8_BOM.length : 0;
@@ -144,7 +141,7 @@ public final class FileTypeDetector {
 
     private static UnicodeBom matchUnicodeBom(byte[] bytes, int len) {
         for (UnicodeBom bom : UNICODE_BOMS) {
-            if (len >= bom.prefix().length && startsWith(bytes, bom.prefix())) {
+            if (bom.matches(bytes, len)) {
                 return bom;
             }
         }
@@ -266,12 +263,12 @@ public final class FileTypeDetector {
             this.prefix = prefix;
         }
 
-        private String type() {
-            return type;
+        private boolean matches(byte[] bytes) {
+            return startsWith(bytes, prefix);
         }
 
-        private byte[] prefix() {
-            return prefix;
+        private String type() {
+            return type;
         }
     }
 
@@ -287,16 +284,15 @@ public final class FileTypeDetector {
             this.charset = charset;
         }
 
-        private byte[] prefix() {
-            return prefix;
+        private boolean matches(byte[] bytes, int len) {
+            return len >= prefix.length && startsWith(bytes, prefix);
         }
 
-        private int unitBytes() {
-            return unitBytes;
-        }
-
-        private Charset charset() {
-            return charset;
+        private String decode(byte[] bytes, int len) {
+            int offset = prefix.length;
+            // Truncate to a whole code-unit boundary so the 1024-byte slice never ends mid-character.
+            int aligned = ((len - offset) / unitBytes) * unitBytes;
+            return decodeStrict(bytes, offset, aligned, charset);
         }
     }
 }
