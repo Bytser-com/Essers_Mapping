@@ -169,8 +169,8 @@ def _register_upload(
         shutil.rmtree(folder, ignore_errors=True)
         try:
             store.set_status(ref, ProposalStatus.AI_GENERATING, AiStatus.FAILED, error=f'Upload error: {error}'[:300])
-        except Exception:
-            pass
+        except Exception as status_error:
+            logger.error('Failed to mark upload %s as failed on SFTP: %s', upload_id, status_error)
         logger.error('Failed to save uploaded files for upload %s: %s', upload_id, error)
         raise HTTPException(status_code=500, detail=f'Upload mislukt: {error}')
 

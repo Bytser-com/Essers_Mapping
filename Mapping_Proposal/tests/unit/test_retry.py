@@ -6,6 +6,7 @@ No real Gemini or SFTP: the store is a temporary folder, the AI run is a fake ru
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -210,3 +211,34 @@ def test_tc_155_retried_upload_is_generated_again_with_the_same_version(store, i
     assert (done.id, done.version) == (failed.id, 1)
     assert done.status is ProposalStatus.READY_FOR_REVIEW
     assert done.ai_status is None
+
+
+# --- Story IT2627T06-294: errors during a retry are logged ------------------
+def test_unreadable_proposal_ref_of_a_waiting_upload_is_logged(store, incoming, caplog):
+    folder = incoming / 'upload-1.retry'
+    folder.mkdir(parents=True)
+    (folder / 'proposal_ref.json').write_text('{not json', encoding='utf-8')
+
+    retried = retry_failed_proposals(store, incoming)
+
+    # The upload is still made due now, without a proposal
+    assert retried == [{'customer': 'upload-1.retry', 'version': None, 'proposal_type': None,
+                        'folder': 'upload-1.retry', 'status': 'reset-processing'}]
+    [record] = [r for r in caplog.records if r.name == 'services.retry']
+    assert record.levelno == logging.WARNING
+    assert 'Failed to parse proposal_ref in upload-1.retry' in record.getMessage()
+
+
+def test_failed_status_update_does_not_count_as_retried(store, incoming, monkeypatch, caplog):
+    ref = failed_proposal(store)
+
+    def failing_set_status(*args, **kwargs):
+        raise OSError('SFTP connection lost')
+
+    monkeypatch.setattr(store, 'set_status', failing_set_status)
+
+    assert retry_failed_proposals(store, incoming) == []
+    assert statuses(store) == {('Ostavel', 1, 'inbound'): (ProposalStatus.AI_GENERATING, AiStatus.FAILED)}
+    [record] = [r for r in caplog.records if r.name == 'services.retry']
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == f'Failed to set status for {ref.id}: SFTP connection lost'

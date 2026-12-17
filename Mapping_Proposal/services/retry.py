@@ -111,8 +111,8 @@ def retry_failed_proposals(
                         folder=str(data['folder']),
                         proposal_type=str(data.get('proposal_type') or ''),
                     )
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning('Failed to parse proposal_ref in %s: %s', folder.name, e)
 
             if ref:
                 if customer_filter and customer_folder_name(ref.customer) != customer_filter:
@@ -170,6 +170,7 @@ def retry_failed_proposals(
                 store.set_status(ref, ProposalStatus.AI_GENERATING, AiStatus.RUNNING)
             except Exception as e:
                 logger.warning('Failed to set status for %s: %s', ref.id, e)
+                continue
 
             retried.append({
                 'customer': prop.customer,

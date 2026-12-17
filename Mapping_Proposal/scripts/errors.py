@@ -17,6 +17,12 @@ class InputDataError(MappingError):
 class StorageError(MappingError):
     """Shared storage is unreachable or failed."""
 
+class StorageAccessError(StorageError):
+    """No permission for a file or folder on the shared storage."""
+
+
+class StorageConnectionError(StorageError):
+    """The connection to the shared storage failed or was lost."""
 
 class UploadTakenOver(MappingError):
     """Another worker took over the upload; this worker stops without changing it (story IT2627T06-288)."""
