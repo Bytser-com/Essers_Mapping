@@ -19,16 +19,36 @@ import logging
 import posixpath
 import shutil
 import stat
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Protocol
 
-from scripts.errors import StorageError
+from scripts.errors import StorageAccessError, StorageConnectionError, StorageError
 from scripts.safe_files import atomic_writer, confined_path
 
 logger = logging.getLogger(__name__)
+
+
+def _close_quietly(resource, what: str) -> None:
+    """Close an SFTP resource; a failure is logged instead of hidden."""
+    if resource is None:
+        return
+    try:
+        resource.close()
+    except Exception as error:
+        logger.warning('Failed to close SFTP %s: %s', what, error)
+
+
+def _storage_error(error: Exception, action: str, remote: str) -> StorageError:
+    """Turn an SFTP error (not a missing file) into a logged StorageError of the right kind."""
+    if isinstance(error, PermissionError):
+        logger.error('No access to %s on SFTP (%s): %s', remote, action, error)
+        return StorageAccessError(f'No access to {remote!r} on the shared storage')
+    logger.error('SFTP error on %s (%s): %s', remote, action, error)
+    return StorageConnectionError(f'Shared storage failed on {remote!r} ({action}): {error}')
 
 
 class StorageSession(Protocol):
@@ -168,6 +188,8 @@ class SftpSettings:
     base_dir: str = '/'          # folder on the server where we may write
     proposals_dir: str = 'Proposals'  # <base_dir>/Proposals, same folder as Version_Control reads
     timeout: float = 15.0
+    connect_attempts: int = 3
+    retry_delay: float = 1.0     # seconds; grows per attempt (1s, 2s, ...)
 
 
 class SftpStorage:
@@ -190,23 +212,34 @@ class SftpStorage:
             raise StorageError('paramiko is not installed: pip install -r requirements.txt') from error
 
         s = self.settings
-        try:
-            transport = paramiko.Transport((s.host, s.port))
-            transport.banner_timeout = s.timeout
-            transport.connect(username=s.user, password=s.password)
-            client = paramiko.SFTPClient.from_transport(transport)
-            client.get_channel().settimeout(s.timeout)
-        except Exception as error:
+        client = None
+        transport = None
+        for attempt in range(1, s.connect_attempts + 1):
+            transport = None
             try:
-                transport.close()
-            except Exception:
-                pass
-            raise StorageError(f'Cannot connect to SFTP {s.host}:{s.port} as {s.user!r}: {error}') from error
+                transport = paramiko.Transport((s.host, s.port))
+                transport.banner_timeout = s.timeout
+                transport.connect(username=s.user, password=s.password)
+                client = paramiko.SFTPClient.from_transport(transport)
+                client.get_channel().settimeout(s.timeout)
+                break
+            except paramiko.AuthenticationException as error:
+                # Wrong credentials: trying again does not help
+                _close_quietly(transport, 'transport')
+                logger.error('SFTP login refused for %r on %s:%s: %s', s.user, s.host, s.port, error)
+                raise StorageAccessError(f'Cannot connect to SFTP {s.host}:{s.port} as {s.user!r}: login refused') from error
+            except Exception as error:
+                _close_quietly(transport, 'transport')
+                if attempt == s.connect_attempts:
+                    logger.error('SFTP connection to %s:%s failed after %d attempts: %s', s.host, s.port, attempt, error)
+                    raise StorageConnectionError(f'Cannot connect to SFTP {s.host}:{s.port} as {s.user!r}: {error}') from error
+                logger.warning('SFTP connection to %s:%s failed (attempt %d/%d), retrying: %s', s.host, s.port, attempt, s.connect_attempts, error)
+                time.sleep(s.retry_delay * attempt)
         try:
             yield _SftpSession(client, self.root)
         finally:
-            client.close()
-            transport.close()
+            _close_quietly(client, 'client')
+            _close_quietly(transport, 'transport')
 
 
 class _SftpSession:
@@ -221,21 +254,27 @@ class _SftpSession:
     def _stat(self, remote: str):
         try:
             return self.client.stat(remote)
-        except OSError:
+        except FileNotFoundError:
             return None
+        except Exception as error:
+            raise _storage_error(error, 'stat', remote) from error
 
     def list_dirs(self, path: str) -> list[str]:
         try:
             entries = self.client.listdir_attr(self._path(path))
-        except OSError:
+        except FileNotFoundError:
             return []
+        except Exception as error:
+            raise _storage_error(error, 'list', self._path(path)) from error
         return sorted(e.filename for e in entries if stat.S_ISDIR(e.st_mode or 0))
 
     def list_files(self, path: str) -> list[str]:
         try:
             entries = self.client.listdir_attr(self._path(path))
-        except OSError:
+        except FileNotFoundError:
             return []
+        except Exception as error:
+            raise _storage_error(error, 'list', self._path(path)) from error
         return sorted(e.filename for e in entries if stat.S_ISREG(e.st_mode or 0))
 
     def exists(self, path: str) -> bool:
@@ -283,14 +322,32 @@ class _SftpSession:
         with self.client.open(remote, 'wb') as handle:
             handle.write(data)
 
+    def _remove_temp(self, temp: str) -> None:
+        """Remove a temporary file after a failed write; a failure is logged, not hidden."""
+        try:
+            self.client.remove(temp)
+        except FileNotFoundError:
+            pass  # the temp file was never created
+        except Exception as cleanup_error:
+            logger.warning('Failed to remove temporary file %s: %s', temp, cleanup_error)
+
     def _write_atomic(self, remote: str, write) -> None:
         """Write to a temporary name, then rename, so readers never see a half-written file."""
         temp = posixpath.join(posixpath.dirname(remote), f'.{posixpath.basename(remote)}.tmp')
-        write(temp)
         try:
-            self.client.posix_rename(temp, remote)  # overwrites (OpenSSH/SFTPGo extension)
-        except OSError:
-            # Server without posix-rename: remove the old file first, then a normal rename.
-            if self._stat(remote) is not None:
-                self.client.remove(remote)
-            self.client.rename(temp, remote)
+            write(temp)
+            try:
+                self.client.posix_rename(temp, remote)  # overwrites (OpenSSH/SFTPGo extension)
+            except OSError:
+                # Server without posix-rename: remove the old file first, then a normal rename.
+                if self._stat(remote) is not None:
+                    self.client.remove(remote)
+                self.client.rename(temp, remote)
+        except StorageError:
+            # Already logged and of the right kind (e.g. by _stat): only clean up
+            self._remove_temp(temp)
+            raise
+        except Exception as error:
+            self._remove_temp(temp)
+            raise _storage_error(error, 'write', remote) from error
+        
