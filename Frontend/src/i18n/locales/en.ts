@@ -65,6 +65,7 @@ const en: DeepStringRecord<Translations> = {
   },
   proposalOverview: {
     heading: 'Proposals',
+    retryMenuAria: 'More retry options',
     loading: 'Loading proposals…',
     loadError: 'The proposals could not be loaded.',
     empty: 'There are no proposals yet. Upload an interface to get started.',

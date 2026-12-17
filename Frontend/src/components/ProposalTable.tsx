@@ -37,6 +37,7 @@ const STATUS_LABEL_STYLE: Record<ProposalStatus, LabelStyle> = {
   RETURNED: 'dotted',
 }
 
+// Translated label of a known status; an unknown status is shown as it is
 function getStatusLabel(
   status: ProposalStatus | string,
   t: ReturnType<typeof useTranslation>['t'],
@@ -53,6 +54,7 @@ function getStatusStyle(status: ProposalStatus | string): LabelStyle {
   return STATUS_LABEL_STYLE[norm] || 'outlined'
 }
 
+// AI status column: "Bezig" grey (with the live dot), "Mislukt" dark
 const AI_STATUS_LABEL_STYLE: Record<AiStatus, LabelStyle> = {
   RUNNING: 'grey',
   FAILED: 'dark',
@@ -72,6 +74,7 @@ const HEADER_TEXT =
   "py-[10px] text-left align-middle font-text text-[11px] font-bold tracking-[0.66px] text-grey"
 const BODY_CELL = 'py-[13px] align-middle'
 
+// Status pill; inTransit adds the moving dot while the AI is still working (story 321)
 function Label({ style, inTransit = false, children }: { style: LabelStyle; inTransit?: boolean; children: string }) {
   return (
     <span
@@ -83,6 +86,7 @@ function Label({ style, inTransit = false, children }: { style: LabelStyle; inTr
   )
 }
 
+// "—" while the AI has not run or finished without problems
 function AiStatusCell({ status }: { status: AiStatus | null }) {
   const { t } = useTranslation()
   if (!status) return <span className="text-[13px] text-grey">—</span>
@@ -128,7 +132,7 @@ function RouterOpenButton({ proposal }: { proposal: Proposal }) {
   )
 }
 
-// Table of proposals (Home page). Only shows data; ProposalOverview loads it.
+// Table of proposals on the Proposals page. Only shows data; ProposalOverview loads it.
 function ProposalTable({ proposals, onRetry, retryingIds }: Readonly<ProposalTableProps>) {
   const { t } = useTranslation()
   return (
@@ -146,7 +150,12 @@ function ProposalTable({ proposals, onRetry, retryingIds }: Readonly<ProposalTab
           </tr>
         </thead>
         <tbody>
-          {proposals.map((proposal) => (
+          {proposals.map((proposal) => {
+            // A failed AI run can be started again from the row (story 155)
+            const canRetry = Boolean(onRetry && retryTarget(proposal.status, proposal.ai_status))
+            // The id contains "/" (customer/v1/type), which is not allowed in a popover id
+            const retryMenuId = `retry-menu-${proposal.id.replace(/[^a-zA-Z0-9-]/g, '-')}`
+            return (
             <tr key={proposal.id} className="border-b border-line-grey last:border-b-0">
               <td className={`${FIRST_CELL} ${BODY_CELL} truncate font-semibold`}>{proposal.customer}</td>
               <td className={`${VERSION_CELL} ${BODY_CELL}`}>v{proposal.version}</td>
@@ -165,32 +174,33 @@ function ProposalTable({ proposals, onRetry, retryingIds }: Readonly<ProposalTab
                 <AiStatusCell status={proposal.ai_status} />
               </td>
               <td className={`${ACTION_CELL} ${BODY_CELL}`}>
-                <div className={`retry-split flex justify-end ${onRetry && retryTarget(proposal.status, proposal.ai_status) ? "[&>button:first-child]:rounded-r-none" : ""}`}>
+                {/* "Openen" with an arrow that opens a small menu (native popover) with "Opnieuw proberen" */}
+                <div className={`retry-split flex justify-end ${canRetry ? "[&>button:first-child]:rounded-r-none" : ""}`}>
                   <OpenButton proposal={proposal} />
-                  {onRetry && retryTarget(proposal.status, proposal.ai_status) && (
+                  {onRetry && canRetry && (
                     <>
                       <button
                         type="button"
                         className="btn btn--primary rounded-l-none border-l border-white/30 px-2"
-                        popoverTarget={`retry-menu-${proposal.id.replace(/[^a-zA-Z0-9-]/g, "-")}`}
+                        popoverTarget={retryMenuId}
                         disabled={retryingIds?.has(proposal.id) ?? false}
-                        aria-label="Meer opties voor opnieuw proberen"
+                        aria-label={t('proposalOverview.retryMenuAria')}
                       >
                         ▾
                       </button>
                       <div
-                        id={`retry-menu-${proposal.id.replace(/[^a-zA-Z0-9-]/g, "-")}`}
+                        id={retryMenuId}
                         popover="auto"
                         className="m-0 rounded-medium border border-line-grey bg-surface p-1 shadow-lg"
                       >
                         <button
                           type="button"
                           className="w-full rounded-small px-3 py-2 text-left text-sm font-semibold hover:bg-background"
-                          popoverTarget={`retry-menu-${proposal.id.replace(/[^a-zA-Z0-9-]/g, "-")}`}
+                          popoverTarget={retryMenuId}
                           popoverTargetAction="hide"
                           onClick={() => onRetry(proposal)}
                         >
-                          Opnieuw proberen
+                          {t('common.retry')}
                         </button>
                       </div>
                     </>
@@ -198,7 +208,8 @@ function ProposalTable({ proposals, onRetry, retryingIds }: Readonly<ProposalTab
                 </div>
               </td>
             </tr>
-          ))}
+            )
+          })}
         </tbody>
       </table>
     </div>
