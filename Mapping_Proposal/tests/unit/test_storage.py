@@ -692,7 +692,7 @@ def test_failed_rename_removes_the_temp_file_and_keeps_the_old_file(disk, caplog
         session.write_text('proposal.json', 'new')
 
     # Note: without posix-rename the old file is removed before the rename
-    assert not (proposals_folder(disk) / '.proposal.json.tmp').exists()
+    assert list(proposals_folder(disk).glob('*.tmp')) == []
     assert 'SFTP error on /Proposals/proposal.json (write)' in caplog.text
 
 
@@ -702,8 +702,8 @@ def test_failing_temp_cleanup_is_logged_and_the_write_error_is_raised(disk, capl
     with pytest.raises(StorageConnectionError, match='Failure'):
         session.write_text('proposal.json', '{}')
 
-    assert 'Failed to remove temporary file /Proposals/.proposal.json.tmp' in caplog.text
-    assert 'Connection lost' in caplog.text
+    assert 'Failed to remove temporary file /Proposals/.proposal.json.' in caplog.text
+    assert '.tmp: Connection lost' in caplog.text
 
 
 def test_storage_error_during_write_is_raised_unchanged(disk, caplog):
@@ -714,6 +714,62 @@ def test_storage_error_during_write_is_raised_unchanged(disk, caplog):
         session.write_text('proposal.json', '{}')
 
     assert isinstance(raised.value.__cause__, PermissionError)  # not wrapped a second time
-    assert not (proposals_folder(disk) / '.proposal.json.tmp').exists()
+    assert list(proposals_folder(disk).glob('*.tmp')) == []
     assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
         'No access to /Proposals/proposal.json on SFTP (stat): Permission denied']
+
+
+def test_read_text_wraps_permission_and_connection_errors_but_preserves_missing(disk):
+    session = broken_session(disk)
+    session.client.open = lambda _p, _m: (_ for _ in ()).throw(PermissionError('denied'))
+    with pytest.raises(StorageAccessError):
+        session.read_text('proposal.json')
+
+    session = broken_session(disk)
+    session.client.open = lambda _p, _m: (_ for _ in ()).throw(OSError('lost'))
+    with pytest.raises(StorageConnectionError):
+        session.read_text('proposal.json')
+
+    session = broken_session(disk)
+    with pytest.raises(FileNotFoundError):
+        session.read_text('does-not-exist.json')
+
+
+def test_make_dir_make_dirs_and_remove_file_wrap_storage_errors(disk):
+    session = broken_session(disk)
+    session.client.mkdir = lambda _p: (_ for _ in ()).throw(PermissionError('no mkdir'))
+    with pytest.raises(StorageAccessError):
+        session.make_dir('new-dir')
+    with pytest.raises(StorageAccessError):
+        session.make_dirs('a/b')
+
+    (proposals_folder(disk) / 'old.json').write_text('{}', encoding='utf-8')
+    session = broken_session(disk)
+    session.client.remove = lambda _p: (_ for _ in ()).throw(PermissionError('no remove'))
+    with pytest.raises(StorageAccessError):
+        session.remove_file('old.json')
+
+
+def test_connect_attempts_zero_still_tries_once(monkeypatch):
+    storage = SftpStorage(SftpSettings(host='sftp.example', user='u', connect_attempts=0, retry_delay=0))
+    attempts = []
+
+    class FakeTransport:
+        def __init__(self, _addr):
+            attempts.append(1)
+
+        def connect(self, **_kw):
+            raise OSError('unreachable')
+
+        def close(self):
+            pass
+
+    class FakeParamiko:
+        Transport = FakeTransport
+        AuthenticationException = type('AuthenticationException', (Exception,), {})
+
+    monkeypatch.setitem(__import__('sys').modules, 'paramiko', FakeParamiko)
+    with pytest.raises(StorageConnectionError):
+        with storage.session():
+            pass
+    assert len(attempts) == 1
