@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useProposalStore } from "../stores/proposalStore";
-import iconUpload from "../assets/home/icon-upload.svg";
 import iconError from "../assets/home/icon-error.svg";
 import iconSuccess from "../assets/home/icon-success.svg";
 import ApproveProposalDialog from "../components/ApproveProposalDialog";
+import DeleteProposalDialog from "../components/DeleteProposalDialog";
+import UploadExcelDialog from "../components/UploadExcelDialog";
 import TruckLoader from "../components/TruckLoader";
 import { useTranslation } from "../i18n";
 import AiRejectionNotice from "../components/AiRejectionNotice";
 import { POLL_INTERVAL_MS } from "../services/proposalOverviewService";
-import { isExcelFile } from "../services/proposalService";
 import type { StepStatus } from "../types/proposal";
 
 // One line of the REVIEW card; a failed step is red so it stands out (story IT2627T06-63)
@@ -162,14 +162,10 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const downloadProposal = useProposalStore((state) => state.downloadProposal);
   const uploadProposal = useProposalStore((state) => state.uploadProposal);
   const deleteProposal = useProposalStore((state) => state.deleteProposal);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const approveMenuRef = useRef<HTMLDivElement>(null);
   const [isApproveMenuOpen, setIsApproveMenuOpen] = useState(false);
   const [showUploadDialog, setShowUploadDialog] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [fileError, setFileError] = useState<string | null>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
   const approveDialog = useApproveDialog(
     company,
@@ -262,19 +258,17 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
       onDelete();
       return;
     }
-    setDeleteConfirmText("");
     setShowDeleteDialog(true);
   }
 
-  async function handleConfirmDelete() {
+  async function handleConfirmDelete(typedName: string) {
     if (!proposal || !company) return;
     setIsDeleting(true);
     const versionStr = `v${proposal.versie}`;
-    const success = await deleteProposal(company, versionStr, deleteConfirmText);
+    const success = await deleteProposal(company, versionStr, typedName);
     setIsDeleting(false);
     if (success) {
       setShowDeleteDialog(false);
-      setDeleteConfirmText("");
       void navigate("/", {
         state: {
           deleteSuccessMessage: t("approvalMessages.deleteSuccess", { company, version: versionStr }),
@@ -285,39 +279,12 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
     }
   }
 
-  function closeUploadDialog() {
-    setShowUploadDialog(false);
-    setSelectedFile(null);
-    setFileError(null);
-  }
-
-  // Only .xlsx files can be selected; anything else is refused before it is sent.
-  function chooseFile(file: File | null) {
-    if (file && !isExcelFile(file)) {
-      setSelectedFile(null);
-      setFileError(t("errors.excelOnly"));
-      return;
-    }
-    setFileError(null);
-    setSelectedFile(file);
-  }
-
-  function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    chooseFile(e.target.files?.[0] ?? null);
-    e.target.value = "";
-  }
-
-  function handleDrop(e: DragEvent<HTMLDivElement>) {
-    e.preventDefault();
-    chooseFile(e.dataTransfer.files[0] ?? null);
-  }
-
-  async function handleUpload() {
-    if (!selectedFile || !proposal || !company) return;
+  async function handleUpload(file: File) {
+    if (!proposal || !company) return;
     setUploadSucceeded(false);
-    const succeeded = await uploadProposal(company, `v${proposal.versie}`, selectedFile);
+    const succeeded = await uploadProposal(company, `v${proposal.versie}`, file);
     setUploadSucceeded(succeeded);
-    closeUploadDialog();
+    setShowUploadDialog(false);
   }
 
   if (loading) {
@@ -632,115 +599,15 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
         />
       )}
       {showUploadDialog && (
-        <div className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
-          <dialog
-            open
-            aria-labelledby="upload-dialog-title"
-            className="dialog-panel-enter static flex flex-col gap-4 w-140 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-surface"
-          >
-            <h2 id="upload-dialog-title" className="m-0 font-title text-xl font-bold">
-              {t("proposalPage.uploadDialogTitle")}
-            </h2>
-
-            <div
-              className="flex flex-col items-center gap-2 px-5 py-4.5 border border-dashed border-mid-grey rounded-[10px] bg-background"
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={handleDrop}
-            >
-              <img src={iconUpload} alt="" width={26} height={26} />
-              <span className="text-[13px] font-semibold">{t("proposalPage.uploadDialogDrop")}</span>
-              <button type="button" className="btn" onClick={() => fileInputRef.current?.click()}>
-                {t("proposalPage.uploadDialogChooseFile")}
-              </button>
-              {fileError ? (
-                <span role="alert" className="text-xs font-semibold text-red">
-                  {fileError}
-                </span>
-              ) : (
-                <span className="text-xs text-grey">
-                  {selectedFile ? selectedFile.name : t("proposalPage.uploadDialogExcelOnly")}
-                </span>
-              )}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".xlsx"
-                className="hidden"
-                onChange={handleFileChange}
-              />
-            </div>
-
-            <div className="flex justify-end gap-2.5">
-              <button type="button" className="btn" onClick={closeUploadDialog}>
-                {t("common.cancel")}
-              </button>
-              <button
-                type="button"
-                className="btn btn--primary"
-                onClick={() => void handleUpload()}
-                disabled={!selectedFile}
-              >
-                {t("common.upload")}
-              </button>
-            </div>
-          </dialog>
-        </div>
+        <UploadExcelDialog onCancel={() => setShowUploadDialog(false)} onUpload={(file) => void handleUpload(file)} />
       )}
-
       {showDeleteDialog && (
-        <div className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
-          <dialog
-            open
-            aria-labelledby="delete-dialog-title"
-            className="dialog-panel-enter static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-[#fef2f2] border border-red/30 shadow-lg"
-          >
-            <h2 id="delete-dialog-title" className="m-0 font-title text-xl font-bold text-red">
-              {t("proposalPage.deleteDialogTitle")}
-            </h2>
-
-            <p className="m-0 text-sm text-grey">
-              {t("proposalPage.deleteDialogBody")}
-            </p>
-
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="delete-check-input" className="text-xs font-semibold text-anthracite">
-                {t("proposalPage.deleteDialogPrompt")} <strong>{company || proposal.klant}</strong> {t("proposalPage.deleteDialogConfirmSuffix")}
-              </label>
-              <input
-                id="delete-check-input"
-                type="text"
-                value={deleteConfirmText}
-                onChange={(e) => setDeleteConfirmText(e.target.value)}
-                placeholder={company || proposal.klant}
-                className="px-3.5 py-2.5 border border-line-grey rounded-small text-sm outline-none focus:border-anthracite"
-                disabled={isDeleting}
-                autoFocus
-              />
-            </div>
-
-            <div className="flex justify-end gap-2.5">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setShowDeleteDialog(false);
-                  setDeleteConfirmText("");
-                }}
-                disabled={isDeleting}
-              >
-                {t("common.cancel")}
-              </button>
-              <button
-                type="button"
-                className="btn btn--danger"
-                onClick={() => void handleConfirmDelete()}
-                disabled={isDeleting || !deleteConfirmText}
-              >
-                {isDeleting ? t("proposalPage.deleteDialogDeleting") : t("proposalPage.deleteDialogProceed")}
-              </button>
-            </div>
-          </dialog>
-        </div>
+        <DeleteProposalDialog
+          confirmName={company || proposal.klant}
+          isDeleting={isDeleting}
+          onCancel={() => setShowDeleteDialog(false)}
+          onConfirm={(typedName) => void handleConfirmDelete(typedName)}
+        />
       )}
     </main >
   );
