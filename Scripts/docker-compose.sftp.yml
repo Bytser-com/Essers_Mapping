@@ -26,6 +26,11 @@
 # ------------------------------------------------------------------------------
 # - Shared SFTP:  http://localhost:8081
 # - Runtime SFTP: http://localhost:8082
+# - Keycloak:     http://localhost:8090 (admin / devpassword)
+#     Auto-imports realm `essers-mapping` from Scripts/keycloak/essers-mapping-realm.json
+#     Pre-seeded dev users (password: devpassword):
+#       - jan.janssens (role: analyst -> full access)
+#       - bezoeker     (role: viewer  -> 403 access denied)
 #
 # ------------------------------------------------------------------------------
 # Environment Variables for application services:
@@ -100,6 +105,23 @@ services:
       - runtime-sftp-data:/srv/sftpgo/data
     restart: unless-stopped
 
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.1
+    container_name: essers-keycloak
+    command:
+      - start-dev
+      - --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-devpassword}
+    ports:
+      - "${KEYCLOAK_PORT:-8090}:8080"
+    volumes:
+      - ./keycloak/essers-mapping-realm.json:/opt/keycloak/data/import/essers-mapping-realm.json:ro
+      - keycloak-data:/opt/keycloak/data
+    restart: unless-stopped
+
 volumes:
   shared-sftp-data:
   runtime-sftp-data:
+  keycloak-data:

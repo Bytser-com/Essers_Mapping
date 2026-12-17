@@ -1,5 +1,6 @@
 package be.pxl.services.runtime.storage;
 
+import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.attribute.FileTime;
@@ -9,13 +10,16 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.common.SftpConstants;
 import org.apache.sshd.sftp.common.SftpException;
+import org.springframework.integration.file.remote.session.Session;
 
 import be.pxl.services.runtime.domain.ClaimedInterface;
 
@@ -36,7 +40,10 @@ final class SftpInterfacePathSupport {
     static final String CONVERTED_TEMP_SUFFIX = ".converted.tmp";
     static final String ERROR_NOTE_SUFFIX = ".error.txt";
     private static final String XML_EXTENSION = ".xml";
+    private static final String TEMP_UPLOAD_SUFFIX = ".tmp";
+    private static final String PARTIAL_UPLOAD_SUFFIX = ".part";
     private static final long MIN_CLAIM_EPOCH_MILLIS = 1_000_000_000_000L; // 2001-09-09 UTC (13 digits)
+    private static final Pattern UNSAFE_LINE_CHARS = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
 
     private SftpInterfacePathSupport() {
     }
@@ -96,13 +103,22 @@ final class SftpInterfacePathSupport {
     }
 
     /**
-     * Name in processed/ that only depends on the upload: {@code "interface.xml"} uploaded at 16:07:03
-     * becomes {@code "interface_2026-12-10_16-07-03_3f9a2c.xml"}, with the first 6 hex characters of the
-     * SHA-256 of the content. Processing the same upload again gives the same name, so it can be recognised
-     * as already delivered; another upload with the same name gets another time or hash.
+     * Name in processed/ that only depends on the upload and always uses the {@code .xml} output
+     * extension (the Runtime always converts incoming customer interfaces to H. Essers XML):
+     * {@code "interface.xml"} or {@code "interface.edi"} uploaded at 16:07:03 becomes
+     * {@code "interface_2026-12-10_16-07-03_3f9a2c.xml"}, with the first 6 hex characters of the
+     * SHA-256 of the converted XML content.
      */
     static String deliveryName(String filename, Instant uploadedAt, byte[] content) {
-        return withSuffix(filename, "_" + LOCAL_TIME.format(uploadedAt) + "_" + shortHash(content));
+        return stripExtension(filename)
+                + "_" + LOCAL_TIME.format(uploadedAt)
+                + "_" + shortHash(content)
+                + XML_EXTENSION;
+    }
+
+    static String stripExtension(String filename) {
+        int dotIndex = filename.lastIndexOf('.');
+        return dotIndex > 0 ? filename.substring(0, dotIndex) : filename;
     }
 
     static String shortHash(byte[] content) {
@@ -123,26 +139,13 @@ final class SftpInterfacePathSupport {
     }
 
     static String extractOriginalFilename(String claimedFilename) {
-        String body = stripProcessingSuffix(claimedFilename);
+        String body = stripSuffix(claimedFilename, PROCESSING_SUFFIX);
         int tokenDot = body.lastIndexOf('.');
-        int prevDot = tokenDot > 0 ? body.lastIndexOf('.', tokenDot - 1) : -1;
-        if (prevDot > 0) {
-            // Current format: <filename>.<epochMs>.<token>.processing
-            if (parsePlausibleEpochMillis(body.substring(prevDot + 1, tokenDot)).isPresent()) {
-                return body.substring(0, prevDot);
-            }
-            // Legacy format (rolling-upgrade compatibility): <filename>.<epochMs>.<instanceId>.<token>.processing
-            int timestampDot = body.lastIndexOf('.', prevDot - 1);
-            if (timestampDot > 0 && parsePlausibleEpochMillis(body.substring(timestampDot + 1, prevDot)).isPresent()) {
-                return body.substring(0, timestampDot);
-            }
-            return body.substring(0, prevDot);
+        int epochDot = tokenDot > 0 ? body.lastIndexOf('.', tokenDot - 1) : -1;
+        if (epochDot > 0) {
+            return body.substring(0, epochDot);
         }
         return body;
-    }
-
-    static Optional<Instant> extractClaimTimestamp(SftpClient.DirEntry entry) {
-        return extractEmbeddedTimestamp(entry, PROCESSING_SUFFIX);
     }
 
     static Optional<Instant> extractEmbeddedTimestamp(SftpClient.DirEntry entry, String suffix) {
@@ -151,20 +154,11 @@ final class SftpInterfacePathSupport {
         }
         String body = stripSuffix(entry.getFilename(), suffix);
         int tokenDot = body.lastIndexOf('.');
-        int prevDot = tokenDot > 0 ? body.lastIndexOf('.', tokenDot - 1) : -1;
-        if (prevDot > 0) {
-            // Current format: <filename>.<epochMs>.<token><suffix>
-            Optional<Long> currentEpochMs = parsePlausibleEpochMillis(body.substring(prevDot + 1, tokenDot));
-            if (currentEpochMs.isPresent()) {
-                return Optional.of(Instant.ofEpochMilli(currentEpochMs.get()));
-            }
-            // Legacy format (rolling-upgrade compatibility): <filename>.<epochMs>.<instanceId>.<token><suffix>
-            int timestampDot = body.lastIndexOf('.', prevDot - 1);
-            if (timestampDot > 0) {
-                Optional<Long> legacyEpochMs = parsePlausibleEpochMillis(body.substring(timestampDot + 1, prevDot));
-                if (legacyEpochMs.isPresent()) {
-                    return Optional.of(Instant.ofEpochMilli(legacyEpochMs.get()));
-                }
+        int epochDot = tokenDot > 0 ? body.lastIndexOf('.', tokenDot - 1) : -1;
+        if (epochDot > 0) {
+            Optional<Long> epochMs = parsePlausibleEpochMillis(body.substring(epochDot + 1, tokenDot));
+            if (epochMs.isPresent()) {
+                return Optional.of(Instant.ofEpochMilli(epochMs.get()));
             }
         }
         return extractModifyTime(entry);
@@ -182,15 +176,49 @@ final class SftpInterfacePathSupport {
                 + "reason=" + safeReason + "\n";
     }
 
-    static boolean isEligibleXmlFile(SftpClient.DirEntry entry, Instant cutoff) {
+    /**
+     * Any safe regular file in {@code incoming/} is eligible once older than {@code cutoff}, except
+     * temporary/staging files ({@code .tmp}, {@code .part}, {@code .processing}, {@code .converted.tmp}).
+     * When {@code allowedExtensions} is empty, all extensions (including extensionless files) are accepted
+     * and actual file-type detection happens on magic bytes when the payload is read; when configured,
+     * only filenames matching one of the configured extensions are accepted.
+     */
+    static boolean isEligibleIncomingFile(
+            SftpClient.DirEntry entry,
+            Instant cutoff,
+            List<String> allowedExtensions
+    ) {
         if (!isRegularFile(entry)) {
             return false;
         }
         String filename = entry.getFilename();
-        if (!isSafeSegment(filename) || !filename.toLowerCase(Locale.ROOT).endsWith(XML_EXTENSION)) {
+        if (!isSafeSegment(filename)
+                || isStagingOrTempFilename(filename)
+                || !matchesAllowedExtensions(filename, allowedExtensions)) {
             return false;
         }
         return extractModifyTime(entry).map(modified -> !modified.isAfter(cutoff)).orElse(false);
+    }
+
+    private static boolean isStagingOrTempFilename(String filename) {
+        String lower = filename.toLowerCase(Locale.ROOT);
+        return lower.endsWith(TEMP_UPLOAD_SUFFIX)
+                || lower.endsWith(PARTIAL_UPLOAD_SUFFIX)
+                || lower.endsWith(PROCESSING_SUFFIX)
+                || lower.endsWith(CONVERTED_TEMP_SUFFIX);
+    }
+
+    private static boolean matchesAllowedExtensions(String filename, List<String> allowedExtensions) {
+        if (allowedExtensions == null || allowedExtensions.isEmpty()) {
+            return true;
+        }
+        String lower = filename.toLowerCase(Locale.ROOT);
+        for (String extension : allowedExtensions) {
+            if (lower.endsWith(extension) && lower.length() > extension.length()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean isStaleProcessingFile(SftpClient.DirEntry entry, Instant staleCutoff) {
@@ -212,13 +240,26 @@ final class SftpInterfacePathSupport {
         return extractEmbeddedTimestamp(entry, suffix).map(timestamp -> !timestamp.isAfter(staleCutoff)).orElse(false);
     }
 
+    static SftpClient.DirEntry[] listDirectoryEntries(Session<SftpClient.DirEntry> session, String dirPath)
+            throws IOException {
+        try {
+            SftpClient.DirEntry[] entries = session.list(dirPath);
+            return entries != null ? entries : new SftpClient.DirEntry[0];
+        } catch (IOException ex) {
+            if (isMissingFileError(ex)) {
+                return new SftpClient.DirEntry[0];
+            }
+            throw ex;
+        }
+    }
+
     static boolean isSafeSegment(String segment) {
         if (segment == null || segment.isBlank() || segment.startsWith(".") || !segment.equals(segment.trim())) {
             return false;
         }
         for (int i = 0; i < segment.length(); i++) {
             char ch = segment.charAt(i);
-            if (ch == '/' || ch == '\\' || ch < 0x20 || ch == 0x7F) {
+            if (ch == '/' || ch == '\\' || Character.isISOControl(ch)) {
                 return false;
             }
         }
@@ -278,20 +319,7 @@ final class SftpInterfacePathSupport {
         if (raw == null) {
             return "";
         }
-        StringBuilder sb = new StringBuilder(raw.length());
-        for (int i = 0; i < raw.length(); i++) {
-            char ch = raw.charAt(i);
-            if (ch == '\r' || ch == '\n' || ch == '\t') {
-                sb.append(' ');
-            } else if (ch >= 0x20 && ch != 0x7F) {
-                sb.append(ch);
-            }
-        }
-        return sb.toString().trim();
-    }
-
-    private static String stripProcessingSuffix(String claimedFilename) {
-        return stripSuffix(claimedFilename, PROCESSING_SUFFIX);
+        return UNSAFE_LINE_CHARS.matcher(raw).replaceAll(" ").trim();
     }
 
     private static String stripSuffix(String filename, String suffix) {

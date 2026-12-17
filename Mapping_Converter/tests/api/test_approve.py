@@ -91,8 +91,8 @@ def test_approval_description_ends_up_in_the_mapping_package(client, proposals_r
     assert package['meta']['description'] == 'Eerste versie voor Nouryon'
 
 
-def test_converted_version_becomes_the_active_version(client, proposals_root, tmp_path, monkeypatch):
-    """TC-187-01: after a passed AI review the new version is the active version of the customer."""
+def test_converted_version_is_not_auto_activated(client, proposals_root, tmp_path, monkeypatch):
+    """Approving a proposal stores the package without auto-activating it in active.json."""
     monkeypatch.setattr('scripts.pipeline.run_review', lambda contents: {
         'decision': 'ACCEPTED',
         'summary': 'All mappings look consistent',
@@ -103,8 +103,29 @@ def test_converted_version_becomes_the_active_version(client, proposals_root, tm
     response = client.post(URL, json={'description': 'Eerste versie voor Nouryon'})
 
     assert response.status_code == 200
-    active = json.loads((tmp_path / 'packages' / 'nouryon' / 'active.json').read_text(encoding='utf-8'))
-    assert active['inbound']['version'] == 'v1'
+    assert (tmp_path / 'packages' / 'nouryon' / 'v1' / 'inbound' / 'MPackage.json').exists()
+    assert not (tmp_path / 'packages' / 'nouryon' / 'active.json').exists()
+
+
+def test_converted_version_preserves_existing_active_version(client, proposals_root, tmp_path, monkeypatch):
+    """Approving a new version must not overwrite an already-active version in active.json."""
+    monkeypatch.setattr('scripts.pipeline.run_review', lambda contents: {
+        'decision': 'ACCEPTED',
+        'summary': 'All mappings look consistent',
+        'findings': [],
+    })
+    existing_active = tmp_path / 'packages' / 'nouryon' / 'active.json'
+    existing_active.parent.mkdir(parents=True, exist_ok=True)
+    existing_active.write_text(json.dumps({
+        'inbound': {'version': 'v0', 'updated_at': '2026-01-01T00:00:00Z', 'updated_by': 'analist_a'},
+    }), encoding='utf-8')
+    write_metadata(proposals_root)
+
+    response = client.post(URL, json={'description': 'Tweede versie voor Nouryon'})
+
+    assert response.status_code == 200
+    active = json.loads(existing_active.read_text(encoding='utf-8'))
+    assert active['inbound']['version'] == 'v0'
 
 
 def test_approve_rejected_returns_422(client, proposals_root, monkeypatch):
@@ -291,9 +312,10 @@ def test_trigger_ai_review_accepted_converts_and_saves_package(proposals_root, t
     pkg_file = packages_root / 'nouryon' / 'v1' / 'inbound' / 'MPackage.json'
     assert pkg_file.exists()
     pkg_data = json.loads(pkg_file.read_text(encoding='utf-8'))
+    assert pkg_data['schema_version'] == '3.0'
     assert len(pkg_data['mappings']) == 1
     assert pkg_data['mappings'][0]['target_path'] == '/DEST/HEADER/DOC_NUM'
-    assert pkg_data['mappings'][0]['source_path'] == '/SRC/HEADER/NUMBER'
+    assert pkg_data['mappings'][0]['expression'] == {'type': 'field', 'path': '/SRC/HEADER/NUMBER'}
 
     # Verify proposal files are removed from proposals storage after conversion
     assert not excel_file.exists()
@@ -392,10 +414,10 @@ def test_trigger_ai_review_rejected_does_not_convert_or_save_package(proposals_r
     assert excel_file.exists()
     assert meta_file.exists()
 
-    # Verify metadata marked RETURNED and FAILED
+    # Verify metadata marked RETURNED; AI review succeeded (found mistakes), so ai_status is None
     updated_meta = json.loads(meta_file.read_text(encoding='utf-8'))
     assert updated_meta['status'] == 'RETURNED'
-    assert updated_meta['ai_status'] == 'FAILED'
+    assert updated_meta['ai_status'] is None
     assert 'package_path' not in updated_meta
 
 
@@ -625,7 +647,7 @@ def make_returned_proposal(root):
     meta_file = folder / 'proposal.json'
     meta_file.write_text(json.dumps({
         'customer': 'nouryon', 'version': 'v1', 'proposal_type': 'inbound',
-        'status': 'RETURNED', 'filename': 'proposal.xlsx', 'ai_status': 'FAILED',
+        'status': 'RETURNED', 'filename': 'proposal.xlsx', 'ai_status': None,
         'ai_review': AI_FINDINGS, 'review_status': 'FAILED', 'conversion_status': 'NOT_RUN',
     }), encoding='utf-8')
     return meta_file
@@ -714,7 +736,7 @@ def test_override_twice_returns_409(client, proposals_root, no_review, monkeypat
 
 
 def test_failed_conversion_on_override_returns_502(client, proposals_root, no_review, monkeypatch):
-    """A technical error is never skipped by an override."""
+    """A technical error is never skipped by an override; status stays RETURNED so retry still requires override."""
     meta_file = make_returned_proposal(proposals_root)
 
     def broken(*args, **kwargs):
@@ -725,12 +747,60 @@ def test_failed_conversion_on_override_returns_502(client, proposals_root, no_re
     response = client.post(URL, json={'description': 'Ok', 'override': True})
 
     assert response.status_code == 502
-    assert 'omzetting naar een mapping package is mislukt' in response.json()['detail']
+    detail = response.json()['detail']
+    assert 'AI-controle is overschreven' in detail
+    assert 'omzetting naar een mapping package is mislukt' in detail
+    assert 'geslaagd' not in detail
     meta = json.loads(meta_file.read_text(encoding='utf-8'))
-    assert meta['status'] == 'IN_REVIEW'
+    assert meta['status'] == 'RETURNED'
+    assert meta['review_status'] == 'FAILED'
     assert meta['conversion_status'] == 'FAILED'
     assert meta['ai_review'] == AI_FINDINGS  # original findings stay recognisable
     assert meta['ai_review_overridden'] is True  # and so does the manual override
+
+
+def test_retry_after_failed_override_conversion_requires_override_and_logs_warning(
+    client, proposals_root, no_review, monkeypatch, caplog
+):
+    meta_file = make_returned_proposal(proposals_root)
+
+    def broken(*args, **kwargs):
+        raise OSError('Packages storage not reachable')
+
+    monkeypatch.setattr('services.packages.convert_excel_to_package', broken)
+    assert client.post(URL, json={'description': 'Ok', 'override': True}).status_code == 502
+
+    # Normal approval is still rejected because the proposal stayed RETURNED
+    assert client.post(URL, json={'description': 'Ok'}).status_code == 409
+
+    # Retrying with override succeeds, skips AI review, and logs WARNING
+    monkeypatch.setattr(
+        'services.packages.convert_excel_to_package',
+        lambda *args, **kwargs: (None, 'nouryon/v1/inbound/MPackage.json'),
+    )
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger='routers.approve')
+    retry = client.post(URL, json={'description': 'Tweede poging', 'override': True})
+
+    assert retry.status_code == 200
+    assert retry.json()['overridden'] is True
+    assert not meta_file.exists()
+    assert no_review == []
+    assert any(
+        r.name == 'routers.approve' and r.levelno == logging.WARNING and 'override' in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_unexpected_error_on_override_returns_502_and_keeps_returned(client, proposals_root, no_review, monkeypatch):
+    meta_file = make_returned_proposal(proposals_root)
+    monkeypatch.setattr(approve_router, 'trigger_ai_review', lambda *args, **kwargs: None)
+
+    response = client.post(URL, json={'description': 'Ok', 'override': True})
+
+    assert response.status_code == 502
+    assert 'omzetting na overschrijving kon niet worden voltooid' in response.json()['detail']
+    assert meta_file.exists()
 
 
 def test_override_is_logged_as_warning_without_sensitive_content(client, proposals_root, no_review,
@@ -767,3 +837,192 @@ def test_normal_approval_is_logged_as_info_without_warning(client, proposals_roo
         assert part in approved[0].getMessage()
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert all(SECRET_DESCRIPTION not in r.getMessage() for r in caplog.records)
+
+
+def test_invalid_mapping_rule_during_approve_returns_422_with_details(client, proposals_root, monkeypatch):
+    """Story IT2627T06-287: invalid rules in v7 Excel fail with clear 422 message."""
+    from tests.conftest import make_v7_workbook
+
+    content = make_v7_workbook([[
+        'MP-001', None, None, None,
+        '/SHP_OBDLV_SAVE_REPLICA05/IDOC', 'E1BPOBDLVHDR', 'TEMPERATURE',
+        'FIXED', '15.5',  # missing ', F' type code
+    ]])
+
+    folder = proposals_root / 'nouryon' / 'v1' / 'inbound'
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'proposal.xlsx').write_bytes(content)
+    meta_file = folder / 'metadata.json'
+    meta_file.write_text(json.dumps({'customer': 'Nouryon', 'status': 'In review', 'filename': 'proposal.xlsx'}),
+                         encoding='utf-8')
+
+    monkeypatch.setattr('scripts.pipeline.run_review', accepted_review)
+
+    response = client.post(URL, json={'description': 'Test v7 validation'})
+
+    assert response.status_code == 422
+    detail = response.json()['detail']
+    assert 'Row 3 (MP-001)' in detail
+    assert 'FIXED' in detail
+    meta = json.loads(meta_file.read_text(encoding='utf-8'))
+    assert meta['status'] == 'IN_REVIEW'
+    assert meta['ai_status'] is None
+    assert meta['conversion_status'] == 'FAILED'
+    assert 'Row 3 (MP-001)' in meta['conversion_error']
+
+    # Validation errors must not be treated as stuck technical AI failures by /ai-retry
+    retry_response = client.post('/ai-retry')
+    assert retry_response.status_code == 200
+    assert retry_response.json()['retried_count'] == 0
+
+
+# --- Story IT2627T06-155: retry a failed AI run from the proposal overview -----
+
+def make_proposal(root, company='nouryon', version='v1', proposal_type='inbound', **meta):
+    """One proposal folder with proposal.json holding the given status fields."""
+    folder = root / company / version / proposal_type
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'proposal.xlsx').write_bytes(make_proposal_workbook())
+    meta_file = folder / 'proposal.json'
+    meta_file.write_text(json.dumps({
+        'customer': company, 'version': version, 'proposal_type': proposal_type,
+        'filename': 'proposal.xlsx', **meta,
+    }), encoding='utf-8')
+    return meta_file
+
+
+def stuck_keys(root, **filters):
+    found = approve_router.find_stuck_proposals(LocalStorage(root), **filters)
+    return [(loc.customer, loc.version, loc.proposal_type) for loc in found]
+
+
+@pytest.fixture
+def no_trigger(monkeypatch):
+    calls = []
+    monkeypatch.setattr(approve_router, 'trigger_ai_review', lambda storage, comp, ver, pt: calls.append((comp, ver, pt)))
+    return calls
+
+
+@pytest.mark.parametrize(('status', 'ai_status'), [
+    ('AI_CHECKING_REVIEW', 'RUNNING'),
+    ('AI_CHECKING_REVIEW', 'FAILED'),
+    ('AI_CHECKING_REVIEW', None),
+    ('RETURNED', 'FAILED'),
+    ('IN_REVIEW', 'FAILED'),
+])
+def test_tc_155_find_stuck_proposals_finds_failed_ai_runs(proposals_root, status, ai_status):
+    make_proposal(proposals_root, status=status, ai_status=ai_status)
+
+    assert stuck_keys(proposals_root) == [('nouryon', 'v1', 'inbound')]
+
+
+@pytest.mark.parametrize(('status', 'ai_status'), [
+    ('RETURNED', None),
+    ('RETURNED', 'RUNNING'),
+    ('IN_REVIEW', None),
+    ('IN_REVIEW', 'RUNNING'),
+    ('READY_FOR_REVIEW', None),
+    ('READY_FOR_REVIEW', 'FAILED'),
+    ('AI_GENERATING', 'FAILED'),
+    ('AI_GENERATING', 'RUNNING'),
+])
+def test_tc_155_find_stuck_proposals_ignores_other_statuses(proposals_root, status, ai_status):
+    make_proposal(proposals_root, status=status, ai_status=ai_status)
+
+    assert stuck_keys(proposals_root) == []
+
+
+def test_tc_155_returned_without_ai_status_is_not_found_next_to_a_failed_one(proposals_root):
+    # Content rejection without ai_status FAILED stays out; the technical failure is found
+    make_proposal(proposals_root, version='v1', status='RETURNED')
+    make_proposal(proposals_root, version='v2', status='RETURNED', ai_status='FAILED')
+
+    assert stuck_keys(proposals_root) == [('nouryon', 'v2', 'inbound')]
+
+
+def test_tc_155_find_stuck_proposals_filters_case_insensitively(proposals_root):
+    for company, version, proposal_type in [
+        ('nouryon', 'v1', 'inbound'), ('nouryon', 'v2', 'inbound'),
+        ('nouryon', 'v1', 'outbound'), ('brunos', 'v1', 'inbound'),
+    ]:
+        make_proposal(proposals_root, company, version, proposal_type, status='IN_REVIEW', ai_status='FAILED')
+
+    assert stuck_keys(proposals_root, company=' Nouryon ', version='V1', proposal_type='INBOUND') == [
+        ('nouryon', 'v1', 'inbound')]
+    assert sorted(stuck_keys(proposals_root, company='NOURYON')) == [
+        ('nouryon', 'v1', 'inbound'), ('nouryon', 'v1', 'outbound'), ('nouryon', 'v2', 'inbound')]
+    assert sorted(stuck_keys(proposals_root, proposal_type='Inbound')) == [
+        ('brunos', 'v1', 'inbound'), ('nouryon', 'v1', 'inbound'), ('nouryon', 'v2', 'inbound')]
+
+
+@pytest.mark.parametrize('status', ['RETURNED', 'IN_REVIEW'])
+def test_tc_155_ai_retry_writes_ai_checking_review_and_running(client, proposals_root, no_trigger, status):
+    meta_file = make_proposal(proposals_root, status=status, ai_status='FAILED',
+                              ai_review_error='Gemini 503', review_status='FAILED', conversion_status='NOT_RUN')
+
+    response = client.post('/ai-retry?company=nouryon&version=v1&proposalType=inbound')
+
+    assert response.status_code == 200
+    assert response.json() == {
+        'status': 'ok',
+        'retried_count': 1,
+        'retried_proposals': [{'company': 'nouryon', 'version': 'v1', 'proposal_type': 'inbound'}],
+    }
+    meta = json.loads(meta_file.read_text(encoding='utf-8'))
+    assert meta['status'] == 'AI_CHECKING_REVIEW'
+    assert meta['ai_status'] == 'RUNNING'
+    assert meta['review_status'] == 'RUNNING'
+    assert meta['conversion_status'] == 'NOT_RUN'
+    assert 'ai_review_error' not in meta
+    assert no_trigger == [('nouryon', 'v1', 'inbound')]
+
+
+def test_tc_155_ai_retry_only_retries_the_requested_proposal(client, proposals_root, no_trigger):
+    target = make_proposal(proposals_root, 'nouryon', 'v1', 'inbound', status='IN_REVIEW', ai_status='FAILED')
+    others = [
+        make_proposal(proposals_root, 'nouryon', 'v2', 'inbound', status='IN_REVIEW', ai_status='FAILED'),
+        make_proposal(proposals_root, 'nouryon', 'v1', 'outbound', status='RETURNED', ai_status='FAILED'),
+        make_proposal(proposals_root, 'brunos', 'v1', 'inbound', status='IN_REVIEW', ai_status='FAILED'),
+    ]
+
+    response = client.post('/ai-retry?company=Nouryon&version=V1&proposalType=Inbound')
+
+    assert response.json()['retried_count'] == 1
+    assert json.loads(target.read_text(encoding='utf-8'))['status'] == 'AI_CHECKING_REVIEW'
+    for meta_file in others:
+        assert json.loads(meta_file.read_text(encoding='utf-8'))['ai_status'] == 'FAILED'
+    assert no_trigger == [('nouryon', 'v1', 'inbound')]
+
+
+def test_tc_155_ai_retry_with_unknown_filter_retries_nothing(client, proposals_root, no_trigger):
+    meta_file = make_proposal(proposals_root, status='IN_REVIEW', ai_status='FAILED')
+
+    response = client.post('/ai-retry?company=brunos&version=v1&proposalType=inbound')
+
+    assert response.status_code == 200
+    assert response.json()['retried_count'] == 0
+    assert json.loads(meta_file.read_text(encoding='utf-8'))['status'] == 'IN_REVIEW'
+    assert no_trigger == []
+
+
+def test_tc_155_ai_retry_does_not_touch_a_content_rejection_without_ai_status(client, proposals_root, no_trigger):
+    meta_file = make_proposal(proposals_root, status='RETURNED', ai_review=AI_FINDINGS)
+
+    response = client.post('/ai-retry?company=nouryon&version=v1&proposalType=inbound')
+
+    assert response.json()['retried_count'] == 0
+    meta = json.loads(meta_file.read_text(encoding='utf-8'))
+    assert meta['status'] == 'RETURNED'
+    assert 'ai_status' not in meta
+    assert no_trigger == []
+
+
+def test_tc_155_ai_retry_skips_a_review_that_is_already_running(client, proposals_root, no_trigger, monkeypatch):
+    meta_file = make_proposal(proposals_root, status='IN_REVIEW', ai_status='FAILED')
+    monkeypatch.setattr(approve_router, '_active_reviews', {('nouryon', 'v1', 'inbound')})
+
+    response = client.post('/ai-retry?company=nouryon&version=v1&proposalType=inbound')
+
+    assert response.json()['retried_count'] == 0
+    assert json.loads(meta_file.read_text(encoding='utf-8'))['ai_status'] == 'FAILED'
+    assert no_trigger == []

@@ -129,7 +129,7 @@ class SonarGateTests(unittest.TestCase):
                          ('/api/project_analyses/search', {'project': 'project & other', 'ps': 100}))
         self.assertNotIn('fake-token', url)
 
-    def test_unavailable_or_invalid_history_links_to_exact_gate_json(self):
+    def test_unavailable_or_invalid_history_links_to_gui_history(self):
         cases = [{'analyses': []}, {'analyses': [{'key': 'other', 'date': '2026-11-27'}]},
                  {'analyses': [{'key': 'analysis-123', 'date': 'invalid'}]},
                  {'analyses': None}, {}, URLError('offline'),
@@ -139,7 +139,12 @@ class SonarGateTests(unittest.TestCase):
                 options = {'side_effect': response} if isinstance(response, Exception) else {'return_value': response}
                 with patch.object(sonar, 'get_json', **options):
                     url = sonar.analysis_report_url('https://sonarcloud.io', 'fake-token', 'project', 'analysis-123')
-                self.assertEqual(url, 'https://sonarcloud.io/api/qualitygates/project_status?analysisId=analysis-123')
+                self.assertEqual(url, 'https://sonarcloud.io/project/activity?id=project')
+
+    def test_issue_link_encodes_the_project_without_exposing_credentials(self):
+        url = sonar.issues_report_url('https://sonar-essers.shystack.com', 'project & other')
+        self.assertEqual(urlsplit(url).path, '/project/issues')
+        self.assertEqual(parse_qs(urlsplit(url).query), {'id': ['project & other'], 'inNewCodePeriod': ['true']})
 
     def test_errors_and_warnings_link_to_the_report_and_write_summary_before_failure(self):
         for condition, expected in ((COVERAGE, 1), ({'metricKey': 'new_violations', 'status': 'ERROR'}, 1)):
@@ -156,12 +161,18 @@ class SonarGateTests(unittest.TestCase):
                     self.assertEqual(sonar.main(), expected)
                 result = output.getvalue()
                 annotation = next(line for line in result.splitlines() if line.startswith('::'))
-                self.assertIn('https://sonarcloud.io/project/activity?', annotation)
-                self.assertIn('selected_date=', annotation)
+                if condition['metricKey'] == 'new_violations':
+                    self.assertIn('https://sonarcloud.io/project/issues?', annotation)
+                    self.assertIn('inNewCodePeriod=true', annotation)
+                else:
+                    self.assertIn('https://sonarcloud.io/project/activity?', annotation)
+                    self.assertIn('selected_date=', annotation)
+                self.assertNotIn('/api/', annotation)
                 self.assertNotIn('fake-token', result + summary.read_text())
                 saved = summary.read_text()
                 self.assertTrue(saved.startswith('Existing summary\n'))
-                self.assertIn('[This analysis](https://sonarcloud.io/project/activity?', saved)
+                self.assertIn('[Analysis history](https://sonarcloud.io/project/activity?', saved)
+                self.assertIn('[New-code issues and affected code (latest analysis)]', saved)
                 self.assertIn('/api/qualitygates/project_status?analysisId=analysis-123', saved)
                 self.assertIn('latest analysis', saved)
 
@@ -170,7 +181,9 @@ class SonarGateTests(unittest.TestCase):
                 patch.object(sonar, 'get_json', side_effect=URLError('history unavailable')), \
                 redirect_stdout(io.StringIO()) as output:
             self.assertEqual(sonar.main(), 1)
-            self.assertIn('project_status?analysisId=analysis-123', output.getvalue())
+            self.assertIn('https://sonarcloud.io/project/activity?id=project', output.getvalue())
+            annotation = next(line for line in output.getvalue().splitlines() if line.startswith('::'))
+            self.assertNotIn('/api/', annotation)
 
     def test_authenticated_request_has_a_timeout_and_encodes_parameters(self):
         response = io.BytesIO(b'{"task": {}}')

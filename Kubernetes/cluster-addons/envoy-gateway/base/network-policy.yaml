@@ -1,0 +1,41 @@
+# ==============================================================================
+# ZERO-TRUST INGRESS NETWORKPOLICY FOR ENVOY PROXY DATA PLANE
+# - Allows external LAN / MetalLB & Cloudflare Tunnel traffic to Envoy proxy
+#   non-root listener targetPorts (10080 HTTP, 10443 HTTPS).
+# - Restricts Prometheus metrics scraping (19001) strictly to Prometheus pods
+#   in the `monitoring` namespace.
+# - Leaves control-plane pods and egress unrestricted so xDS, Kubernetes API,
+#   and upstream backend routing operate normally.
+# ==============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-envoy-proxy-ingress
+  namespace: envoy-gateway-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: proxy
+      app.kubernetes.io/managed-by: envoy-gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    # 1. Edge HTTP (10080), HTTPS (10443), and Envoy readiness/liveness probe (19003)
+    - ports:
+        - protocol: TCP
+          port: 10080
+        - protocol: TCP
+          port: 10443
+        - protocol: TCP
+          port: 19003
+    # 2. Prometheus metrics scrape (19001) exclusively from monitoring/prometheus
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 19001

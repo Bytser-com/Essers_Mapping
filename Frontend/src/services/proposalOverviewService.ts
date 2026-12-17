@@ -129,7 +129,7 @@ export function toProposal(item: CompanyProposalOverview | Proposal): Proposal {
     }
   }
   const ov = item as CompanyProposalOverview
-  const versionNum = parseInt(String(ov.latestVersion ?? '').replace(/^v/i, ''), 10) || 1
+  const versionNum = Number.parseInt(String(ov.latestVersion ?? '').replace(/^v/i, ''), 10) || 1
   const status: ProposalStatus = normalizeStatus(ov.status)
   const aiStatus: AiStatus | null = (ov.aiStatus as AiStatus) || null
 
@@ -146,10 +146,11 @@ export function toProposal(item: CompanyProposalOverview | Proposal): Proposal {
 }
 
 // Version_Control API endpoint (proxied in Kubernetes by NGINX and in dev by Vite).
+import { authFetch } from './authFetch'
 export const VERSION_CONTROL_API = '/api/version-control'
 
 export async function fetchProposals(signal?: AbortSignal): Promise<ProposalList> {
-  const response = await fetch(`${VERSION_CONTROL_API}/proposals`, { signal: signal ?? null })
+  const response = await authFetch(`${VERSION_CONTROL_API}/proposals`, { signal: signal ?? null })
   if (!response.ok) {
     throw new Error(`Loading proposals failed (HTTP ${response.status})`)
   }
@@ -168,7 +169,7 @@ export async function fetchProposals(signal?: AbortSignal): Promise<ProposalList
 
 export async function fetchProposalFile(company: string, version: string): Promise<ProposalFileDetails> {
   const params = new URLSearchParams({ company, version })
-  const response = await fetch(`${VERSION_CONTROL_API}/proposals/file?${params.toString()}`)
+  const response = await authFetch(`${VERSION_CONTROL_API}/proposals/file?${params.toString()}`)
   if (!response.ok) {
     throw new Error(`Loading proposal file failed (HTTP ${response.status})`)
   }
@@ -190,4 +191,15 @@ export function formatUploadedAt(isoDate: string, timeZone?: string): string {
   }).formatToParts(date)
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? ''
   return `${part('day')}/${part('month')}/${part('year')} ${part('hour')}:${part('minute')}`
+}
+
+// Which service retries a failed AI run (story IT2627T06-155)
+export type RetryTarget = 'proposal' | 'converter'
+
+export function retryTarget(status: ProposalStatus | string, aiStatus: AiStatus | null): RetryTarget | null {
+  if (aiStatus !== 'FAILED') return null
+  const normalized = normalizeStatus(status)
+  if (normalized === 'AI_GENERATING') return 'proposal'
+  if (normalized === 'RETURNED' || normalized === 'IN_REVIEW') return 'converter'
+  return null
 }

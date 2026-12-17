@@ -42,7 +42,9 @@ public enum DataType {
         if (value == null) {
             return "";
         }
-        guardDecimalBounds(value);
+        if (!isWithinDecimalBounds(value)) {
+            throw new XmlConversionException("Numeric value exceeds maximum supported range for formatting");
+        }
         if (this == INTEGER) {
             return value.setScale(0, RoundingMode.HALF_UP).toPlainString();
         }
@@ -53,11 +55,9 @@ public enum DataType {
         return normalized.toPlainString();
     }
 
-    private static void guardDecimalBounds(BigDecimal value) {
+    public static boolean isWithinDecimalBounds(BigDecimal value) {
         long magnitude = (long) value.precision() - value.scale();
-        if (Math.abs((long) value.scale()) > MAX_DECIMAL_MAGNITUDE
-                || Math.abs(magnitude) > MAX_DECIMAL_MAGNITUDE) {
-            throw new XmlConversionException("Numeric value exceeds maximum supported range for formatting");
-        }
+        return Math.abs((long) value.scale()) <= MAX_DECIMAL_MAGNITUDE
+                && Math.abs(magnitude) <= MAX_DECIMAL_MAGNITUDE;
     }
 }

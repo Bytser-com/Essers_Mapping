@@ -21,7 +21,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -401,10 +405,20 @@ class ProposalControllerTest {
                 .andExpect(jsonPath("$.title").value("SFTP Storage Error"));
     }
 
+    private static byte[] minimalXlsxBytes() throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(out)) {
+            zos.putNextEntry(new ZipEntry("xl/workbook.xml"));
+            zos.write("<workbook/>".getBytes());
+            zos.closeEntry();
+        }
+        return out.toByteArray();
+    }
+
     @Test
     @DisplayName("PUT /Proposals/file with multipart file overwrites proposal and returns details with proposalType")
     void overwriteProposalFile_multipart_success() throws Exception {
-        byte[] dummyContent = new byte[]{0x50, 0x4B, 0x03, 0x04, 0x14, 0x00};
+        byte[] dummyContent = minimalXlsxBytes();
         MockMultipartFile multipartFile = new MockMultipartFile(
                 "file",
                 "mappingproposal.xlsx",
@@ -448,7 +462,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("PUT /proposals/file (lowercase) with binary body overwrites proposal")
     void overwriteProposalFile_binary_success() throws Exception {
-        byte[] dummyContent = new byte[]{0x50, 0x4B, 0x03, 0x04, 0x14, 0x00};
+        byte[] dummyContent = minimalXlsxBytes();
 
         ProposalFileDetailsDto details = new ProposalFileDetailsDto(
                 "vanroey",
@@ -482,7 +496,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("PUT /Proposals/file returns 404 when company or version not found")
     void overwriteProposalFile_notFound_returns404() throws Exception {
-        byte[] dummyContent = new byte[]{0x50, 0x4B, 0x03, 0x04, 0x14, 0x00};
+        byte[] dummyContent = minimalXlsxBytes();
         when(proposalStorageService.overwriteProposalFile(eq("NonExisting"), eq("v1"), eq("inbound"), any(byte[].class), eq(null)))
                 .thenThrow(new EntityNotFoundException("Company directory 'NonExisting' does not exist"));
 
@@ -569,7 +583,40 @@ class ProposalControllerTest {
     }
 
     @Test
-    @DisplayName("TC-43-02: PUT /proposals/file multipart with non-.xlsx filename returns 415")
+    @DisplayName("TC-43-02: PUT /proposals/file multipart with valid XLSX bytes and non-.xlsx filename succeeds")
+    void overwriteProposalFile_multipartValidXlsxNonXlsxFilename_succeeds() throws Exception {
+        byte[] xlsxBytes = minimalXlsxBytes();
+        MockMultipartFile file = new MockMultipartFile(
+                "file",
+                "proposal_payload.bin",
+                MediaType.APPLICATION_OCTET_STREAM_VALUE,
+                xlsxBytes
+        );
+        ProposalFileDetailsDto details = new ProposalFileDetailsDto(
+                "vanroey", "v3", "proposal_payload.bin",
+                "/Proposals/vanroey/v3/inbound/proposal_payload.bin",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                xlsxBytes.length, "2026-11-10T12:00:00Z", "John Smith", "Initial proposal",
+                "UEs=", "inbound"
+        );
+        when(proposalStorageService.overwriteProposalFile(eq("vanroey"), eq("v3"), eq("inbound"), any(byte[].class), eq("proposal_payload.bin")))
+                .thenReturn(details);
+
+        mockMvc.perform(MockMvcRequestBuilders.multipart("/proposals/file")
+                        .file(file)
+                        .with(request -> {
+                            request.setMethod("PUT");
+                            return request;
+                        })
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filename").value("proposal_payload.bin"));
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file multipart with non-XLSX ZIP/truncated magic bytes returns 415")
     void overwriteProposalFile_multipartPdfFilename_returns415() throws Exception {
         MockMultipartFile pdfFile = new MockMultipartFile(
                 "file",
@@ -948,7 +995,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("GET /proposals normalizes uppercase proposalType to lowercase")
     void getProposals_normalizesProposalTypeToLowercase() throws Exception {
-        when(proposalStorageService.listProposals(eq("vanroey"), eq("inbound"))).thenReturn(List.of());
+        when(proposalStorageService.listProposals("vanroey", "inbound")).thenReturn(List.of());
 
         mockMvc.perform(get("/proposals")
                         .param("company", "vanroey")

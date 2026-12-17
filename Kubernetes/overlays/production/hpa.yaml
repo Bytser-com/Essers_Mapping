@@ -1,8 +1,8 @@
 # ==============================================================================
-# PRODUCTION HORIZONTAL POD AUTOSCALERS (HPA) WITH +1 HOT SPARE
-# - Preparation Services: 2 minimum + 1 hot spare = 3 baseline replicas (max 4)
-# - Shared SFTPGo:        2 minimum + 1 hot spare = 3 baseline replicas (max 4)
-# - Runtime Services:     2 minimum + 1 hot spare = 3 baseline replicas (max 5)
+# PRODUCTION HORIZONTAL POD AUTOSCALERS (HPA) WITH +1 HOT SPARE (8 GiB WORKER)
+# - Preparation Services: 1 minimum + 1 hot spare = 2 baseline replicas (max 3)
+# - Shared SFTPGo:        1 minimum + 1 hot spare = 2 baseline replicas (max 3)
+# - Runtime SFTPGo:       1 minimum + 1 hot spare = 2 baseline replicas (max 3)
 # ==============================================================================
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -13,9 +13,9 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: frontend
-  # 2 minimum active + 1 hot spare = 3 running pods at all times, scaling up to 4
-  minReplicas: 3
-  maxReplicas: 4
+  # 1 minimum active + 1 hot spare = 2 running pods at all times, scaling up to 3
+  minReplicas: 2
+  maxReplicas: 3
   metrics:
     - type: Resource
       resource:
@@ -33,9 +33,9 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: mapping-converter
-  # 2 minimum active + 1 hot spare = 3 running pods at all times, scaling up to 4
-  minReplicas: 3
-  maxReplicas: 4
+  # 1 minimum active + 1 hot spare = 2 running pods at all times, scaling up to 3
+  minReplicas: 2
+  maxReplicas: 3
   metrics:
     - type: Resource
       resource:
@@ -59,9 +59,9 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: mapping-proposal
-  # 2 minimum active + 1 hot spare = 3 running pods at all times, scaling up to 4
-  minReplicas: 3
-  maxReplicas: 4
+  # 1 minimum active + 1 hot spare = 2 running pods at all times, scaling up to 3
+  minReplicas: 2
+  maxReplicas: 3
   metrics:
     - type: Resource
       resource:
@@ -85,9 +85,9 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: version-control-backend
-  # 2 minimum active + 1 hot spare = 3 running pods at all times, scaling up to 4
-  minReplicas: 3
-  maxReplicas: 4
+  # 1 minimum active + 1 hot spare = 2 running pods at all times, scaling up to 3
+  minReplicas: 2
+  maxReplicas: 3
   metrics:
     - type: Resource
       resource:
@@ -111,9 +111,9 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: sftp-shared
-  # 2 minimum active + 1 hot spare = 3 running pods at all times, scaling up to 4
-  minReplicas: 3
-  maxReplicas: 4
+  # 1 minimum active + 1 hot spare = 2 running pods at all times, scaling up to 3
+  minReplicas: 2
+  maxReplicas: 3
   metrics:
     - type: Resource
       resource:
@@ -133,9 +133,9 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: sftp-runtime
-  # 2 minimum active + 1 hot spare = 3 running pods at all times, scaling up to 5
-  minReplicas: 3
-  maxReplicas: 5
+  # 1 minimum active + 1 hot spare = 2 running pods at all times, scaling up to 3
+  minReplicas: 2
+  maxReplicas: 3
   metrics:
     - type: Resource
       resource:

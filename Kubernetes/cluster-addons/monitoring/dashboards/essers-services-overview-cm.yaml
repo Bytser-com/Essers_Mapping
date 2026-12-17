@@ -417,6 +417,81 @@ data:
               "refId": "A"
             }
           ]
+        },
+        {
+          "collapsed": false,
+          "gridPos": { "h": 1, "w": 24, "x": 0, "y": 44 },
+          "id": 500,
+          "title": "ACTIVE CONTAINER IMAGES & SHA DIGESTS (${cluster} / ${namespace})",
+          "type": "row"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "description": "Live container images and immutable SHA256 digests currently running across pods in the selected environment.",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": { "type": "auto" },
+                "inspect": false
+              }
+            },
+            "overrides": [
+              {
+                "matcher": { "id": "byName", "options": "Pods" },
+                "properties": [{ "id": "custom.width", "value": 80 }]
+              },
+              {
+                "matcher": { "id": "byName", "options": "Service" },
+                "properties": [{ "id": "custom.width", "value": 180 }]
+              },
+              {
+                "matcher": { "id": "byName", "options": "Namespace" },
+                "properties": [{ "id": "custom.width", "value": 210 }]
+              }
+            ]
+          },
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 45 },
+          "id": 501,
+          "options": {
+            "cellHeight": "sm",
+            "footer": { "countRows": false, "fields": "", "reducer": ["sum"], "show": false },
+            "showHeader": true,
+            "sortBy": [{ "desc": false, "displayName": "Service" }]
+          },
+          "targets": [
+            {
+              "datasource": { "type": "prometheus", "uid": "${datasource}" },
+              "expr": "count by (namespace, container, image, image_id) (kube_pod_container_info{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+              "format": "table",
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Active Container Images & Digests",
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": { "Time": true },
+                "indexByName": {
+                  "namespace": 0,
+                  "container": 1,
+                  "image": 2,
+                  "image_id": 3,
+                  "Value": 4
+                },
+                "renameByName": {
+                  "namespace": "Namespace",
+                  "container": "Service",
+                  "image": "Image / Digest",
+                  "image_id": "Resolved Image ID (SHA256)",
+                  "Value": "Pods"
+                }
+              }
+            }
+          ],
+          "type": "table"
         }
       ],
       "refresh": "15s",
@@ -499,5 +574,5 @@ data:
       "timezone": "browser",
       "title": "Essers Mapping End-to-End Zone Telemetry",
       "uid": "essers-services-overview",
-      "version": 3
+      "version": 4
     }

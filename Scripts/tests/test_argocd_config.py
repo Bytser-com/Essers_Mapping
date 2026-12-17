@@ -29,8 +29,9 @@ class ArgoCdConfigTests(unittest.TestCase):
         self.assertIn("essers-mapping-production", project)
         self.assertNotIn('kind: "*"', project)
         self.assertNotIn("kind: Secret", project)
-        for kind in ("Deployment", "Service", "Ingress", "NetworkPolicy", "ScaledObject", "PodDisruptionBudget"):
+        for kind in ("Deployment", "StatefulSet", "Job", "Service", "HTTPRoute", "BackendTrafficPolicy", "NetworkPolicy", "ScaledObject", "PodDisruptionBudget"):
             self.assertIn(f"kind: {kind}", project)
+        self.assertNotIn("kind: Ingress", project)
 
     def test_applications_match_branches_and_auto_sync(self):
         expected = {
@@ -54,7 +55,7 @@ class ArgoCdConfigTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/kubernetes-deploy.yml").read_text(encoding="utf-8")
         for var in (
             "LONGHORN_CHART_VERSION",
-            "INGRESS_NGINX_CHART_VERSION",
+            "ENVOY_GATEWAY_CHART_VERSION",
             "PROMETHEUS_STACK_CHART_VERSION",
             "KEDA_CHART_VERSION",
             "METRICS_SERVER_CHART_VERSION",
@@ -77,6 +78,20 @@ class ArgoCdConfigTests(unittest.TestCase):
                 self.assertIn("http://kube-prometheus-stack-prometheus.monitoring.svc:9090", scaled)
                 self.assertNotIn(".svc.cluster.local", scaled)
 
+    def test_monitoring_operator_netpol_and_skip_addons_wiring(self):
+        netpol = (ROOT / "Kubernetes/cluster-addons/monitoring/network-policies.yaml").read_text(encoding="utf-8")
+        self.assertIn("app: k8s-mon-operator", netpol)
+        self.assertNotIn("app: kube-prometheus-stack-operator", netpol)
+
+        infra = (ROOT / ".github/workflows/infra-pipeline.yml").read_text(encoding="utf-8")
+        self.assertIn("skip_addons:", infra)
+        self.assertIn("inputs.skip_addons", infra)
+
+        deploy = (ROOT / ".github/workflows/kubernetes-deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("steps.addons.outputs.run == 'true'", deploy)
+        self.assertIn(":(top)Kubernetes/cluster-addons", deploy)
+        self.assertNotIn('git diff --name-only "${EVENT_BEFORE}" "${GITHUB_SHA}" | grep -qE', deploy)
+
     def test_service_accounts_use_public_ghcr_pulls(self):
         manifests = [
             "Kubernetes/base/preparation/frontend.yaml",
@@ -90,6 +105,31 @@ class ArgoCdConfigTests(unittest.TestCase):
                 text = (ROOT / rel).read_text(encoding="utf-8")
                 self.assertIn("imagePullSecrets: []", text)
                 self.assertNotIn("name: ghcr-pull-secret", text)
+
+    def test_argocd_applications_ignore_keda_scaledobject_mutations(self):
+        for env in ("testing", "production"):
+            with self.subTest(env=env):
+                app = (ARGOCD_DIR / "applications" / f"{env}.yaml").read_text(encoding="utf-8")
+                self.assertIn("kind: ScaledObject", app)
+                self.assertIn("keda-operator", app)
+
+    def test_argocd_applications_use_hybrid_image_ignore_for_service_cd(self):
+        for env in ("testing", "production"):
+            with self.subTest(env=env):
+                app = (ARGOCD_DIR / "applications" / f"{env}.yaml").read_text(encoding="utf-8")
+                self.assertIn(".spec.template.spec.containers[].image", app)
+        workflow = (ROOT / ".github/workflows/service-cd.yml").read_text(encoding="utf-8")
+        self.assertIn("needs.select.outputs.branch == 'main' && 'production' || 'testing'", workflow)
+        self.assertNotIn("gitops_handoff:", workflow)
+
+    def test_production_overlay_fits_single_8gb_worker(self):
+        kustomization = (ROOT / "Kubernetes/overlays/production/kustomization.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("count: 3", kustomization)
+        hpa = (ROOT / "Kubernetes/overlays/production/hpa.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("minReplicas: 3", hpa)
+        patch = (ROOT / "Kubernetes/overlays/production/patches/resources-patch.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("minAvailable: 2", patch)
+        self.assertIn("maxSurge: 0", patch)
 
 
 if __name__ == "__main__":

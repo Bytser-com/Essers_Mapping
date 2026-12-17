@@ -2,6 +2,18 @@
 
 The **H.Essers Mapping Platform** is a distributed platform designed to automate and streamline customer-specific XML data mappings into standardized H.Essers logistics schemas. It combines an AI-driven proposal generation pipeline with version control tracking, human-in-the-loop review, and automated runtime packaging.
 
+### Live Deployment Versions
+
+Each successful CD rollout in [`.github/workflows/service-cd.yml`](.github/workflows/service-cd.yml) updates its JSON file in the [deployment badges Gist](https://gist.github.com/Bytser-Admin/b9c35258abce643212277adead4c176a) (via [`Scripts/update-deploy-badge.py`](Scripts/update-deploy-badge.py)) so Shields.io renders live deployed commit & SHA256 digests without bot commits in Git.
+
+| Service | Testing | Production |
+| :--- | :--- | :--- |
+| **Frontend** | ![Frontend Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/frontend-testing.json) | ![Frontend Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/frontend-production.json) |
+| **Mapping Proposal** | ![Mapping Proposal Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/mapping-proposal-testing.json) | ![Mapping Proposal Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/mapping-proposal-production.json) |
+| **Mapping Converter** | ![Mapping Converter Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/mapping-converter-testing.json) | ![Mapping Converter Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/mapping-converter-production.json) |
+| **Version Control** | ![Version Control Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/version-control-backend-testing.json) | ![Version Control Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/version-control-backend-production.json) |
+| **Runtime Backend** | ![Runtime Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/runtime-backend-testing.json) | ![Runtime Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/runtime-backend-production.json) |
+
 ---
 
 ## Architecture Overview
@@ -79,18 +91,22 @@ The project uses a unified environment file located in the parent directory (`..
 
 ---
 
-### Step 2: Start Local SFTP Storage Servers
+### Step 2: Start Local SFTP Storage Servers & Keycloak (OIDC)
 
-Launch the multi-tenant SFTPGo containers (`sftp-shared` on port `2222` and `sftp-runtime` on port `2223`):
+Launch the multi-tenant SFTPGo containers (`sftp-shared` on port `2222`, `sftp-runtime` on port `2223`) and **Keycloak** (port `8090`, auto-importing the `essers-mapping` realm from `Scripts/keycloak/essers-mapping-realm.json`):
 
 ```bash
 docker compose -f Scripts/docker-compose.sftp.yml up -d
 ```
 
-* Verify both containers are running:
+* Verify all containers are running:
   ```bash
   docker compose -f Scripts/docker-compose.sftp.yml ps
   ```
+
+* Pre-seeded local Keycloak accounts (password: `devpassword`, see `docs/AUTH_CONTRACT.md`):
+  * **`jan.janssens`** (role: `analyst`) — full access to the application and APIs
+  * **`bezoeker`** (role: `viewer`) — authenticated user without `analyst` role (`403` testing)
 
 * *(Optional)* Seed mapping packages and proposals onto the SFTP server:
   ```bash
@@ -193,10 +209,11 @@ The Vite development server automatically reverse-proxies `/api/proposal/*` to p
 
 | Service | Port | Description | URL / Interface | Default Credentials |
 | :--- | :--- | :--- | :--- | :--- |
-| **Frontend UI** | `5173` | React web application | [http://localhost:5173](http://localhost:5173) | — |
-| **Mapping Proposal API** | `8000` | FastAPI mapping & upload service | [http://localhost:8000/docs](http://localhost:8000/docs) | — |
-| **Mapping Converter API** | `8001` | FastAPI approval, AI review & package converter | [http://localhost:8001/docs](http://localhost:8001/docs) | — |
-| **Version Control API** | `8085` | Spring Boot proposal history | [http://localhost:8085/proposals](http://localhost:8085/proposals) | — |
+| **Frontend UI** | `5173` | React web application (OIDC PKCE protected) | [http://localhost:5173](http://localhost:5173) | `jan.janssens` / `devpassword` |
+| **Keycloak (OIDC / SSO)** | `8090` | Local Identity Provider (`essers-mapping` realm) | [http://localhost:8090](http://localhost:8090) | `admin` / `devpassword` |
+| **Mapping Proposal API** | `8000` | FastAPI mapping & upload service | [http://localhost:8000/docs](http://localhost:8000/docs) | Bearer JWT (`analyst`) |
+| **Mapping Converter API** | `8001` | FastAPI approval, AI review & package converter | [http://localhost:8001/docs](http://localhost:8001/docs) | Bearer JWT (`analyst`) |
+| **Version Control API** | `8085` | Spring Boot proposal history | [http://localhost:8085/proposals](http://localhost:8085/proposals) | Bearer JWT (`analyst`) |
 | **Shared SFTP (SFTP)** | `2222` | SFTPGo shared proposals server | `sftp://localhost:2222/Proposals` | `shareduser` / `devpassword` |
 | **Shared SFTP (WebUI)**| `8081` | Web file browser for `sftp-shared` | [http://localhost:8081](http://localhost:8081) | `shareduser` / `devpassword` |
 | **Runtime SFTP (SFTP)**| `2223` | SFTPGo runtime packages server | `sftp://localhost:2223/Packages` | `runtimeuser` / `devpassword` |

@@ -2,11 +2,13 @@
 // loading, empty list, error + retry, automatic refresh while the AI is busy and after an upload.
 // The backend is replaced by a mock of fetchProposals; the list lives in stores/homeStore.ts.
 // Every test name starts with its Jira test case (TC-57-xx).
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ProposalOverview from '../../components/ProposalOverview'
 import { fetchProposals, type Proposal, type ProposalList } from '../../services/proposalOverviewService'
+import { retryAiReview } from '../../services/proposalService'
+import { retryProposalGeneration } from '../../services/uploadService'
 import { useHomeStore } from '../../stores/homeStore'
 
 // Keep the real helpers (labels, formatting) but replace the API call,
@@ -16,6 +18,10 @@ vi.mock('../../services/proposalOverviewService', async (importOriginal) => ({
   POLL_INTERVAL_MS: 20,
   fetchProposals: vi.fn(),
 }))
+
+// Retry requests of story IT2627T06-155
+vi.mock('../../services/uploadService', () => ({ uploadInterface: vi.fn(), retryProposalGeneration: vi.fn() }))
+vi.mock('../../services/proposalService', () => ({ retryAiReview: vi.fn() }))
 
 // Same value as POLL_INTERVAL_MS in the mock above.
 const FAST = 20
@@ -183,3 +189,107 @@ describe('ProposalOverview', () => {
     expect(fetchMock).toHaveBeenCalledTimes(calls) // and then it stopped
   })
 })
+
+// Story IT2627T06-155: retry a failed AI run from the overview
+describe('ProposalOverview retry', () => {
+  const generationFailed: Proposal = { ...failed, id: 'ostavel/v1/inbound', proposal_type: 'inbound' }
+  const reviewFailed: Proposal = {
+    ...ready, id: 'brunos/v2/outbound', customer: 'Brunos', version: 2, proposal_type: 'outbound',
+    status: 'IN_REVIEW', ai_status: 'FAILED',
+  }
+  const arrow = (row: HTMLElement) => within(row).queryByRole('button', { name: 'Meer opties voor opnieuw proberen' })
+  const rowOf = async (customer: string) => (await screen.findByText(customer)).closest('tr') as HTMLElement
+
+  // settle = wait until the store is done with the retry (keeps React updates inside act)
+  async function clickRetry(customer: string, settle = true) {
+    const row = await rowOf(customer)
+    await userEvent.click(arrow(row)!)
+    await userEvent.click(within(row).getByRole('button', { name: 'Opnieuw proberen' }))
+    if (settle) await waitFor(() => expect(useHomeStore.getState().retryingIds.size).toBe(0))
+  }
+
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.mocked(retryProposalGeneration).mockReset()
+    vi.mocked(retryAiReview).mockReset()
+    useHomeStore.setState({
+      proposalList: null, loading: false, error: null, uploadError: null, waitUntil: 0,
+      retryingIds: new Set(), retryError: null,
+    })
+  })
+
+  it('TC-155 shows the arrow only on rows with a failed AI run', async () => {
+    answers(list(generationFailed, reviewFailed, brunos))
+    render(<ProposalOverview />)
+
+    expect(arrow(await rowOf('Ostavel'))).toBeEnabled()
+    const [, failedReviewRow, readyRow] = screen.getAllByRole('row').slice(1)
+    expect(arrow(failedReviewRow!)).toBeEnabled()
+    expect(arrow(readyRow!)).not.toBeInTheDocument()
+  })
+
+  it('TC-155 a failed generation is retried by the proposal service and the list is refreshed', async () => {
+    const running: Proposal = { ...generationFailed, ai_status: 'RUNNING' }
+    answers(list(generationFailed), list(running), list(running))
+    vi.mocked(retryProposalGeneration).mockResolvedValue(undefined)
+    render(<ProposalOverview />)
+
+    await clickRetry('Ostavel')
+
+    expect(retryProposalGeneration).toHaveBeenCalledWith('ostavel', 1, 'inbound')
+    expect(retryAiReview).not.toHaveBeenCalled()
+    const row = await rowOf('Ostavel')
+    expect(await within(row).findByText('Bezig')).toBeInTheDocument()
+    expect(arrow(row)).not.toBeInTheDocument()
+  })
+
+  it('TC-155 a failed AI review is retried by the converter with the version folder', async () => {
+    answers(list(reviewFailed))
+    vi.mocked(retryAiReview).mockResolvedValue(undefined)
+    render(<ProposalOverview />)
+
+    await clickRetry('Brunos')
+
+    expect(retryAiReview).toHaveBeenCalledWith('brunos', 'v2', 'outbound')
+    expect(retryProposalGeneration).not.toHaveBeenCalled()
+  })
+
+  it('TC-155 the arrow is disabled while the retry is running', async () => {
+    answers(list(generationFailed))
+    vi.mocked(retryProposalGeneration).mockReturnValue(new Promise(() => {}))
+    render(<ProposalOverview />)
+
+    await clickRetry('Ostavel', false)
+
+    expect(arrow(await rowOf('Ostavel'))).toBeDisabled()
+  })
+
+  it('TC-155 a failed retry shows the error alert and keeps the arrow', async () => {
+    answers(list(generationFailed))
+    vi.mocked(retryProposalGeneration).mockRejectedValue(new Error('Opnieuw proberen mislukt: de server is niet bereikbaar.'))
+    render(<ProposalOverview />)
+
+    await clickRetry('Ostavel')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Opnieuw proberen mislukt: de server is niet bereikbaar.')
+    expect(within(alert).queryByRole('button')).not.toBeInTheDocument()
+    expect(arrow(await rowOf('Ostavel'))).toBeEnabled()
+  })
+
+  it('TC-155 the error alert disappears when a next retry succeeds', async () => {
+    answers(list(generationFailed))
+    vi.mocked(retryProposalGeneration)
+      .mockRejectedValueOnce(new Error('Opnieuw proberen mislukt (status 500).'))
+      .mockResolvedValueOnce(undefined)
+    render(<ProposalOverview />)
+
+    await clickRetry('Ostavel')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    await clickRetry('Ostavel')
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(retryProposalGeneration).toHaveBeenCalledTimes(2)
+  })
+})
+

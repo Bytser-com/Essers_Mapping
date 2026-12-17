@@ -18,6 +18,10 @@ class StorageError(MappingError):
     """Shared storage is unreachable or failed."""
 
 
+class UploadTakenOver(MappingError):
+    """Another worker took over the upload; this worker stops without changing it (story IT2627T06-288)."""
+
+
 class AIProviderError(MappingError):
     """Normalized provider error; the pipeline never receives SDK exceptions."""
 

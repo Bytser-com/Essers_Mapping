@@ -1,29 +1,18 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useProposalStore } from "../stores/proposalStore";
-import iconUpload from "../assets/home/icon-upload.svg";
+import { buildApprovalKey, useProposalStore } from "../stores/proposalStore";
 import iconError from "../assets/home/icon-error.svg";
 import iconSuccess from "../assets/home/icon-success.svg";
 import ApproveProposalDialog from "../components/ApproveProposalDialog";
+import DeleteProposalDialog from "../components/DeleteProposalDialog";
+import ProposalMappingTable from "../components/ProposalMappingTable";
+import ProposalSummaryCards from "../components/ProposalSummaryCards";
+import UploadExcelDialog from "../components/UploadExcelDialog";
+import TruckLoader from "../components/TruckLoader";
+import { useTranslation } from "../i18n";
 import AiRejectionNotice from "../components/AiRejectionNotice";
-import { STEP_STATUS_LABELS } from "../services/stepStatus";
 import { POLL_INTERVAL_MS } from "../services/proposalOverviewService";
-import { EXCEL_ONLY_MESSAGE, isExcelFile } from "../services/proposalService";
-import type { StepStatus } from "../types/proposal";
-
-// One line of the REVIEW card; a failed step is red so it stands out (story IT2627T06-63)
-function StepStatusLine({ label, status }: Readonly<{ label: string; status?: StepStatus | undefined }>) {
-  const value = status ?? "NOT_RUN";
-  return (
-    <span className="text-xs text-anthracite">
-      {label}:{" "}
-      <span className={`font-semibold ${value === "FAILED" ? "text-red" : "text-anthracite"}`}>
-        {STEP_STATUS_LABELS[value]}
-      </span>
-    </span>
-  );
-}
-
+import type { Proposal } from "../types/proposal";
 
 type ProposalPageProps = {
   onDownload?: () => void;
@@ -32,19 +21,49 @@ type ProposalPageProps = {
   onDelete?: () => void;
 };
 
-type ConfidenceProps = {
-  value: number | null;
-};
-
-const REVIEW_REQUIRED = "REVIEW_REQUIRED";
+// Status codes and their older Dutch labels; both are checked because older proposals only have the label
 const IN_REVIEW = "In review";
 const AI_CHECKING_REVIEW = "AI_CHECKING_REVIEW";
+const RETURNED = "RETURNED";
+const RETURNED_LABEL = "Teruggestuurd";
+const READY_LABEL = "Klaar om na te kijken";
+// Status codes with a translated label (statuses.* in the i18n files); others show the label as it is
+const TRANSLATED_STATUS_CODES = ["AI_GENERATING", "READY_FOR_REVIEW", "IN_REVIEW", "AI_CHECKING_REVIEW", "RETURNED"] as const;
+type TranslatedStatusCode = (typeof TRANSLATED_STATUS_CODES)[number];
 
-const thClass =
-  "px-3 py-2.5 first:pl-4 last:pr-4 text-left font-bold text-[11px] tracking-[0.06em] uppercase text-grey select-none";
-const tdClass = "px-3 py-[13px] first:pl-4 last:pr-4 align-middle text-[13px]";
+function isTranslatedStatusCode(code: string | undefined): code is TranslatedStatusCode {
+  return TRANSLATED_STATUS_CODES.some((known) => known === code);
+}
 
-function formatUploadDate(isoDate: string): string {
+// Used when the API does not say which type the downloaded file is
+const EXCEL_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+// Style of the status badge next to the title
+function statusBadgeClass(proposal: Proposal): string {
+  if (proposal.statusCode === "IN_REVIEW" || proposal.status === IN_REVIEW) return "status--review";
+  if (proposal.statusCode === "READY_FOR_REVIEW" || proposal.status === READY_LABEL) return "status--ready";
+  return "status--success";
+}
+
+function statusLabel(proposal: Proposal, t: ReturnType<typeof useTranslation>["t"]): string {
+  const code = proposal.statusCode;
+  return isTranslatedStatusCode(code) ? t(`statuses.${code}`) : proposal.status;
+}
+
+// The API sends the Excel as base64; turn it into a file and let the browser save it
+function saveBase64File(base64: string, contentType: string, filename: string) {
+  const bytes = Uint8Array.from(atob(base64), (char) => char.codePointAt(0) ?? 0);
+  const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function formatUploadDate(isoDate: string, language: "nl" | "en"): string {
   const date = new Date(isoDate);
   if (Number.isNaN(date.getTime())) {
     return "—";
@@ -54,27 +73,23 @@ function formatUploadDate(isoDate: string): string {
   const hours = String(date.getHours()).padStart(2, "0");
   const minutes = String(date.getMinutes()).padStart(2, "0");
 
-  return `${day}/${month}/${date.getFullYear()} om ${hours}:${minutes}`;
-}
-
-function formatDateOnly(dateStr?: string | null): string {
-  if (!dateStr) return "—";
-  const parts = dateStr.split("-");
-  if (parts.length === 3) {
-    return `${parts[2]}/${parts[1]}/${parts[0]}`;
-  }
-  return dateStr;
+  const connector = language === "nl" ? "om" : "at";
+  return `${day}/${month}/${date.getFullYear()} ${connector} ${hours}:${minutes}`;
 }
 
 /** Why "Goedkeuren" is disabled, or undefined when the proposal can be approved. */
-function getApproveDisabledReason(status?: string, statusCode?: string): string | undefined {
+function getApproveDisabledReason(
+  t: ReturnType<typeof useTranslation>["t"],
+  status?: string,
+  statusCode?: string,
+): string | undefined {
   const isAiChecking = statusCode === AI_CHECKING_REVIEW || status === "AI-controle bezig";
   if (isAiChecking) {
-    return "De AI-controle is bezig; het voorstel kan nu niet opnieuw goedgekeurd worden";
+    return t("proposalPage.approveDisabledAiChecking");
   }
   const isInReview = status === IN_REVIEW || status?.toLowerCase() === "in review" || statusCode === "IN_REVIEW";
   if (!isInReview) {
-    return "Alleen voorstellen met de status 'In review' kunnen worden goedgekeurd";
+    return t("proposalPage.approveDisabledNotInReview");
   }
   return undefined;
 }
@@ -86,16 +101,24 @@ function getApproveDisabledReason(status?: string, statusCode?: string): string 
 function useApproveDialog(
   company: string | undefined,
   version: number | undefined,
+  proposalType: string | null | undefined,
   onApprove?: () => void,
-  onComplete?: (success: boolean, override: boolean) => void,
+  onSubmitted?: () => void,
 ) {
   const approveProposal = useProposalStore((state) => state.approveProposal);
+  const approvingKeys = useProposalStore((state) => state.approvingKeys);
   const [isOpen, setIsOpen] = useState(false);
-  const [isApproving, setIsApproving] = useState(false);
   // True when the analyst approves despite the AI rejection (story IT2627T06-318)
   const [isOverride, setIsOverride] = useState(false);
 
+  const isApproving = Boolean(
+    company &&
+      version !== undefined &&
+      approvingKeys.includes(buildApprovalKey(company, `v${version}`, proposalType ?? "")),
+  );
+
   function open(override = false) {
+    if (isApproving) return;
     if (onApprove) {
       onApprove();
       return;
@@ -104,44 +127,22 @@ function useApproveDialog(
     setIsOpen(true);
   }
 
-  async function confirm(description: string) {
-    if (!company || version === undefined) return;
-    setIsApproving(true);
-    const success = await approveProposal(company, `v${version}`, description, isOverride);
-    setIsApproving(false);
+  function confirm(description: string) {
+    if (!company || version === undefined || isApproving) return;
     setIsOpen(false);
-    if (onComplete) {
-      onComplete(success, isOverride);
+    // Run the AI review/conversion in the background and redirect immediately;
+    // ApprovalToast notifies the analyst when the AI accepts or rejects.
+    void approveProposal(company, `v${version}`, description, isOverride);
+    if (onSubmitted) {
+      onSubmitted();
     }
   }
 
   return { isOpen, isApproving, isOverride, open, close: () => setIsOpen(false), confirm };
 }
 
-function Confidence({ value }: Readonly<ConfidenceProps>) {
-  if (value === null || value === undefined) {
-    return <span className="text-grey text-xs">—</span>;
-  }
-
-  // Color-coded certainty: >= 80% anthracite/bold, 50-79% mid-grey, < 50% red accent
-  let barColor = "bg-anthracite";
-  if (value < 50) {
-    barColor = "bg-red";
-  } else if (value < 80) {
-    barColor = "bg-mid-grey";
-  }
-
-  return (
-    <div className="flex items-center gap-2" title={`Betrouwbaarheid: ${value}%`}>
-      <span className="font-semibold text-xs tabular-nums w-8">{value}%</span>
-      <span className="relative w-16 h-1.5 overflow-hidden rounded-[3px] bg-line-grey">
-        <span className={`absolute inset-y-0 left-0 rounded-[3px] ${barColor}`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
-      </span>
-    </div>
-  );
-}
-
 export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete }: Readonly<ProposalPageProps>) {
+  const { t, language } = useTranslation();
   const navigate = useNavigate();
   const { company } = useParams();
   const [searchParams] = useSearchParams();
@@ -154,51 +155,43 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const downloadProposal = useProposalStore((state) => state.downloadProposal);
   const uploadProposal = useProposalStore((state) => state.uploadProposal);
   const deleteProposal = useProposalStore((state) => state.deleteProposal);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const approveMenuRef = useRef<HTMLDivElement>(null);
+  const [isApproveMenuOpen, setIsApproveMenuOpen] = useState(false);
   const [showUploadDialog, setShowUploadDialog] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [fileError, setFileError] = useState<string | null>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
   const approveDialog = useApproveDialog(
     company,
     proposal?.versie,
+    proposal?.proposalType,
     onApprove,
-    (success, override) => {
-      if (success) {
-        void navigate("/", {
-          state: {
-            approvalMessage: {
-              type: "success",
-              title: override ? "Voorstel goedgekeurd na overschrijving." : "Voorstel goedgekeurd.",
-              message: override
-                ? "De AI-controle is overschreven en het voorstel is geconverteerd naar een Mapping Package."
-                : "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
-            },
-          },
-        });
-      } else {
-        const errorMsg =
-          useProposalStore.getState().actionError ||
-          "Er is een probleem opgetreden bij het goedkeuren van het voorstel.";
-        void navigate("/", {
-          state: {
-            approvalMessage: {
-              type: "error",
-              title: override ? "Overschrijven mislukt." : "Goedkeuren mislukt.",
-              message: errorMsg,
-            },
-          },
-        });
-      }
+    () => {
+      void navigate("/");
     }
   );
   const actionError = useProposalStore((state) => state.actionError);
 
-  const [searchTerm, setSearchTerm] = useState("");
-  const [filterMissingOnly, setFilterMissingOnly] = useState(false);
   const [uploadSucceeded, setUploadSucceeded] = useState(false);
+
+  useEffect(() => {
+    if (!isApproveMenuOpen) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setIsApproveMenuOpen(false);
+      }
+    }
+    function handlePointerDown(e: MouseEvent) {
+      if (approveMenuRef.current && !approveMenuRef.current.contains(e.target as Node)) {
+        setIsApproveMenuOpen(false);
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handlePointerDown);
+    };
+  }, [isApproveMenuOpen]);
 
   useEffect(() => {
     if (company) {
@@ -233,23 +226,11 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
 
     const file = await downloadProposal(company, `v${proposal.versie}`);
     if (!file?.fileContentBase64) return;
-    const byteCharacters = atob(file.fileContentBase64);
-    const byteNumbers = new Array(byteCharacters.length);
-    for (let i = 0; i < byteCharacters.length; i++) {
-      byteNumbers[i] = byteCharacters.codePointAt(i);
-    }
-    const byteArray = new Uint8Array(byteNumbers);
-    const blob = new Blob([byteArray], {
-      type: file.contentType || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = file.filename || `MProposal-${proposal.klant}_v${proposal.versie}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    saveBase64File(
+      file.fileContentBase64,
+      file.contentType || EXCEL_CONTENT_TYPE,
+      file.filename || `MProposal-${proposal.klant}_v${proposal.versie}.xlsx`,
+    );
   }
 
   function openDeleteDialog() {
@@ -257,22 +238,20 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
       onDelete();
       return;
     }
-    setDeleteConfirmText("");
     setShowDeleteDialog(true);
   }
 
-  async function handleConfirmDelete() {
+  async function handleConfirmDelete(typedName: string) {
     if (!proposal || !company) return;
     setIsDeleting(true);
     const versionStr = `v${proposal.versie}`;
-    const success = await deleteProposal(company, versionStr, deleteConfirmText);
+    const success = await deleteProposal(company, versionStr, typedName);
     setIsDeleting(false);
     if (success) {
       setShowDeleteDialog(false);
-      setDeleteConfirmText("");
       void navigate("/", {
         state: {
-          deleteSuccessMessage: `Voorstel voor ${company} (${versionStr}) is succesvol verwijderd.`,
+          deleteSuccessMessage: t("approvalMessages.deleteSuccess", { company, version: versionStr }),
         },
       });
     } else {
@@ -280,46 +259,25 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
     }
   }
 
-  function closeUploadDialog() {
-    setShowUploadDialog(false);
-    setSelectedFile(null);
-    setFileError(null);
-  }
-
-  // Only .xlsx files can be selected; anything else is refused before it is sent.
-  function chooseFile(file: File | null) {
-    if (file && !isExcelFile(file)) {
-      setSelectedFile(null);
-      setFileError(EXCEL_ONLY_MESSAGE);
-      return;
-    }
-    setFileError(null);
-    setSelectedFile(file);
-  }
-
-  function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    chooseFile(e.target.files?.[0] ?? null);
-    e.target.value = "";
-  }
-
-  function handleDrop(e: DragEvent<HTMLDivElement>) {
-    e.preventDefault();
-    chooseFile(e.dataTransfer.files[0] ?? null);
-  }
-
-  async function handleUpload() {
-    if (!selectedFile || !proposal || !company) return;
+  async function handleUpload(file: File) {
+    if (!proposal || !company) return;
     setUploadSucceeded(false);
-    const succeeded = await uploadProposal(company, `v${proposal.versie}`, selectedFile);
+    const succeeded = await uploadProposal(company, `v${proposal.versie}`, file);
     setUploadSucceeded(succeeded);
-    closeUploadDialog();
+    setShowUploadDialog(false);
   }
 
-  if (loading) return <p className="px-8 py-7 text-grey">Voorstel wordt geladen...</p>;
+  if (loading) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center px-8 py-7">
+        <TruckLoader size="sm" label={t("proposalPage.loading")} />
+      </div>
+    );
+  }
   if (error) {
     return (
       <main className="flex flex-1 flex-col gap-5 min-h-screen px-8 py-7 bg-background">
-        <div role="alert" className="flex items-center gap-3 rounded-small border border-anthracite bg-[#fee2e2] px-4 py-3">
+        <div role="alert" className="flex items-center gap-3 rounded-small border border-anthracite bg-red-light px-4 py-3">
           <img src={iconError} alt="" width={18} height={18} />
           <p className="m-0 text-[13px] font-semibold text-anthracite">{error}</p>
         </div>
@@ -332,32 +290,19 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   const reviewCount = proposal.mappings.filter((m) => !m.bronveld).length;
   const matchedCount = totalMappings - reviewCount;
   const hasReviewFields = reviewCount > 0;
-  const approveDisabledReason = getApproveDisabledReason(proposal.status, proposal.statusCode);
+  const approveDisabledReason = getApproveDisabledReason(t, proposal.status, proposal.statusCode);
   // Rejected by the AI on content (not a technical failure): the analyst may override (story 318)
-  const isContentRejected = proposal.statusCode === "RETURNED" && proposal.aiReview?.decision === "REJECTED";
-
-  const filteredMappings = proposal.mappings.filter((mapping) => {
-    if (filterMissingOnly && mapping.bronveld) {
-      return false;
-    }
-    if (!searchTerm.trim()) {
-      return true;
-    }
-    const q = searchTerm.toLowerCase();
-    const sourceMatch = (mapping.bronveld || "").toLowerCase().includes(q);
-    const targetMatch = (mapping.doelveld || "").toLowerCase().includes(q);
-    const commentMatch = (mapping.opmerking || "").toLowerCase().includes(q);
-    return sourceMatch || targetMatch || commentMatch;
-  });
+  const isReturned = proposal.statusCode === RETURNED || proposal.status === RETURNED_LABEL;
+  const isContentRejected = proposal.statusCode === RETURNED && proposal.aiReview?.decision === "REJECTED";
 
   return (
     <main className="flex flex-1 flex-col gap-5 min-h-screen px-8 py-7 bg-background">
-      {/* Top Header */}
+      {/* Breadcrumb, title with status, upload info and the actions */}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-1 min-w-[280px] flex-col gap-1.5">
-          <nav className="flex items-center gap-2 text-xs text-grey" aria-label="Kruimelpad">
+          <nav className="flex items-center gap-2 text-xs text-grey" aria-label={t("proposalPage.breadcrumbAria")}>
             <Link to="/" className="text-grey hover:underline">
-              Home
+              {t("common.home")}
             </Link>
             <span>/</span>
             <span>{proposal.klant}</span>
@@ -367,63 +312,72 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
             <h1 className="m-0 font-title text-2xl font-bold">
               {proposal.klant} · v{proposal.versie} · {proposal.proposalType}
             </h1>
-            <span
-              className={`status ${proposal.status === IN_REVIEW
-                ? "status--review"
-                : proposal.status === "Klaar om na te kijken"
-                  ? "status--ready"
-                  : "status--success"
-                }`}
-            >
-              {proposal.status}
-            </span>
+            <span className={`status ${statusBadgeClass(proposal)}`}>{statusLabel(proposal, t)}</span>
           </div>
 
-          <p className="m-0 text-[13px] text-grey">{`Geüpload op ${formatUploadDate(proposal.geupload)}${proposal.createdBy ? ` door ${proposal.createdBy}` : ""}`}</p>
+          <p className="m-0 text-[13px] text-grey">
+            {proposal.createdBy
+              ? t("proposalPage.uploadedOnBy", {
+                  date: formatUploadDate(proposal.geupload, language),
+                  user: proposal.createdBy,
+                })
+              : t("proposalPage.uploadedOn", {
+                  date: formatUploadDate(proposal.geupload, language),
+                })}
+          </p>
         </div>
 
         <div className="flex items-center gap-2.5">
-          <button type="button" className="btn" onClick={handleDownload} title="Download mappingproposal.xlsx">
-            Download Excel
+          <button type="button" className="btn" onClick={handleDownload} title={t("proposalPage.downloadTitle")}>
+            {t("proposalPage.downloadExcel")}
           </button>
           <button type="button" className="btn" onClick={() => { onUpload?.(); setShowUploadDialog(true); }}>
-            Aangepaste Excel uploaden
+            {t("proposalPage.uploadUpdatedExcel")}
           </button>
-          <div className="flex">
+          <div ref={approveMenuRef} className="relative flex">
             <button
               type="button"
               className={`btn btn--primary ${isContentRejected ? "rounded-r-none" : ""}`}
               onClick={() => approveDialog.open()}
-              disabled={approveDisabledReason !== undefined}
-              title={approveDisabledReason}
+              disabled={approveDisabledReason !== undefined || approveDialog.isApproving}
+              title={
+                approveDisabledReason ??
+                (approveDialog.isApproving ? t("approvalMessages.inProgressTitle") : undefined)
+              }
             >
-              Goedkeuren
+              {t("proposalPage.approve")}
             </button>
             {isContentRejected && (
               <>
                 <button
                   type="button"
-                  className="btn btn--primary rounded-l-none border-l border-white/30 px-2"
-                  popoverTarget="approve-menu"
-                  aria-label="Meer opties voor goedkeuren"
+                  className="btn rounded-l-none border-l-0 px-2.5 text-anthracite"
+                  aria-label={t("proposalPage.moreApproveOptions")}
+                  aria-expanded={isApproveMenuOpen}
+                  aria-haspopup="menu"
+                  aria-controls="approve-menu"
+                  disabled={approveDialog.isApproving}
+                  onClick={() => setIsApproveMenuOpen((prev) => !prev)}
                 >
                   ▾
                 </button>
-                <div
-                  id="approve-menu"
-                  popover="auto"
-                  className="m-0 rounded-medium border border-line-grey bg-white p-1 shadow-lg"
-                >
-                  <button
-                    type="button"
-                    className="w-full rounded-small px-3 py-2 text-left text-sm hover:bg-background"
-                    popoverTarget="approve-menu"
-                    popoverTargetAction="hide"
-                    onClick={() => approveDialog.open(true)}
+                {isApproveMenuOpen && (
+                  <div
+                    id="approve-menu"
+                    className="absolute right-0 top-full z-30 mt-1 min-w-40 rounded-medium border border-line-grey bg-surface p-1 shadow-lg"
                   >
-                    Overschrijven
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      className="w-full cursor-pointer rounded-small px-3 py-2 text-left text-sm font-medium text-red hover:bg-red-light/60"
+                      onClick={() => {
+                        setIsApproveMenuOpen(false);
+                        approveDialog.open(true);
+                      }}
+                    >
+                      {t("proposalPage.override")}
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -431,164 +385,46 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
             type="button"
             className="btn btn--danger"
             onClick={openDeleteDialog}
-            title="Voorstel verwijderen"
+            title={t("proposalPage.deleteTitle")}
           >
-            Verwijderen
+            {t("common.delete")}
           </button>
         </div>
       </header>
 
-      {/* Info / Metadata Card Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-        <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small">
-          <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">Totaal velden</span>
-          <span className="font-title text-xl font-bold text-anthracite">{totalMappings}</span>
-        </div>
-
-        <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small">
-          <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">Automatisch gematcht</span>
-          <span className="font-title text-xl font-bold text-anthracite">
-            {matchedCount} <span className="text-xs font-normal text-grey">van {totalMappings}</span>
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small">
-          <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">Nazicht vereist</span>
-          <span className={`font-title text-xl font-bold ${reviewCount > 0 ? "text-red" : "text-anthracite"}`}>
-            {reviewCount}
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small">
-          <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">Laatst bijgewerkt</span>
-          <span className="text-xs font-medium text-anthracite mt-1 truncate" title={proposal.updatedDate || "Niet bijgewerkt"}>
-            {proposal.updatedDate ? `${formatDateOnly(proposal.updatedDate)} ${proposal.updatedTime ? proposal.updatedTime.slice(0, 5) : ""}` : "—"}
-          </span>
-          {proposal.createdBy && (
-            <span className="text-[11px] text-grey truncate">Door: {proposal.createdBy}</span>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small" aria-label="Review">
-          <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">Review</span>
-          <StepStatusLine label="AI-controle" status={proposal.reviewStatus} />
-          <StepStatusLine label="Omzetting" status={proposal.conversionStatus} />
-        </div>
-      </div>
+      <ProposalSummaryCards proposal={proposal} totalMappings={totalMappings} matchedCount={matchedCount} reviewCount={reviewCount} />
 
       {/* Error banner when downloading or uploading failed */}
       {actionError && (
-        <div role="alert" className="flex items-center gap-3 rounded-small border border-anthracite bg-[#fee2e2] px-4 py-3">
+        <div role="alert" className="flex items-center gap-3 rounded-small border border-anthracite bg-red-light px-4 py-3">
           <img src={iconError} alt="" width={18} height={18} />
           <p className="m-0 text-[13px] font-semibold text-anthracite">{actionError}</p>
         </div>
       )}
 
       {uploadSucceeded && (
-        <output className="flex items-center gap-3 rounded-small border border-anthracite bg-white px-4 py-3">
+        <output className="flex items-center gap-3 rounded-small border border-anthracite bg-surface px-4 py-3">
           <img src={iconSuccess} alt="" width={18} height={18} />
-          <p className="m-0 text-[13px] font-semibold">Upload gelukt. De aangepaste Excel is opgeslagen.</p>
+          <p className="m-0 text-[13px] font-semibold">{t("proposalPage.uploadSuccess")}</p>
         </output>
       )}
 
       {/* Action banner if review is required */}
       {hasReviewFields && (
-        <div className="flex items-center gap-2.5 px-3.5 py-2.5 border border-red/40 rounded-small bg-[#fee2e2] text-[13px] text-anthracite">
+        <div className="flex items-center gap-2.5 px-3.5 py-2.5 border border-red/40 rounded-small bg-red-light text-[13px] text-anthracite">
           <span className="inline-flex justify-center items-center size-4.5 shrink-0 rounded-full bg-red text-white text-[11px] font-bold" aria-hidden="true">
             !
           </span>
-          <span>Velden met REVIEW_REQUIRED kon de AI niet invullen. Pas ze aan in de Excel en upload die opnieuw.</span>
+          <span>{t("proposalPage.reviewNotice")}</span>
         </div>
       )}
 
       {/* Rejection notice and findings if proposal was returned / rejected by AI */}
-      {(proposal.statusCode === "RETURNED" || proposal.status === "Teruggestuurd") && (
+      {isReturned && (
         <AiRejectionNotice aiReview={proposal.aiReview} />
       )}
 
-      {/* Table section header & search filter toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-        <h2 className="m-0 font-title text-base font-bold">Inhoud van het voorstel</h2>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {reviewCount > 0 && (
-            <button
-              type="button"
-              className={`text-xs px-2.5 py-1.5 rounded-small font-medium border cursor-pointer transition-colors ${filterMissingOnly
-                ? "bg-anthracite text-white border-anthracite"
-                : "bg-white text-anthracite border-line-grey hover:bg-background"
-                }`}
-              onClick={() => setFilterMissingOnly(!filterMissingOnly)}
-              aria-pressed={filterMissingOnly}
-            >
-              {filterMissingOnly ? "Toon alle velden" : `Alleen vereist nazicht (${reviewCount})`}
-            </button>
-          )}
-
-          <input
-            type="search"
-            placeholder="Zoek in velden of opmerkingen…"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="px-3 py-1.5 text-xs bg-white border border-line-grey rounded-small text-anthracite placeholder:text-mid-grey focus:outline-none focus:border-anthracite w-56 sm:w-64"
-            aria-label="Zoek in velden"
-          />
-        </div>
-      </div>
-
-      {/* Data Table */}
-      <div className="overflow-x-auto border border-line-grey rounded-medium bg-white">
-        <table className="w-full table-fixed border-collapse">
-          <colgroup>
-            <col className="w-1/4 min-w-[200px]" />
-            <col className="w-1/4 min-w-[200px]" />
-            <col className="w-40" />
-            <col className="w-auto min-w-[220px]" />
-          </colgroup>
-          <thead className="bg-background border-b border-line-grey">
-            <tr>
-              <th scope="col" className={thClass}>Bronveld (klant)</th>
-              <th scope="col" className={thClass}>Doelveld (H.Essers)</th>
-              <th scope="col" className={thClass}>Zekerheid</th>
-              <th scope="col" className={thClass}>Opmerking</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filteredMappings.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-xs text-grey">
-                  Geen velden gevonden die voldoen aan de zoekcriteria.
-                </td>
-              </tr>
-            ) : (
-              filteredMappings.map((mapping) => (
-                <tr key={mapping.id} className="border-b border-line-grey last:border-b-0 hover:bg-background/40 transition-colors">
-                  <td className={tdClass}>
-                    {!mapping.bronveld ? (
-                      <span className="status status--required">{REVIEW_REQUIRED}</span>
-                    ) : (
-                      <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-background border border-line-grey text-anthracite break-all">
-                        {mapping.bronveld}
-                      </code>
-                    )}
-                  </td>
-                  <td className={tdClass}>
-                    <code className="font-mono text-xs text-anthracite font-medium break-all">
-                      {mapping.doelveld}
-                    </code>
-                  </td>
-                  <td className={tdClass}>
-                    <Confidence value={mapping.zekerheid} />
-                  </td>
-                  <td className={`${tdClass} text-grey text-xs break-words`}>
-                    {mapping.opmerking || "—"}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      <ProposalMappingTable mappings={proposal.mappings} reviewCount={reviewCount} />
       {approveDialog.isOpen && (
         <ApproveProposalDialog
           customer={proposal.klant}
@@ -600,117 +436,17 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
         />
       )}
       {showUploadDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
-          <dialog
-            open
-            aria-labelledby="upload-dialog-title"
-            className="static flex flex-col gap-4 w-140 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white"
-          >
-            <h2 id="upload-dialog-title" className="m-0 font-title text-xl font-bold">
-              Aangepaste Excel uploaden
-            </h2>
-
-            <div
-              className="flex flex-col items-center gap-2 px-5 py-4.5 border border-dashed border-mid-grey rounded-[10px] bg-background"
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={handleDrop}
-            >
-              <img src={iconUpload} alt="" width={26} height={26} />
-              <span className="text-[13px] font-semibold">Sleep een Excel-bestand hierheen</span>
-              <button type="button" className="btn" onClick={() => fileInputRef.current?.click()}>
-                Bestanden kiezen
-              </button>
-              {fileError ? (
-                <span role="alert" className="text-xs font-semibold text-red">
-                  {fileError}
-                </span>
-              ) : (
-                <span className="text-xs text-grey">
-                  {selectedFile ? selectedFile.name : "Alleen Excel-bestanden (.xlsx)"}
-                </span>
-              )}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".xlsx"
-                className="hidden"
-                onChange={handleFileChange}
-              />
-            </div>
-
-            <div className="flex justify-end gap-2.5">
-              <button type="button" className="btn" onClick={closeUploadDialog}>
-                Annuleren
-              </button>
-              <button
-                type="button"
-                className="btn btn--primary"
-                onClick={() => void handleUpload()}
-                disabled={!selectedFile}
-              >
-                Uploaden
-              </button>
-            </div>
-          </dialog>
-        </div>
+        <UploadExcelDialog onCancel={() => setShowUploadDialog(false)} onUpload={(file) => void handleUpload(file)} />
       )}
-
       {showDeleteDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
-          <dialog
-            open
-            aria-labelledby="delete-dialog-title"
-            className="static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-[#fef2f2] border border-red/30 shadow-lg"
-          >
-            <h2 id="delete-dialog-title" className="m-0 font-title text-xl font-bold text-red">
-              Voorstel verwijderen
-            </h2>
-
-            <p className="m-0 text-sm text-grey">
-              Ben je zeker dat je dit wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.
-            </p>
-
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="delete-check-input" className="text-xs font-semibold text-anthracite">
-                Typ de bedrijfsnaam <strong>{company || proposal.klant}</strong> ter bevestiging:
-              </label>
-              <input
-                id="delete-check-input"
-                type="text"
-                value={deleteConfirmText}
-                onChange={(e) => setDeleteConfirmText(e.target.value)}
-                placeholder={company || proposal.klant}
-                className="px-3.5 py-2.5 border border-line-grey rounded-small text-sm outline-none focus:border-anthracite"
-                disabled={isDeleting}
-                autoFocus
-              />
-            </div>
-
-            <div className="flex justify-end gap-2.5">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setShowDeleteDialog(false);
-                  setDeleteConfirmText("");
-                }}
-                disabled={isDeleting}
-              >
-                Annuleren
-              </button>
-              <button
-                type="button"
-                className="btn btn--danger"
-                onClick={() => void handleConfirmDelete()}
-                disabled={isDeleting || !deleteConfirmText}
-              >
-                {isDeleting ? "Verwijderen…" : "Proceed"}
-              </button>
-            </div>
-          </dialog>
-        </div>
+        <DeleteProposalDialog
+          confirmName={company || proposal.klant}
+          isDeleting={isDeleting}
+          onCancel={() => setShowDeleteDialog(false)}
+          onConfirm={(typedName) => void handleConfirmDelete(typedName)}
+        />
       )}
-    </main >
+    </main>
   );
 }
 

@@ -1,6 +1,8 @@
 package be.essers.services.versioncontrol.service;
 
+import be.essers.services.versioncontrol.domain.dto.ActiveHistoryEntry;
 import be.essers.services.versioncontrol.domain.dto.MappingChangeDto;
+import be.essers.services.versioncontrol.domain.dto.PackageVersionDto;
 import be.essers.services.versioncontrol.domain.dto.MappingPackageOverviewDto;
 import be.essers.services.versioncontrol.domain.dto.PackageVersionDetailDto;
 import be.essers.services.versioncontrol.exception.EntityNotFoundException;
@@ -694,8 +696,9 @@ class SftpPackageStorageServiceTest {
     void setActivePackage_invalidParameters_throwIllegalArgument() {
         assertThrows(IllegalArgumentException.class, () -> service.setActivePackage(null, "inbound", "v1", "u"));
         assertThrows(IllegalArgumentException.class, () -> service.setActivePackage(" ", "inbound", "v1", "u"));
+        String tooLongCompany = "a".repeat(21);
         assertThrows(IllegalArgumentException.class,
-                () -> service.setActivePackage("a".repeat(21), "inbound", "v1", "u"));
+                () -> service.setActivePackage(tooLongCompany, "inbound", "v1", "u"));
         assertThrows(IllegalArgumentException.class, () -> service.setActivePackage("Nouryon", " ", "v1", "u"));
         assertThrows(IllegalArgumentException.class, () -> service.setActivePackage("Nouryon", "inbound", null, "u"));
         assertThrows(IllegalArgumentException.class, () -> service.setActivePackage("../etc", "inbound", "v1", "u"));
@@ -977,5 +980,94 @@ class SftpPackageStorageServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.getVersionChanges("Nouryon", " ", "v1"));
         assertThrows(IllegalArgumentException.class, () -> service.getVersionChanges("Nouryon", "inbound", ""));
         verifyNoInteractions(template);
+    }
+
+    @Test
+    @DisplayName("listPackages reports last change overall including newly added inactive versions")
+    void listPackages_lastChangeIncludesNewerInactiveVersion() {
+        when(template.exists("/Packages/Nouryon")).thenReturn(true);
+        mockDirectories("/Packages/Nouryon", "v1", "v2");
+        mockDirectories("/Packages/Nouryon/v1", "inbound");
+        mockDirectories("/Packages/Nouryon/v2", "inbound");
+        mockTypeWithPackage("/Packages/Nouryon/v1/inbound",
+                packageJson("nouryon", "inbound", "2026-06-01T10:00:00Z", "analist_a"));
+        mockTypeWithPackage("/Packages/Nouryon/v2/inbound",
+                packageJson("nouryon", "inbound", "2026-06-15T14:30:00Z", "analist_c"));
+        mockActiveJson("""
+                { "inbound": { "version": "v1", "updated_at": "2026-06-05T09:00:00Z", "updated_by": "analist_b" } }
+                """);
+
+        MappingPackageOverviewDto dto = service.listPackages("Nouryon").get(0);
+
+        assertEquals("v1", dto.activeVersion());
+        assertEquals("2026-06-15T14:30:00Z", dto.activeUpdatedAt());
+        assertEquals("analist_c", dto.activeUpdatedBy());
+    }
+
+    @Test
+    @DisplayName("listVersions includes activatedAt and activatedBy from active.json only on the active version")
+    void listVersions_includesActivationMetadataOnActiveVersion() {
+        when(template.exists("/Packages/Nouryon")).thenReturn(true);
+        mockDirectories("/Packages/Nouryon", "v1", "v2");
+        mockDirectories("/Packages/Nouryon/v1", "inbound");
+        mockDirectories("/Packages/Nouryon/v2", "inbound");
+        mockTypeWithPackage("/Packages/Nouryon/v1/inbound",
+                packageJson("nouryon", "inbound", "2026-06-01T10:00:00Z", "analist_a"));
+        mockTypeWithPackage("/Packages/Nouryon/v2/inbound",
+                packageJson("nouryon", "inbound", "2026-06-15T14:30:00Z", "analist_c"));
+        mockActiveJson("""
+                { "inbound": { "version": "v1", "updated_at": "2026-06-05T09:00:00Z", "updated_by": "analist_b" } }
+                """);
+
+        List<PackageVersionDto> versions = service.listVersions("Nouryon", "inbound");
+
+        PackageVersionDto v2 = versions.get(0);
+        PackageVersionDto v1 = versions.get(1);
+        assertEquals("v2", v2.version());
+        assertFalse(v2.isActive());
+        assertNull(v2.activatedAt());
+        assertNull(v2.activatedBy());
+
+        assertEquals("v1", v1.version());
+        assertTrue(v1.isActive());
+        assertEquals("2026-06-05T09:00:00Z", v1.activatedAt());
+        assertEquals("analist_b", v1.activatedBy());
+    }
+
+    @Test
+    @DisplayName("listActivationHistory reads active-history.json and falls back to active.json when missing")
+    void listActivationHistory_readsHistoryFileAndFallsBackToActiveJson() {
+        when(template.exists("/Packages/Nouryon")).thenReturn(true);
+        String historyPath = "/Packages/Nouryon/active-history.json";
+        when(template.exists(historyPath)).thenReturn(true);
+        String historyJson = """
+                {
+                  "inbound": [
+                    { "version": "v2", "previous_version": "v1", "activated_at": "2026-06-16T10:00:00Z", "activated_by": "Robbe" },
+                    { "version": "v1", "previous_version": null, "activated_at": "2026-06-05T09:00:00Z", "activated_by": "analist_b" }
+                  ]
+                }
+                """;
+        when(template.get(eq(historyPath), any())).thenAnswer(inv -> {
+            org.springframework.integration.file.remote.InputStreamCallback cb = inv.getArgument(1);
+            cb.doWithInputStream(new java.io.ByteArrayInputStream(historyJson.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            return true;
+        });
+
+        List<ActiveHistoryEntry> entries = service.listActivationHistory("Nouryon", "inbound");
+        assertEquals(2, entries.size());
+        assertEquals("v2", entries.get(0).version());
+        assertEquals("v1", entries.get(0).previousVersion());
+        assertEquals("Robbe", entries.get(0).activatedBy());
+
+        // When active-history.json does not exist yet, fall back to active.json
+        when(template.exists(historyPath)).thenReturn(false);
+        mockActiveJson("""
+                { "inbound": { "version": "v1", "updated_at": "2026-06-05T09:00:00Z", "updated_by": "analist_b" } }
+                """);
+        List<ActiveHistoryEntry> fallback = service.listActivationHistory("Nouryon", "inbound");
+        assertEquals(1, fallback.size());
+        assertEquals("v1", fallback.get(0).version());
+        assertEquals("analist_b", fallback.get(0).activatedBy());
     }
 }

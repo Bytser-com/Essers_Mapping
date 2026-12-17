@@ -3,7 +3,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import ProposalTable from '../../components/ProposalTable'
 import { formatUploadedAt, type Proposal } from '../../services/proposalOverviewService'
 
@@ -148,3 +148,83 @@ describe('ProposalTable', () => {
     expect(rows()).toHaveLength(0)
   })
 })
+
+// Story IT2627T06-155: "Opnieuw proberen" for a failed AI run
+describe('ProposalTable retry menu', () => {
+  const arrow = (row: HTMLElement) => within(row).queryByRole('button', { name: 'Meer opties voor opnieuw proberen' })
+
+  it.each([
+    ['AI_GENERATING', 'FAILED'],
+    ['RETURNED', 'FAILED'],
+    ['IN_REVIEW', 'FAILED'],
+  ] as const)('TC-155 a %s proposal with AI status %s shows "Openen" and the arrow', (status, aiStatus) => {
+    render(<ProposalTable proposals={[proposal({ status, ai_status: aiStatus })]} onRetry={vi.fn()} />)
+
+    const row = rows()[0]!
+    expect(within(row).getByRole('button', { name: 'Openen' })).toBeEnabled()
+    expect(arrow(row)).toBeEnabled()
+  })
+
+  it.each([
+    ['AI_GENERATING', 'RUNNING'],
+    ['READY_FOR_REVIEW', null],
+    ['IN_REVIEW', null],
+    ['RETURNED', null],
+    ['AI_CHECKING_REVIEW', 'RUNNING'],
+    ['READY_FOR_REVIEW', 'FAILED'],
+  ] as const)('TC-155 a %s proposal with AI status %s only shows "Openen"', (status, aiStatus) => {
+    render(<ProposalTable proposals={[proposal({ status, ai_status: aiStatus })]} onRetry={vi.fn()} />)
+
+    const row = rows()[0]!
+    expect(within(row).getByRole('button', { name: 'Openen' })).toBeInTheDocument()
+    expect(arrow(row)).not.toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Opnieuw proberen' })).not.toBeInTheDocument()
+  })
+
+  it('TC-155 without onRetry a failed proposal only shows "Openen"', () => {
+    render(<ProposalTable proposals={[proposal({ status: 'AI_GENERATING', ai_status: 'FAILED' })]} />)
+
+    expect(arrow(rows()[0]!)).not.toBeInTheDocument()
+  })
+
+  it('TC-155 the arrow controls the menu with "Opnieuw proberen"', () => {
+    render(<ProposalTable proposals={[proposal({ id: 'ostavel/v1/inbound', status: 'IN_REVIEW', ai_status: 'FAILED' })]} onRetry={vi.fn()} />)
+
+    const target = arrow(rows()[0]!)!.getAttribute('popovertarget')
+    expect(target).toBe('retry-menu-ostavel-v1-inbound')
+    const menu = document.getElementById(target!)!
+    expect(menu).toHaveAttribute('popover')
+    expect(within(menu).getByRole('button', { name: 'Opnieuw proberen' })).toBeInTheDocument()
+  })
+
+  it('TC-155 clicking the arrow and "Opnieuw proberen" calls onRetry with that proposal', async () => {
+    const onRetry = vi.fn()
+    const failed = proposal({ id: 'brunos/v2/inbound', customer: 'Brunos', version: 2, status: 'RETURNED', ai_status: 'FAILED' })
+    render(<ProposalTable proposals={[proposal(), failed]} onRetry={onRetry} />)
+
+    const row = rows()[1]!
+    await userEvent.click(arrow(row)!)
+    await userEvent.click(within(row).getByRole('button', { name: 'Opnieuw proberen' }))
+
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(onRetry).toHaveBeenCalledWith(failed)
+  })
+
+  it('TC-155 the arrow is disabled while that proposal is being retried', () => {
+    render(
+      <ProposalTable
+        proposals={[
+          proposal({ id: 'ostavel/v1/inbound', status: 'AI_GENERATING', ai_status: 'FAILED' }),
+          proposal({ id: 'brunos/v1/inbound', customer: 'Brunos', status: 'IN_REVIEW', ai_status: 'FAILED' }),
+        ]}
+        onRetry={vi.fn()}
+        retryingIds={new Set(['ostavel/v1/inbound'])}
+      />,
+    )
+
+    expect(arrow(rows()[0]!)).toBeDisabled()
+    expect(arrow(rows()[1]!)).toBeEnabled()
+    expect(within(rows()[0]!).getByRole('button', { name: 'Openen' })).toBeEnabled()
+  })
+})
+

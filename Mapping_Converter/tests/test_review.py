@@ -51,6 +51,37 @@ def test_read_excel_fields():
     assert records[0]["excel_row"] == 3
 
 
+def test_read_excel_fields_supports_v7_three_column_layout():
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Mapping Proposal"
+    ws.append(["IDENTIFICATION", "SOURCE", "", "", "TARGET", "", "", "PROPOSED MAPPING LOGIC"])
+    ws.append([
+        "Mapping ID",
+        "Source parent path", "Source segment name", "Source field name",
+        "Target parent path", "Target segment name", "Target field name",
+        "Proposed rule type", "Transformation logic",
+    ])
+    ws.append([
+        "MP-007",
+        "/DELVRY03/IDOC", "E1EDL20", "VBELN",
+        "/SHP_OBDLV_SAVE_REPLICA05/IDOC", "E1BPOBDLVHDR", "DELIV_NUMB",
+        "DIRECT", "",
+    ])
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    records = read_mapping_proposal(buf.getvalue())
+    assert len(records) == 1
+    assert records[0]["Source parent path"] == "/DELVRY03/IDOC"
+    assert records[0]["Source segment name"] == "E1EDL20"
+    assert records[0]["Source field name"] == "VBELN"
+    assert records[0]["Target field name"] == "DELIV_NUMB"
+    assert records[0]["excel_row"] == 3
+
+
 def test_case_insensitive_sheet_name():
     # Replace 'Mapping Proposal' with lowercase 'mapping proposal'
     raw_xlsx = example_xlsx()

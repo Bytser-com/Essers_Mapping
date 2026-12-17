@@ -11,3 +11,4 @@ uvicorn
 python-multipart
 paramiko
 defusedxml>=0.7.1
+PyJWT[crypto]>=2.8.0

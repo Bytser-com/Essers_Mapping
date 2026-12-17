@@ -1,0 +1,145 @@
+# ==============================================================================
+# AUTH ZONE: IDEMPOTENT GITHUB SSO IDENTITY PROVIDER SYNC JOB
+# - Configures (or updates) Keycloak's built-in `github` Identity Provider in
+#   the `essers-mapping` realm using `kcadm.sh`.
+# - Reads `GITHUB_SSO_CLIENT_ID` and `GITHUB_SSO_CLIENT_SECRET` exclusively from
+#   Secret `keycloak-github-sso-credentials` (zero readable secrets in Git).
+# - Default-Deny RBAC: imports GitHub name & email automatically (`syncMode: FORCE`)
+#   without granting `analyst` by default. New GitHub users receive 403 until an
+#   admin assigns the `analyst` realm role in Keycloak Admin Console.
+# ==============================================================================
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: keycloak-github-idp-sync
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+  labels:
+    app.kubernetes.io/name: keycloak-github-idp-sync
+    app.kubernetes.io/component: idp-sync
+    essers.io/zone: auth
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: keycloak-github-idp-sync
+        app.kubernetes.io/component: idp-sync
+        essers.io/zone: auth
+    spec:
+      serviceAccountName: keycloak-sa
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kcadm-sync
+          image: quay.io/keycloak/keycloak:26.1
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              PLACEHOLDER_PREFIX="CHANGE""_ME_"
+              case "${GITHUB_SSO_CLIENT_ID:-}|${GITHUB_SSO_CLIENT_SECRET:-}" in
+                "|"*|*"|"|"${PLACEHOLDER_PREFIX}"*|*"|${PLACEHOLDER_PREFIX}"*)
+                  echo "Skipping GitHub Identity Provider sync: SSO_GITHUB_CLIENT_ID / SSO_GITHUB_CLIENT_SECRET not configured."
+                  exit 0
+                  ;;
+              esac
+
+              KCADM="/opt/keycloak/bin/kcadm.sh"
+              SERVER="http://keycloak:8080/auth"
+              REALM="essers-mapping"
+
+              echo "Waiting for Keycloak Admin API at ${SERVER}..."
+              i=0
+              until "$KCADM" config credentials \
+                --server "$SERVER" \
+                --realm master \
+                --user "$KC_BOOTSTRAP_ADMIN_USERNAME" \
+                --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" \
+                --config /tmp/kcadm.config >/dev/null 2>&1; do
+                i=$((i + 1))
+                if [ "$i" -ge 30 ]; then
+                  echo "Timed out waiting for Keycloak Admin API"
+                  exit 1
+                fi
+                sleep 5
+              done
+
+              if "$KCADM" get "identity-provider/instances/github" -r "$REALM" --config /tmp/kcadm.config >/dev/null 2>&1; then
+                echo "Updating existing GitHub Identity Provider in realm ${REALM}..."
+                "$KCADM" update "identity-provider/instances/github" -r "$REALM" \
+                  --config /tmp/kcadm.config \
+                  -s enabled=true \
+                  -s displayName="GitHub" \
+                  -s trustEmail=true \
+                  -s storeToken=false \
+                  -s 'config.syncMode=FORCE' \
+                  -s 'config.defaultScope=user:email' \
+                  -s "config.clientId=${GITHUB_SSO_CLIENT_ID}" \
+                  -s "config.clientSecret=${GITHUB_SSO_CLIENT_SECRET}"
+              else
+                echo "Creating GitHub Identity Provider in realm ${REALM}..."
+                "$KCADM" create "identity-provider/instances" -r "$REALM" \
+                  --config /tmp/kcadm.config \
+                  -s alias=github \
+                  -s providerId=github \
+                  -s displayName="GitHub" \
+                  -s enabled=true \
+                  -s trustEmail=true \
+                  -s storeToken=false \
+                  -s 'config.syncMode=FORCE' \
+                  -s 'config.defaultScope=user:email' \
+                  -s "config.clientId=${GITHUB_SSO_CLIENT_ID}" \
+                  -s "config.clientSecret=${GITHUB_SSO_CLIENT_SECRET}"
+              fi
+
+              echo "GitHub Identity Provider synced successfully."
+          env:
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-admin-credentials
+                  key: KC_BOOTSTRAP_ADMIN_USERNAME
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-admin-credentials
+                  key: KC_BOOTSTRAP_ADMIN_PASSWORD
+            - name: GITHUB_SSO_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-github-sso-credentials
+                  key: GITHUB_SSO_CLIENT_ID
+            - name: GITHUB_SSO_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-github-sso-credentials
+                  key: GITHUB_SSO_CLIENT_SECRET
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}

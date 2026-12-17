@@ -32,6 +32,11 @@ public class TargetTreeBuilder {
         this.scopeResolver = new RepeatingScopeResolver(this.xmlSupport);
     }
 
+    /**
+     * Folds a flat list of {@link MappingRule} entries into a deterministic target XML tree
+     * template preserving rule insertion order (via {@link LinkedHashMap}). The compiled template
+     * is stateless and cached per package definition in {@link XmlConversionEngine}.
+     */
     public TargetNodeTemplate buildTemplate(List<MappingRule> rules) {
         if (rules == null || rules.isEmpty()) {
             throw new InvalidMappingPackageException("Mapping package must contain at least one target mapping rule");
@@ -57,10 +62,22 @@ public class TargetTreeBuilder {
             Document sourceDocument,
             List<MappingRule> rules,
             ExpressionEvaluator expressionEvaluator) {
+        TargetNodeTemplate rootTemplate = buildTemplate(rules);
+        return buildTargetDocument(sourceDocument, rootTemplate, expressionEvaluator);
+    }
+
+    /**
+     * Evaluates a pre-compiled {@link TargetNodeTemplate} against {@code sourceDocument} to build
+     * the target H. Essers XML DOM tree, expanding repeating source scopes along the way.
+     */
+    public Document buildTargetDocument(
+            Document sourceDocument,
+            TargetNodeTemplate rootTemplate,
+            ExpressionEvaluator expressionEvaluator) {
         Objects.requireNonNull(sourceDocument, "sourceDocument must not be null");
+        Objects.requireNonNull(rootTemplate, "rootTemplate must not be null");
         Objects.requireNonNull(expressionEvaluator, "expressionEvaluator must not be null");
 
-        TargetNodeTemplate rootTemplate = buildTemplate(rules);
         Document targetDocument = xmlSupport.newEmptyDocument();
         ScopedSourceContext rootContext = ScopedSourceContext.fromDocument(xmlSupport, sourceDocument);
 
@@ -118,6 +135,8 @@ public class TargetTreeBuilder {
         }
     }
 
+    // Emits a leaf element, repeating it once per matching source element when its own rules
+    // reference a repeating source path not yet bound by an enclosing container scope.
     private void emitLeafNode(
             Document targetDoc,
             Element parentElement,
@@ -171,6 +190,9 @@ public class TargetTreeBuilder {
         parentElement.appendChild(element);
     }
 
+    // Emits a container element once per matched repeating source instance (pushing each source
+    // element onto the scope stack so all descendant rules stay aligned to that same instance),
+    // or once under the current scope when no new repeating source level applies.
     private void emitContainerNode(
             Document targetDoc,
             Element parentElement,
@@ -275,6 +297,7 @@ public class TargetTreeBuilder {
             return childElements.isEmpty();
         }
 
+        /** Source paths referenced directly on this node's own attributes and leaf rules. */
         Set<XmlPath> ownSourcePaths() {
             Set<XmlPath> paths = new LinkedHashSet<>();
             collectRuleSourcePaths(attributeRules.values(), paths);
@@ -282,6 +305,7 @@ public class TargetTreeBuilder {
             return paths;
         }
 
+        /** Source paths referenced by this node itself or its immediate leaf children (excluding nested containers). */
         Set<XmlPath> directSourcePaths() {
             Set<XmlPath> paths = ownSourcePaths();
             for (TargetNodeTemplate child : childElements.values()) {
@@ -293,6 +317,7 @@ public class TargetTreeBuilder {
             return paths;
         }
 
+        /** All source paths referenced anywhere in this node's entire target subtree. */
         Set<XmlPath> subtreeSourcePaths() {
             Set<XmlPath> paths = new LinkedHashSet<>();
             collectSubtreeSourcePaths(paths);

@@ -23,8 +23,9 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from scripts.errors import ProposalConflictError, ProposalNotFoundError, StorageError
+from scripts.errors import MappingConversionError, ProposalConflictError, ProposalNotFoundError, StorageError
 from services.approval import approve_proposal
+from services.auth import AuthenticatedUser, require_authorized_user
 from services.metrics import metrics
 from services.proposal_files import (
     METADATA_FILES,
@@ -69,7 +70,7 @@ ERROR_RESPONSES: dict[int | str, dict] = {
     409: {
         "description": "Proposal cannot be approved in its current status (e.g. AI review running)"
     },
-    422: {"description": "Proposal rejected by AI review"},
+    422: {"description": "Proposal rejected by AI review or contains invalid mapping rules"},
     502: {
         "description": "The shared SFTP storage is not reachable, the AI review could not complete or the conversion failed"
     },
@@ -105,14 +106,20 @@ def _convert_and_remove_proposal(
     company: str,
     version: str,
     proposal_type: str,
-) -> bool:
+    *,
+    overridden: bool = False,
+    approved_by: str | None = None,
+) -> tuple[bool, str | None, bool]:
     """Convert an accepted proposal to a mapping package and remove the proposal.
 
-    Returns False when the conversion fails: the proposal then goes back to the analyst
-    (IN_REVIEW) with conversion_status FAILED, so they see which step went wrong and can
-    approve it again.
+    Returns ``(succeeded, error_message, is_validation_error)``. When conversion fails,
+    the proposal returns to ``IN_REVIEW`` with ``conversion_status`` ``FAILED``.
     """
-    from services.packages import DEFAULT_USER, convert_excel_to_package, format_semver, set_active_version
+    from services.packages import (
+        DEFAULT_USER,
+        convert_excel_to_package,
+        format_semver,
+    )
     from services.proposal_files import delete_proposal_after_conversion, find_proposal
 
     try:
@@ -122,9 +129,15 @@ def _convert_and_remove_proposal(
         with storage.session() as s:
             location = find_proposal(s, company, version, proposal_type)
             meta = read_metadata(s, location)
-            user_created = meta.get('uploadUser') or meta.get('upload_user') or meta.get('createdBy') or DEFAULT_USER
-            package_ver = meta.get('package_version') or format_semver(version)
-            description = meta.get('approval_description') or None
+            user_created = (
+                approved_by
+                or meta.get("uploadUser")
+                or meta.get("upload_user")
+                or meta.get("createdBy")
+                or DEFAULT_USER
+            )
+            package_ver = meta.get("package_version") or format_semver(version)
+            description = meta.get("approval_description") or None
 
         _, sftp_path = convert_excel_to_package(
             pkg_storage,
@@ -136,25 +149,34 @@ def _convert_and_remove_proposal(
             package_version=package_ver,
             description=description,
         )
-        # The new version becomes the active version of the customer for this type
-        set_active_version(pkg_storage, company, version, proposal_type, updated_by=user_created)
+        # Newly converted packages stay inactive until an analyst activates them in Version Control.
     except Exception as exc:
+        is_validation_error = isinstance(exc, MappingConversionError)
         logger.warning(
             "Conversion of %s/%s/%s failed: %s", company, version, proposal_type, exc
         )
+        failure_fields = {
+            "status": (
+                ProposalStatus.RETURNED.value
+                if overridden
+                else ProposalStatus.IN_REVIEW.value
+            ),
+            # Validation errors are deterministic (analyst must fix the Excel); only technical
+            # failures set ai_status='FAILED' so /ai-retry does not re-run Gemini on invalid rules.
+            "ai_status": None if is_validation_error else "FAILED",
+            "conversion_error": str(exc),
+            CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
+        }
+        if overridden:
+            failure_fields[REVIEW_STATUS_FIELD] = StepStatus.FAILED.value
         _update_metadata(
             storage,
             company,
             version,
             proposal_type,
-            {
-                "status": ProposalStatus.IN_REVIEW.value,
-                "ai_status": "FAILED",
-                "conversion_error": str(exc),
-                CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
-            },
+            failure_fields,
         )
-        return False
+        return False, str(exc), is_validation_error
 
     logger.info(
         "Proposal %s/%s/%s converted and saved to package: %s",
@@ -187,7 +209,7 @@ def _convert_and_remove_proposal(
                 CONVERSION_STATUS_FIELD: StepStatus.SUCCEEDED.value,
             },
         )
-    return True
+    return True, None, False
 
 
 def rejection_message(review_result: dict) -> str:
@@ -219,6 +241,8 @@ def trigger_ai_review(
     proposal_type: str,
     pkg_storage: Storage | None = None,
     review_passed: bool = False,
+    overridden: bool = False,
+    approved_by: str | None = None,
 ) -> dict | None:
     """Download the proposal's Excel file from storage, run the Gemini review,
     and if accepted by AI, convert the proposal to a mapping package on the packages storage.
@@ -281,7 +305,8 @@ def trigger_ai_review(
                 meta = read_metadata(s, location)
                 meta["ai_review"] = review_result
                 meta["status"] = "RETURNED"
-                meta["ai_status"] = "FAILED"
+                # The AI review itself succeeded and found content mistakes; ai_status is only FAILED on technical errors
+                meta["ai_status"] = None
                 # Rejected by the AI: the conversion does not start
                 meta[REVIEW_STATUS_FIELD] = StepStatus.FAILED.value
                 meta[CONVERSION_STATUS_FIELD] = StepStatus.NOT_RUN.value
@@ -297,12 +322,22 @@ def trigger_ai_review(
                     CONVERSION_STATUS_FIELD: StepStatus.RUNNING.value,
                 },
             )
-            if not _convert_and_remove_proposal(
-                storage, pkg_storage, contents, company, version, proposal_type
-            ):
+            converted, conv_error, is_validation_error = _convert_and_remove_proposal(
+                storage,
+                pkg_storage,
+                contents,
+                company,
+                version,
+                proposal_type,
+                overridden=overridden,
+                approved_by=approved_by,
+            )
+            if not converted:
                 review_result = {
                     **review_result,
                     CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
+                    "conversion_error": conv_error,
+                    "conversion_validation_error": is_validation_error,
                 }
             else:
                 review_result = {
@@ -324,7 +359,12 @@ def trigger_ai_review(
             proposal_type,
             exc,
         )
-        if review_passed:
+        if overridden:
+            steps = {
+                REVIEW_STATUS_FIELD: StepStatus.FAILED.value,
+                CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
+            }
+        elif review_passed:
             steps = {
                 REVIEW_STATUS_FIELD: StepStatus.SUCCEEDED.value,
                 CONVERSION_STATUS_FIELD: StepStatus.FAILED.value,
@@ -334,14 +374,18 @@ def trigger_ai_review(
                 REVIEW_STATUS_FIELD: StepStatus.FAILED.value,
                 CONVERSION_STATUS_FIELD: StepStatus.NOT_RUN.value,
             }
-        # Back to the analyst, who can approve it again
+        # Back to the analyst, who can approve (or override) it again
         _update_metadata(
             storage,
             company,
             version,
             proposal_type,
             {
-                "status": ProposalStatus.IN_REVIEW.value,
+                "status": (
+                    ProposalStatus.RETURNED.value
+                    if overridden
+                    else ProposalStatus.IN_REVIEW.value
+                ),
                 "ai_status": "FAILED",
                 "ai_review_error": str(exc),
                 **steps,
@@ -404,11 +448,22 @@ def find_stuck_proposals(
                     except Exception:
                         continue
 
-                    # A proposal is stuck in AI review if status is AI_CHECKING_REVIEW
+                    # A proposal is stuck in AI review if status is AI_CHECKING_REVIEW,
+                    # or if the AI review failed technically (RETURNED / IN_REVIEW + ai_status FAILED)
                     status = meta.get("status")
                     if (
                         status == ProposalStatus.AI_CHECKING_REVIEW.value
                         or status == "AI_CHECKING_REVIEW"
+                        # The AI review failed on a technical error (story IT2627T06-155);
+                        # a content rejection has no ai_status FAILED and is not retried
+                        or (
+                            status == ProposalStatus.RETURNED.value
+                            and meta.get("ai_status") == "FAILED"
+                        )
+                        or (
+                            status == ProposalStatus.IN_REVIEW.value
+                            and meta.get("ai_status") == "FAILED"
+                        )
                     ):
                         results.append(ProposalLocation(cust, ver, prop_t, meta_path))
     return results
@@ -418,6 +473,7 @@ def find_stuck_proposals(
 def ai_retry(
     background_tasks: BackgroundTasks,
     storage: Annotated[Storage, Depends(get_proposal_storage)],
+    _current_user: Annotated[AuthenticatedUser, Depends(require_authorized_user)],
     company: Annotated[str | None, Query()] = None,
     version: Annotated[str | None, Query()] = None,
     proposal_type: Annotated[str | None, Query(alias="proposalType")] = None,
@@ -442,6 +498,7 @@ def ai_retry(
         try:
             with storage.session() as s:
                 meta = read_metadata(s, loc)
+                meta["status"] = ProposalStatus.AI_CHECKING_REVIEW.value
                 meta["ai_status"] = "RUNNING"
                 meta.pop("ai_review_error", None)
                 meta.pop("conversion_error", None)
@@ -486,6 +543,7 @@ def ai_retry(
 def approve(
     request: ApproveRequest,
     storage: Annotated[Storage, Depends(get_proposal_storage)],
+    current_user: Annotated[AuthenticatedUser, Depends(require_authorized_user)],
     company: Annotated[str, Query()] = "",
     version: Annotated[str, Query()] = "",
     proposal_type: Annotated[str, Query(alias="proposalType")] = "",
@@ -530,32 +588,47 @@ def approve(
             result.version,
             result.proposal_type,
         )
+    approved_by = None if current_user.sub == "auth-disabled" else current_user.display_name
     review_result = trigger_ai_review(
         storage,
         result.company,
         result.version,
         result.proposal_type,
         review_passed=result.review_passed,
+        overridden=result.overridden,
+        approved_by=approved_by,
     )
 
     if review_result is None:
-        raise HTTPException(
-            status_code=502,
-            detail="De AI-controle kon niet worden voltooid. Het voorstel staat terug op 'In review'; "
-            "keur het later opnieuw goed.",
+        detail = (
+            "De omzetting na overschrijving kon niet worden voltooid. Het voorstel staat terug op "
+            "'Teruggestuurd'; probeer het later opnieuw te overschrijven."
+            if result.overridden
+            else "De AI-controle kon niet worden voltooid. Het voorstel staat terug op 'In review'; "
+            "keur het later opnieuw goed."
         )
+        raise HTTPException(status_code=502, detail=detail)
 
     decision = review_result.get("decision", "ACCEPTED")
     if decision == "REJECTED":
         raise HTTPException(status_code=422, detail=rejection_message(review_result))
 
     if review_result.get(CONVERSION_STATUS_FIELD) == StepStatus.FAILED:
-        raise HTTPException(
-            status_code=502,
-            detail="De AI-controle is geslaagd, maar de omzetting naar een mapping package is mislukt. "
+        if review_result.get("conversion_validation_error"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Ongeldige mappingregels in het Excel-voorstel: {review_result.get('conversion_error', '')}",
+            )
+        detail = (
+            "De AI-controle is overschreven, maar de omzetting naar een mapping package is mislukt. "
+            "Het voorstel staat terug op 'Teruggestuurd'; probeer het opnieuw te overschrijven om "
+            "enkel de omzetting opnieuw te proberen."
+            if result.overridden
+            else "De AI-controle is geslaagd, maar de omzetting naar een mapping package is mislukt. "
             "Het voorstel staat terug op 'In review'; keur het opnieuw goed om enkel de omzetting "
-            "opnieuw te proberen.",
+            "opnieuw te proberen."
         )
+        raise HTTPException(status_code=502, detail=detail)
 
     return {
         "status": "ACCEPTED",

@@ -1,0 +1,49 @@
+# ==============================================================================
+# ENVOY GATEWAY HELM VALUES — PRODUCTION (MetalLB IP: 192.168.100.201)
+# Chart: oci://docker.io/envoyproxy/gateway-helm
+#
+# Install command:
+#   helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
+#     --version v1.10.1 \
+#     --namespace envoy-gateway-system \
+#     --create-namespace \
+#     -f Kubernetes/cluster-addons/envoy-gateway/values-production.yaml
+# ==============================================================================
+crds:
+  enabled: true
+
+kubernetesClusterDomain: essers-k8s-production.lan
+
+podDisruptionBudget:
+  minAvailable: 1
+
+deployment:
+  replicas: 2
+  pod:
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  control-plane: envoy-gateway
+  envoyGateway:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 192Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+config:
+  envoyGateway:
+    gateway:
+      controllerName: gateway.envoyproxy.io/gatewayclass-controller
+    provider:
+      type: Kubernetes
+    logging:
+      level:
+        default: info

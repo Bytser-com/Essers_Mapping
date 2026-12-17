@@ -31,16 +31,13 @@ public sealed interface ClaimReadResult
         return new TransientReadFailure(claimed, failure);
     }
 
-    final class AlreadyClaimed implements ClaimReadResult {
+    record AlreadyClaimed() implements ClaimReadResult {
         private static final AlreadyClaimed INSTANCE = new AlreadyClaimed();
-
-        private AlreadyClaimed() {
-        }
     }
 
     record Ready(ClaimedInterface claimed, byte[] payload) implements ClaimReadResult {
         public Ready {
-            Objects.requireNonNull(claimed, "claimed must not be null");
+            Objects.requireNonNull(claimed, DomainValidation.CLAIMED_REQUIRED);
             payload = payload != null ? payload : new byte[0];
         }
 
@@ -71,7 +68,7 @@ public sealed interface ClaimReadResult
             InterfacePayloadTooLargeException failure
     ) implements ClaimReadResult {
         public PayloadTooLarge {
-            Objects.requireNonNull(claimed, "claimed must not be null");
+            Objects.requireNonNull(claimed, DomainValidation.CLAIMED_REQUIRED);
             Objects.requireNonNull(failure, "failure must not be null");
         }
     }
@@ -81,7 +78,7 @@ public sealed interface ClaimReadResult
             RuntimeStorageException failure
     ) implements ClaimReadResult {
         public TransientReadFailure {
-            Objects.requireNonNull(claimed, "claimed must not be null");
+            Objects.requireNonNull(claimed, DomainValidation.CLAIMED_REQUIRED);
             Objects.requireNonNull(failure, "failure must not be null");
         }
     }

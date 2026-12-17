@@ -1,6 +1,7 @@
 """Input and output data structures of the mapping pipeline."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,6 +18,8 @@ class MappingSettings:
     provider: str = ''              # optional provider override
     source_dir: Path | None = None  # uploaded customer XML folder
     proposal_type: str = 'inbound'  # historical direction used for this proposal
+    # Asked before every AI batch; False when another worker took the upload over (several replicas)
+    still_owner: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
 
     @property
     def history_direction(self) -> str:

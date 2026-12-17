@@ -41,12 +41,12 @@ class SwaggerEndpointTest {
     @TestPropertySource(properties = { "ENVIRONMENT=testing", "runtime.poller.enabled=false" })
     class TestingSwaggerTest {
         @Autowired
-        private WebApplicationContext context;
+        private WebApplicationContext testingContext;
 
         @Test
         @DisplayName("Swagger endpoints respond when ENVIRONMENT is testing")
         void swaggerEnabledInTesting() throws Exception {
-            MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
+            MockMvc mvc = MockMvcBuilders.webAppContextSetup(testingContext).build();
             mvc.perform(get("/docs"))
                     .andExpect(status().is3xxRedirection())
                     .andExpect(header().string("Location", "/swagger-ui/index.html"));
@@ -60,12 +60,12 @@ class SwaggerEndpointTest {
     @TestPropertySource(properties = { "ENVIRONMENT=production", "SWAGGER_ENABLED=true", "runtime.poller.enabled=false" })
     class ProductionSwaggerTest {
         @Autowired
-        private WebApplicationContext context;
+        private WebApplicationContext productionContext;
 
         @Test
         @DisplayName("Swagger endpoints return 404 when ENVIRONMENT is production")
         void swaggerDisabledInProduction() throws Exception {
-            MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
+            MockMvc mvc = MockMvcBuilders.webAppContextSetup(productionContext).build();
             mvc.perform(get("/swagger")).andExpect(status().isNotFound());
             mvc.perform(get("/docs")).andExpect(status().isNotFound());
             mvc.perform(get("/v3/api-docs")).andExpect(status().isNotFound());
@@ -77,12 +77,12 @@ class SwaggerEndpointTest {
     @TestPropertySource(properties = { "ENVIRONMENT=staging", "runtime.poller.enabled=false" })
     class StagingSwaggerTest {
         @Autowired
-        private WebApplicationContext context;
+        private WebApplicationContext stagingContext;
 
         @Test
         @DisplayName("Swagger endpoints return 404 when ENVIRONMENT is staging")
         void swaggerDisabledInStaging() throws Exception {
-            MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
+            MockMvc mvc = MockMvcBuilders.webAppContextSetup(stagingContext).build();
             mvc.perform(get("/swagger")).andExpect(status().isNotFound());
             mvc.perform(get("/docs")).andExpect(status().isNotFound());
             mvc.perform(get("/v3/api-docs")).andExpect(status().isNotFound());

@@ -1,4 +1,9 @@
 import { expect, test } from '@playwright/test'
+import { seedOidcSession } from './authHelpers'
+
+test.beforeEach(async ({ page }) => {
+  await seedOidcSession(page)
+})
 
 // E2E tests for the upload card on the Home page.
 // User story 48: fill in the customer before uploading (TC-48-01 to TC-48-03)

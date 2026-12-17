@@ -12,12 +12,13 @@ import logging
 import sys
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 import sftp_service
 from scripts.excel_review import InvalidWorkbook
 from scripts.gemini_review import ReviewUnavailable
 from scripts.pipeline import run_review
+from services.auth import AuthenticatedUser, require_authorized_user
 from sftp_service import (
     SftpError,
     SftpFileNotFoundError,
@@ -58,6 +59,7 @@ async def review_excel(
     companyName: Annotated[str, Query(..., description="Company / client name, e.g. nouryon")],
     type: Annotated[str, Query(..., description="Message / proposal type, e.g. inbound or outbound")],
     versionNumber: Annotated[str, Query(..., description="Version tag or number, e.g. v2 or 2")],
+    _current_user: Annotated[AuthenticatedUser, Depends(require_authorized_user)],
 ) -> dict:
     """Review Excel mapping consistency using Gemini by retrieving workbook from SFTP."""
     if not companyName or not companyName.strip():

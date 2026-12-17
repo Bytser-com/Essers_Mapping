@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "../i18n";
 import {
   fetchPackages as fetchPackagesRequest,
   fetchPackageVersions as fetchPackageVersionsRequest,
@@ -54,7 +55,7 @@ export const useMappingPackageStore = create<MappingPackageState>()((set, get) =
       set({
         packages: null,
         loading: false,
-        error: err instanceof Error ? err.message : "Onbekende fout",
+        error: err instanceof Error ? err.message : t("errors.unknown"),
       });
     }
   },
@@ -69,7 +70,7 @@ export const useMappingPackageStore = create<MappingPackageState>()((set, get) =
       set({
         versions: null,
         versionsLoading: false,
-        versionsError: err instanceof Error ? err.message : "Onbekende fout",
+        versionsError: err instanceof Error ? err.message : t("errors.unknown"),
       });
     }
   },
@@ -99,7 +100,7 @@ export const useMappingPackageStore = create<MappingPackageState>()((set, get) =
       }
       return true
     } catch (err) {
-      set({ activateError: err instanceof Error ? err.message : 'Onbekende fout' })
+      set({ activateError: err instanceof Error ? err.message : t("errors.unknown") })
       return false
     }
   },
@@ -111,7 +112,7 @@ export const useMappingPackageStore = create<MappingPackageState>()((set, get) =
       const versionDetail = await fetchVersionChangesRequest(company, packageType, version)
       set({ versionDetail, versionDetailLoading: false, versionDetailError: null })
     } catch (err) {
-      set({ versionDetailLoading: false, versionDetailError: err instanceof Error ? err.message : 'Onbekende fout' })
+      set({ versionDetailLoading: false, versionDetailError: err instanceof Error ? err.message : t("errors.unknown") })
     }
   },
 }));

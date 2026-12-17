@@ -12,6 +12,8 @@ import zipfile
 from collections import Counter
 from xml.etree import ElementTree as ET
 
+from scripts.file_type import has_zip_magic
+
 NS = {
     "m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
@@ -25,14 +27,21 @@ MAX_CELL_LENGTH = 800
 MAPPING_ID = "Mapping ID"
 TARGET_FIELD_NAME = "Target field name"
 SOURCE_FULL_PATH = "Source full path"
+SOURCE_PARENT_PATH = "Source parent path"
+SOURCE_FIELD_NAME = "Source field name"
 RULE_TYPE = "Proposed rule type"
 
-# These names match the Mapping Proposal worksheet's row 2.
+# These names match row 2 of both the v6/v7 and legacy Mapping Proposal worksheets.
 FIELDS = (
     MAPPING_ID,
-    "Target segment path",
-    TARGET_FIELD_NAME,
+    SOURCE_PARENT_PATH,
+    "Source segment name",
+    SOURCE_FIELD_NAME,
     SOURCE_FULL_PATH,
+    "Target parent path",
+    "Target segment path",
+    "Target segment name",
+    TARGET_FIELD_NAME,
     RULE_TYPE,
     "Fixed value",
     "Transformation logic",
@@ -48,11 +57,15 @@ FIELDS = (
     "Reviewer corrected condition logic",
 )
 
-REQUIRED_HEADERS = {
+REQUIRED_BASE_HEADERS = {
     MAPPING_ID,
     TARGET_FIELD_NAME,
     RULE_TYPE,
+}
+SOURCE_HEADER_ALTERNATIVES = {
     SOURCE_FULL_PATH,
+    SOURCE_PARENT_PATH,
+    SOURCE_FIELD_NAME,
 }
 
 
@@ -156,6 +169,8 @@ def read_mapping_proposal(contents: bytes) -> list[dict[str, str]]:
     """Return nonempty mapping rows from the upload, with original row numbers."""
     if not contents or len(contents) > MAX_FILE_BYTES:
         raise InvalidWorkbook("Excel file is empty or exceeds the 5 MB limit.")
+    if not has_zip_magic(contents):
+        raise InvalidWorkbook("Invalid or unsupported .xlsx workbook.")
     try:
         with zipfile.ZipFile(io.BytesIO(contents)) as archive:
             if sum(info.file_size for info in archive.infolist()) > MAX_UNCOMPRESSED_BYTES:
@@ -167,8 +182,11 @@ def read_mapping_proposal(contents: bytes) -> list[dict[str, str]]:
         raise InvalidWorkbook("Invalid or unsupported .xlsx workbook.") from error
 
     headers = dict(rows.get(2, {}))
-    if not REQUIRED_HEADERS.issubset(set(headers.values())):
-        missing = sorted(REQUIRED_HEADERS - set(headers.values()))
+    header_values = set(headers.values())
+    missing = sorted(REQUIRED_BASE_HEADERS - header_values)
+    if not (header_values & SOURCE_HEADER_ALTERNATIVES):
+        missing.append(SOURCE_FULL_PATH)
+    if missing:
         raise InvalidWorkbook(f"Missing required column(s): {', '.join(missing)}")
 
     result = []

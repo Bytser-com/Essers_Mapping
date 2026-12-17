@@ -7,6 +7,7 @@ import openpyxl
 import pytest
 
 from scripts import config
+from scripts.mapping_expressions import FieldExpression
 from scripts.models import MappingEntry, MappingPackage, PackageMeta
 from services.packages import (
     build_package_path,
@@ -70,7 +71,14 @@ def test_remote_package_path_uses_the_packages_dir():
 
 
 def test_save_mapping_package_attaches_metadata_and_writes_json(packages_root, packages_storage):
-    package = MappingPackage(mappings=[MappingEntry(source_path='/A/B', target_path='/C/D')])
+    package = MappingPackage(mappings=[
+        MappingEntry(
+            mapping_type='1:1',
+            target_path='/C/D',
+            data_type='S',
+            expression=FieldExpression(path='/A/B'),
+        ),
+    ])
 
     path = save_mapping_package(packages_storage, package, 'Nouryon', '1', 'Inbound',
                                 user_created='analist_b', package_version='1.0.0', now=NOW)
@@ -79,9 +87,14 @@ def test_save_mapping_package_attaches_metadata_and_writes_json(packages_root, p
     assert package.meta == PackageMeta(client_name='nouryon', package_version='1.0.0', package_type='inbound',
                                        date_created='2026-11-20T10:00:00Z', user_created='analist_b')
     stored = json.loads((packages_root / 'nouryon/v1/inbound/MPackage.json').read_text(encoding='utf-8'))
-    assert stored['schema_version'] == '1.0'
+    assert stored['schema_version'] == '3.0'
     assert stored['meta']['client_name'] == 'nouryon'
-    assert stored['mappings'] == [{'source_path': '/A/B', 'target_path': '/C/D'}]
+    assert stored['mappings'] == [{
+        'mapping_type': '1:1',
+        'target_path': '/C/D',
+        'data_type': 'S',
+        'expression': {'type': 'field', 'path': '/A/B'},
+    }]
 
 
 def test_approval_description_is_stored_in_the_package_metadata(packages_root, packages_storage):

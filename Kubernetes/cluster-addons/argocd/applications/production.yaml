@@ -20,7 +20,9 @@ spec:
       - CreateNamespace=true
       - RespectIgnoreDifferences=true
       - ServerSideApply=true
-  # Keep image digests promoted by service-cd.yml and replica counts scaled by HPA/KEDA.
+  # Hybrid GitOps: Argo CD reconciles all Kubernetes manifests and config with
+  # selfHeal=true, while service-cd.yml promotes immutable tested @sha256:...
+  # digests on Testing -> main merges and HPA/KEDA manage live replica counts.
   ignoreDifferences:
     - group: apps
       kind: Deployment
@@ -33,3 +35,9 @@ spec:
         - /spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt
       jqPathExpressions:
         - .spec.template.spec.containers[].image
+    - group: keda.sh
+      kind: ScaledObject
+      managedFieldsManagers:
+        - keda-operator
+      jsonPointers:
+        - /metadata/labels/scaledobject.keda.sh~1name

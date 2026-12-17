@@ -98,7 +98,13 @@ def approve_proposal(
                 "De AI-controle is al bezig; dit voorstel kan niet opnieuw goedgekeurd worden"
             )
         if override:
-            if status not in OVERRIDABLE_STATUSES:
+            ai_review = data.get("ai_review")
+            is_content_rejection = (
+                status in OVERRIDABLE_STATUSES
+                and isinstance(ai_review, dict)
+                and ai_review.get("decision") == "REJECTED"
+            )
+            if not is_content_rejection:
                 raise ProposalConflictError(
                     "Alleen een voorstel dat door de AI-controle is afgekeurd, kan overschreven worden"
                 )

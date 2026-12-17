@@ -54,14 +54,22 @@ def convert(storage, filename='proposal.xlsx', content=None, **overrides):
 
 @pytest.mark.parametrize(('filename', 'content', 'detail'), [
     ('data.txt', b'plain text', 'Only Excel files'),
+    ('spoofed.xlsx', b'%PDF-1.4 fake pdf', 'Only Excel files'),
     ('empty.xlsx', b'', 'empty'),
-    ('corrupt.xlsx', b'not a zip or excel', 'Failed to parse Excel workbook'),
+    ('corrupt.xlsx', b'\x50\x4b\x03\x04corrupted zip body', 'Failed to parse Excel workbook'),
 ])
 def test_convert_rejects_unusable_files(storage, filename, content, detail):
     with pytest.raises(HTTPException) as error:
         convert(storage, filename=filename, content=content)
     assert error.value.status_code == 400
     assert detail in error.value.detail
+
+
+def test_convert_accepts_valid_excel_regardless_of_extension(storage, packages_root):
+    result = convert(storage, filename='proposal_no_ext')
+
+    assert result.status == 'success'
+    assert result.mapping_count == 1
 
 
 def test_convert_stores_the_package(storage, packages_root):
@@ -105,3 +113,18 @@ def test_convert_routes_are_not_exposed(path):
 def test_packages_storage_dependency(monkeypatch):
     monkeypatch.setenv('SFTP_SHARED_HOST', '')
     assert isinstance(convert_router.get_packages_storage(), LocalStorage)
+
+
+def test_convert_surfaces_mapping_conversion_error_details(storage):
+    from tests.conftest import make_v7_workbook
+
+    content = make_v7_workbook([[
+        'MP-009', '/DELVRY03/IDOC', 'E1EDL20', 'INCO2_L',
+        '/SHP_OBDLV_SAVE_REPLICA05/IDOC', 'E1BPOBDLVHDR', 'INCOTERMS2',
+        'FALLBACK', 'Use INCO2_L if filled, else INCO2',
+    ]])
+
+    with pytest.raises(HTTPException) as error:
+        convert(storage, content=content)
+    assert error.value.status_code == 400
+    assert 'Row 3 (MP-009)' in error.value.detail

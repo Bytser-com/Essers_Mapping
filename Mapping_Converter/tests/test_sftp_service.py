@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from models import MappingEntry, MappingPackage
+from scripts.mapping_expressions import FieldExpression
 from sftp_service import (
     SftpConfig,
     SftpFileNotFoundError,
@@ -121,7 +122,16 @@ def test_save_json_to_sftp_with_mocked_paramiko():
 
 
 def test_save_mapping_package_to_sftp_attaches_metadata():
-    package = MappingPackage(mappings=[MappingEntry(source_path="/A/B", target_path="/C/D")])
+    package = MappingPackage(
+        mappings=[
+            MappingEntry(
+                mapping_type="1:1",
+                target_path="/C/D",
+                data_type="S",
+                expression=FieldExpression(path="/A/B"),
+            )
+        ]
+    )
 
     with patch(
         "sftp_service.save_json_to_sftp", return_value="/Packages/nouryon/v1/inbound/MPackage.json"
@@ -136,7 +146,7 @@ def test_save_mapping_package_to_sftp_attaches_metadata():
         )
         assert res == "/Packages/nouryon/v1/inbound/MPackage.json"
         assert mock_save.called
-        assert package.schema_version == "1.0"
+        assert package.schema_version == "3.0"
         assert package.meta is not None
         assert package.meta.client_name == "nouryon"
         assert package.meta.package_version == "1.0.0"
@@ -145,15 +155,25 @@ def test_save_mapping_package_to_sftp_attaches_metadata():
         assert "T" in package.meta.date_created
 
 
+def _minimal_xlsx_bytes() -> bytes:
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("xl/workbook.xml", "<workbook/>")
+    return buf.getvalue()
+
+
 def test_download_proposal_excel_from_sftp_local_fallback(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCAL_SFTP_SHARED_DIR", str(tmp_path))
     config = SftpConfig(host="local", proposals_dir="/Proposals")
+    xlsx_bytes = _minimal_xlsx_bytes()
 
-    # Create dummy proposal directory structure in tmp_path
+    # Create dummy proposal directory structure in tmp_path (even without .xlsx extension)
     proposal_dir = tmp_path / "Proposals" / "nouryon" / "v2" / "inbound"
     proposal_dir.mkdir(parents=True, exist_ok=True)
     excel_file = proposal_dir / "MProposal-Nouryon_V2.xlsx"
-    excel_file.write_bytes(b"dummy excel bytes")
+    excel_file.write_bytes(xlsx_bytes)
 
     contents, path = download_proposal_excel_from_sftp(
         company="Nouryon",
@@ -161,11 +181,33 @@ def test_download_proposal_excel_from_sftp_local_fallback(tmp_path, monkeypatch)
         proposal_type="inbound",
         config=config,
     )
-    assert contents == b"dummy excel bytes"
+    assert contents == xlsx_bytes
     assert "MProposal-Nouryon_V2.xlsx" in path
 
 
+def test_download_proposal_excel_from_sftp_local_fallback_no_extension(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCAL_SFTP_SHARED_DIR", str(tmp_path))
+    config = SftpConfig(host="local", proposals_dir="/Proposals")
+    xlsx_bytes = _minimal_xlsx_bytes()
+
+    proposal_dir = tmp_path / "Proposals" / "nouryon" / "v2" / "inbound"
+    proposal_dir.mkdir(parents=True, exist_ok=True)
+    (proposal_dir / "fake.xlsx").write_bytes(b"not an excel file")
+    (proposal_dir / "MProposal-Nouryon_V2").write_bytes(xlsx_bytes)
+
+    contents, path = download_proposal_excel_from_sftp(
+        company="Nouryon",
+        version="2",
+        proposal_type="inbound",
+        config=config,
+    )
+    assert contents == xlsx_bytes
+    assert path.endswith("MProposal-Nouryon_V2")
+
+
 def test_download_proposal_excel_from_sftp_with_mocked_paramiko():
+    import io
+
     config = SftpConfig(
         host="mock-sftp-host",
         port=2222,
@@ -173,12 +215,20 @@ def test_download_proposal_excel_from_sftp_with_mocked_paramiko():
         password="secretpassword",
         proposals_dir="/Proposals",
     )
+    xlsx_bytes = _minimal_xlsx_bytes()
 
     mock_transport = MagicMock()
     mock_sftp = MagicMock()
-    mock_file = MagicMock()
-    mock_file.read.return_value = b"remote excel bytes"
-    mock_sftp.open.return_value.__enter__.return_value = mock_file
+
+    def fake_open(path, mode="r"):
+        cm = MagicMock()
+        if path.endswith("proposal.json"):
+            cm.__enter__.return_value = io.StringIO("{}")
+        else:
+            cm.__enter__.return_value = io.BytesIO(xlsx_bytes)
+        return cm
+
+    mock_sftp.open.side_effect = fake_open
 
     def fake_listdir(path):
         if path in ("/Proposals", "/proposals"):
@@ -203,7 +253,7 @@ def test_download_proposal_excel_from_sftp_with_mocked_paramiko():
             proposal_type="inbound",
             config=config,
         )
-        assert contents == b"remote excel bytes"
+        assert contents == xlsx_bytes
         assert path == "/Proposals/nouryon/v2/inbound/MProposal-Nouryon_V2.xlsx"
 
 

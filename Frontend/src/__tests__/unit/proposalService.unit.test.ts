@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { approveProposal, CONVERTER_API, deleteProposal, EXCEL_ONLY_MESSAGE, getProposal, getProposalFile, isExcelFile, uploadProposalFile, VERSION_CONTROL_API } from '../../services/proposalService'
+import { approveProposal, CONVERTER_API, deleteProposal, EXCEL_ONLY_MESSAGE, getProposal, getProposalFile, isExcelFile, retryAiReview, uploadProposalFile, VERSION_CONTROL_API } from '../../services/proposalService'
 // Fake fetch response: only the fields proposalService reads
 function respond(status: number, body?: unknown) {
   return vi.fn().mockResolvedValue({ ok: status >= 200 && status < 300, status, json: async () => body })
@@ -30,11 +30,23 @@ describe('proposalService', () => {
       await expect(uploadProposalFile('brunos', 'v1', 'inbound', pdf)).rejects.toThrow(EXCEL_ONLY_MESSAGE)
     })
 
-    it('recognises .xlsx files regardless of case', () => {
-      expect(isExcelFile(new File([''], 'a.xlsx'))).toBe(true)
-      expect(isExcelFile(new File([''], 'A.XLSX'))).toBe(true)
-      expect(isExcelFile(new File([''], 'a.pdf'))).toBe(false)
-      expect(isExcelFile(new File([''], 'a.xlsx.pdf'))).toBe(false)
+    it('recognises .xlsx files by magic bytes and OOXML header regardless of extension', async () => {
+      const makeZip = (entry: string) => {
+        const nameBytes = new TextEncoder().encode(entry)
+        const buf = new Uint8Array(30 + nameBytes.length)
+        buf.set([0x50, 0x4b, 0x03, 0x04], 0)
+        buf[26] = nameBytes.length & 0xff
+        buf[27] = (nameBytes.length >> 8) & 0xff
+        buf.set(nameBytes, 30)
+        return buf
+      }
+      const xlsxBytes = makeZip('xl/workbook.xml')
+      expect(await isExcelFile(new File([xlsxBytes], 'a.xlsx'))).toBe(true)
+      expect(await isExcelFile(new File([xlsxBytes], 'A.XLSX'))).toBe(true)
+      expect(await isExcelFile(new File([xlsxBytes], 'proposal_no_ext'))).toBe(true)
+      expect(await isExcelFile(new File(['%PDF-1.4'], 'a.xlsx'))).toBe(false)
+      expect(await isExcelFile(new File([makeZip('word/document.xml')], 'a.xlsx'))).toBe(false)
+      expect(await isExcelFile(new File([''], 'a.pdf'))).toBe(false)
     })
   })
 
@@ -379,6 +391,59 @@ describe('proposalService', () => {
       // Act + Assert
       await expect(deleteProposal('vanroey', 'v2', 'inbound', 'vanroey')).rejects.toThrow(
         'De bestanden zijn tijdelijk niet bereikbaar (status 502)'
+      )
+    })
+  })
+
+  // Story IT2627T06-155: start a failed AI review again
+  describe('retryAiReview', () => {
+    it('TC-155 posts company, version and proposalType to the converter', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, { status: 'ok', retried_count: 1 }))
+
+      // Act
+      await retryAiReview('brunos', 'v3', 'inbound')
+
+      // Assert
+      expect(fetch).toHaveBeenCalledWith(
+        `${CONVERTER_API}/ai-retry?company=brunos&version=v3&proposalType=inbound`,
+        { method: 'POST' },
+      )
+    })
+
+    it('TC-155 throws a clear message when the server cannot be reached', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+
+      // Act + Assert
+      await expect(retryAiReview('brunos', 'v3', 'inbound')).rejects.toThrow(
+        'Opnieuw proberen mislukt: de server is niet bereikbaar.'
+      )
+    })
+
+    it('TC-155 throws the backend detail on an error response', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(500, { detail: 'Storage niet bereikbaar' }))
+
+      // Act + Assert
+      await expect(retryAiReview('brunos', 'v3', 'inbound')).rejects.toThrow('Storage niet bereikbaar')
+    })
+
+    it('TC-155 throws a message with the status when the error has no detail', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(503, {}))
+
+      // Act + Assert
+      await expect(retryAiReview('brunos', 'v3', 'inbound')).rejects.toThrow('Opnieuw proberen mislukt (status 503).')
+    })
+
+    it('TC-155 throws when nothing was retried', async () => {
+      // Arrange
+      vi.stubGlobal('fetch', respond(200, { status: 'ok', retried_count: 0 }))
+
+      // Act + Assert
+      await expect(retryAiReview('brunos', 'v3', 'inbound')).rejects.toThrow(
+        'Opnieuw proberen mislukt: het voorstel werd niet gevonden.'
       )
     })
   })

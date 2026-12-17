@@ -13,7 +13,11 @@ import be.pxl.services.runtime.exception.XmlConversionException;
  * Stateless, deterministic recursive-descent arithmetic evaluator backed by {@link BigDecimal}
  * with {@link MathContext#DECIMAL64}.
  *
- * <p>Grammar:
+ * <p>Implemented as a small hand-written parser instead of a scripting engine (such as JS/SpEL)
+ * to prevent arbitrary code execution from mapping packages and avoid binary floating-point
+ * rounding drift on logistics weights and quantities.
+ *
+ * <p>Grammar (lowest to highest precedence):
  * <pre>
  * expr    := term (('+' | '-') term)*
  * term    := unary (('*' | '/') unary)*
@@ -171,6 +175,7 @@ public class FormulaEvaluator {
             return value != null ? value : BigDecimal.ZERO;
         }
 
+        // Caps parenthesis/unary nesting depth to prevent StackOverflowError on crafted formulas.
         private BigDecimal parseWithDepth(Supplier<BigDecimal> action) {
             depth++;
             if (depth > MAX_DEPTH) {

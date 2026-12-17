@@ -22,12 +22,27 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # 2. Allow internal routing to NGINX Ingress Controller (ClusterIP VIP, MetalLB IP, and Pod IPs)
+    # 2. Allow internal routing to Envoy Gateway:
+    #    - 80/443 for ClusterIP/MetalLB VIPs (pre-DNAT / hairpin)
+    #    - 10080/10443 for non-root Envoy Proxy pod targetPorts (post-DNAT in Calico)
     - ports:
         - protocol: TCP
           port: 80
         - protocol: TCP
           port: 443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+      ports:
+        - protocol: TCP
+          port: 10080
+        - protocol: TCP
+          port: 10443
     # 3. Allow outbound connections to Cloudflare Edge protocol (QUIC / HTTP/2 multiplexing)
     - ports:
         - protocol: TCP
