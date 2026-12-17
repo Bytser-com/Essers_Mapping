@@ -52,7 +52,7 @@ public class SecurityConfig {
 
     @Bean
     @SuppressWarnings("java:S4502") // Stateless Bearer-JWT OAuth2 resource server (no session cookies)
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) {
         http
                 .csrf(AbstractHttpConfigurer::disable) // NOSONAR: stateless JWT API without cookie-based sessions
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS));

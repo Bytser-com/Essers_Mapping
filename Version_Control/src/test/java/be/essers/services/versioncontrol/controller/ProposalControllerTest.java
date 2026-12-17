@@ -995,7 +995,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("GET /proposals normalizes uppercase proposalType to lowercase")
     void getProposals_normalizesProposalTypeToLowercase() throws Exception {
-        when(proposalStorageService.listProposals(eq("vanroey"), eq("inbound"))).thenReturn(List.of());
+        when(proposalStorageService.listProposals("vanroey", "inbound")).thenReturn(List.of());
 
         mockMvc.perform(get("/proposals")
                         .param("company", "vanroey")
