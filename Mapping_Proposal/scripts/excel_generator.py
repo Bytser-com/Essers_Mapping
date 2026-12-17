@@ -70,7 +70,9 @@ def _parts(path: str) -> tuple[str, str, str]:
 
 def _reason(mapping: dict) -> str:
     reason = str(mapping.get('reason') or '').strip()
-    issues = mapping.get('validation_issues') or []
+    # Keep raw validator diagnostics in validation_issues.json. For safely
+    # downgraded BLANK rows, only show actionable analyst-facing context.
+    issues = [] if mapping.get('safe_fallback') else (mapping.get('validation_issues') or [])
     fragments = [reason]
     if issues:
         fragments.append('Validation: ' + '; '.join(issues))

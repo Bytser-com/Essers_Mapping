@@ -143,6 +143,8 @@ def build_compact_source(xml_files: list[Path], source_fields: list[dict]) -> di
     Syntax: `Segment[]` repeats as siblings; `@name` is an XML attribute;
     `$` has sampled field values; `#` = [files_present, occurrences].
     `records` contains bounded associated field examples, NOT mapping rules.
+    `paths` is the authoritative flat allowlist, so the model need not
+    reconstruct and accidentally truncate hierarchy from nested keys.
     Removing `[]` from a tree path yields an exact source-inventory path.
     """
     files = sorted(map(Path, xml_files))
@@ -204,6 +206,7 @@ def build_compact_source(xml_files: list[Path], source_fields: list[dict]) -> di
         'format': 'compact-xml-v2',
         'files': len(files),
         'unique_paths': len(source_fields),
+        'paths': sorted({field['path'] for field in source_fields}),
         'tree': tree,
         'records': compact_records,
         'record_groups_omitted': len(repeated - record_segments),

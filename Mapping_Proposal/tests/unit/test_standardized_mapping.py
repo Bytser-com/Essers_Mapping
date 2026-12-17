@@ -13,7 +13,7 @@ def _mapping(source='', target='/Target/Line/Value', rule='DIRECT', **changes):
     value = {
         'source_path': source, 'target_path': target, 'rule_type': rule,
         'confidence': 90, 'requires_review': False, 'review_priority': 'Medium',
-        'reason': 'Example', 'fixed_value': '',
+        'reason': 'Example', 'fixed_value': '', 'fixed_type': '',
         'transformation': '', 'condition': '', 'lookup': '', 'loop': '',
         'review_question': '',
     }
@@ -25,13 +25,14 @@ def test_direct_requires_source_and_empty_calculation():
     valid = _mapping('/Source/Item/Value')
     assert structural_problems(valid, {'/Source/Item/Value'})[1] == []
     invalid = _mapping('/Source/Item/Value', transformation='FORM($1)')
-    assert 'DIRECT must have empty transformation logic' in structural_problems(invalid, {'/Source/Item/Value'})[1]
+    assert any('DIRECT must have empty transformation logic' in error for error in structural_problems(invalid, {'/Source/Item/Value'})[1])
 
 
-def test_fixed_requires_typed_expression_and_no_source():
-    valid = _mapping(rule='FIXED', fixed_value='BE', transformation="FIXED('BE',S)")
+def test_fixed_requires_literal_and_type_not_ai_expression():
+    valid = _mapping(rule='FIXED', fixed_value='BE', fixed_type='S')
     assert structural_problems(valid, set())[1] == []
-    invalid = _mapping(rule='FIXED', source='/Source/Item/Value', fixed_value='BE', transformation='BE')
+    invalid = _mapping(rule='FIXED', source='/Source/Item/Value', fixed_value='BE',
+                       fixed_type='S', transformation="FIXED('BE',S)")
     assert structural_problems(invalid, {'/Source/Item/Value'})[1]
 
 
@@ -91,9 +92,12 @@ def test_export_uses_v8_split_columns_without_loop_sheet(tmp_path):
     loop = json.dumps({'source_segment_path': '/Source/Item', 'target_segment_path': '/Target/Line'})
     proposals = [_mapping(source, target, loop=loop, requires_review=True),
                  _mapping(rule='FIXED', target='/Target/Line/Flag',
-                          fixed_value='BE', transformation="FIXED('BE',S)", loop=loop)]
+                          fixed_value='BE', fixed_type='S', loop=loop)]
     output = tmp_path / 'proposal.xlsx'
-    export_excel(proposals, [], [], [], output, edited_template)
+    accepted, _, _ = validate_mappings(proposals,
+        [{'path': source, 'repeating_ancestors': ['/Source/Item']}],
+        [{'path': target}, {'path': '/Target/Line/Flag'}])
+    export_excel(accepted, [], [], [], output, edited_template)
     workbook = load_workbook(output)
     assert 'Loop Definitions' not in workbook.sheetnames
     assert {'Mapping Proposal', 'Rule Types', 'Summary'} <= set(workbook.sheetnames)
@@ -120,6 +124,9 @@ def test_schema_matches_v8_without_evidence_or_risk():
     assert 'risk_category' not in item['required']
     assert item['properties']['confidence']['minimum'] == 0
     assert item['properties']['confidence']['maximum'] == 100
+    assert 'fixed_type' in item['required']
+    assert item['properties']['fixed_type']['enum'] == ['', 'S', 'I', 'F']
+    assert 'transformation' not in item['properties']
 
 
 def test_validator_does_not_restore_removed_v8_fields():

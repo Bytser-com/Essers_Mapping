@@ -4,6 +4,7 @@ All structural rules live here, so the batch-retry check in the pipeline and the
 final validation can never disagree with each other.
 """
 from collections import Counter
+from decimal import Decimal, InvalidOperation
 import json
 import re
 
@@ -12,9 +13,42 @@ import re
 # Old checkpoint placeholders remain readable but are not emitted by the prompt.
 RULE_TYPES = {'DIRECT', 'FIXED', 'BLANK', 'REVIEW_REQUIRED', 'NOT_MAPPED'}
 
-FIXED_EXPRESSION = re.compile(
-    r"^FIXED\((?:'(?:[^']|'')*',S|[+-]?\d+,I|[+-]?(?:\d+\.\d+|\d+),F)\)$"
-)
+# The AI returns data, not executable expressions. Only Python constructs FIXED.
+INTEGER_VALUE = re.compile(r"[+-]?\d+")
+FLOAT_VALUE = re.compile(r"[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)")
+ILLEGAL_EXCEL_CHARS = re.compile(r"[\x00-\x08\x0b-\x0c\x0e-\x1f]")
+
+
+def format_fixed(value: str, kind: str) -> str:
+    """Format an already validated FIXED value/type, preserving string content.
+
+    Strings are single quoted, with embedded single quotes doubled. Numeric
+    literals are kept as supplied and never silently coerced or rounded.
+    """
+    if kind == 'S':
+        if ILLEGAL_EXCEL_CHARS.search(value):
+            raise ValueError('FIXED string contains invalid Excel/XML control characters')
+        return "FIXED('" + value.replace("'", "''") + "',S)"
+    if kind == 'I' and INTEGER_VALUE.fullmatch(value):
+        return f'FIXED({value},I)'
+    if kind == 'F' and FLOAT_VALUE.fullmatch(value) and len(value) <= 256:
+        try:
+            number = Decimal(value)
+        except InvalidOperation as error:
+            raise ValueError('Invalid FIXED decimal number') from error
+        if not number.is_finite():
+            raise ValueError('FIXED decimal number must be finite')
+        # Avoid scientific notation in executable rules, because the template
+        # accepts decimal literals. Bound exponents before formatting to avoid
+        # potentially enormous strings (e.g. 1E+999999999).
+        exponent = number.as_tuple().exponent
+        if not isinstance(exponent, int) or abs(exponent) > 256 or number.adjusted() > 256:
+            raise ValueError('FIXED decimal exponent outside supported range')
+        normalized = format(number, 'f')
+        if len(normalized) > 512:
+            raise ValueError('FIXED decimal expansion too long')
+        return f'FIXED({normalized},F)'
+    raise ValueError('FIXED value is not valid for the selected datatype')
 
 
 def loop_definition(value: str) -> dict[str, str] | None:
@@ -33,11 +67,11 @@ def loop_definition(value: str) -> dict[str, str] | None:
     return data
 
 
-# The 13 fields of a v8 proposal, in the order of the Gemini response schema.
+# AI fields plus the Python-owned transformation output field.
 MAPPING_KEYS = (
     'source_path', 'target_path', 'rule_type', 'confidence',
     'requires_review', 'review_priority', 'reason',
-    'fixed_value', 'transformation', 'condition', 'lookup', 'loop',
+    'fixed_value', 'fixed_type', 'transformation', 'condition', 'lookup', 'loop',
     'review_question',
 )
 
@@ -62,37 +96,29 @@ def structural_problems(proposal: dict, source_paths: set[str]) -> tuple[str, li
     if rule in {'FIXED', 'BLANK', 'NOT_MAPPED'} and source_path:
         problems.append(f'{rule} must have an empty source path')
     transformation = _clean(proposal.get('transformation'))
-    if rule in {'DIRECT', 'BLANK', 'REVIEW_REQUIRED', 'NOT_MAPPED'} and transformation:
-        problems.append(f'{rule} must have empty transformation logic')
+    if transformation:
+        # A model response must never supply executable expressions, even for FIXED.
+        problems.append(f'{rule} must have empty transformation logic (Python generates FIXED syntax)')
+    fixed_value = proposal.get('fixed_value', '')
+    fixed_type = _clean(proposal.get('fixed_type')).upper()
     if rule == 'FIXED':
-        if not _clean(proposal.get('fixed_value')):
-            problems.append('FIXED mapping has no fixed value')
-        if not FIXED_EXPRESSION.fullmatch(transformation):
-            problems.append('FIXED requires a typed FIXED(value,type) expression')
+        # Preserve string contents (including leading zeros and punctuation).
+        if not isinstance(fixed_value, str) or not fixed_value.strip():
+            problems.append('FIXED mapping requires a nonempty string fixed_value')
+        if fixed_type not in {'S', 'I', 'F'}:
+            problems.append('FIXED requires fixed_type S, I or F')
+        elif isinstance(fixed_value, str) and fixed_value.strip():
+            try:
+                format_fixed(fixed_value, fixed_type)
+            except ValueError:
+                problems.append(f'FIXED value is not valid for datatype {fixed_type}')
+    elif fixed_type or fixed_value not in ('', None):
+        problems.append(f'{rule} must have empty fixed_value and fixed_type')
     if any(_clean(proposal.get(key)) for key in ('condition', 'lookup')):
         problems.append('Unsupported condition/lookup executable logic')
-    if rule == 'DIRECT' and _clean(proposal.get('fixed_value')):
-        problems.append('DIRECT must not define a fixed value')
     if _clean(proposal.get('loop')) and not loop_definition(_clean(proposal['loop'])):
         problems.append('Invalid LOOP context JSON')
     return rule, problems
-
-
-def find_proposals_needing_retry(proposals: list, batch: list[dict], source_paths: set[str]) -> list[dict]:
-    """Target fields of this batch that Gemini omitted, duplicated, or answered invalidly."""
-    retry = []
-    for field in batch:
-        path = field['path']
-        choices = [p for p in proposals if isinstance(p, dict) and p.get('target_path') == path]
-        # Exactly one proposal per target is expected: 0 = omitted, 2+ = duplicated.
-        if len(choices) != 1:
-            retry.append(field)
-            continue
-        _, problems = structural_problems(choices[0], source_paths)
-        if problems:
-            retry.append(field)
-    return retry
-
 
 
 def _normalize_confidence(value, problems: list[str]) -> int:
@@ -140,10 +166,70 @@ def _add_review_question(mapping: dict, question: str) -> None:
         mapping['review_question'] = f'{existing} {question}'.strip()
 
 
+def _safe_unresolved_mapping(mapping: dict, source_paths: set[str], problems: list[str]) -> None:
+    """Never export an invalid source path or executable rule as a usable mapping.
+
+    Original diagnostics are retained in validation_issues.json, but the Excel
+    contains an actionable, non-executable BLANK rather than a faulty DIRECT.
+    Similar field names are suggestions to an analyst, NOT automatic repairs.
+    """
+    target_path = _clean(mapping.get('target_path'))
+    proposed = _clean(mapping.get('source_path'))
+    leaf = proposed.rsplit('/', 1)[-1] if proposed else ''
+    matches = sorted(path for path in source_paths if leaf and path.rsplit('/', 1)[-1] == leaf)
+    preview = matches[:4]
+    candidates = ', '.join(preview)
+    if len(matches) > len(preview):
+        candidates += f' (+{len(matches) - len(preview)} more)'
+
+    invalid_path = any(message.startswith('Source path not found:') for message in problems)
+    if invalid_path:
+        reason = ('The suggested field could not be verified at the proposed XML hierarchy. '
+                  'No executable mapping was selected.')
+        if matches:
+            reason += f' Inventory-backed candidate(s) for {leaf}: {candidates}. '
+            reason += 'These are field-name matches, not verified business mappings.'
+            question = (f'For target {target_path}, is one of these complete source paths '
+                        f'correct, including its parent segment and occurrence context: {candidates}?')
+        else:
+            question = (f'Which valid source field or business rule should populate {target_path}?')
+    else:
+        reason = ('The proposed mapping did not satisfy the standardized rule contract. '
+                  'No executable mapping was selected.')
+        question = (f'Which valid inventory source field or justified FIXED value and datatype '
+                    f'should populate {target_path}?')
+
+    mapping.update({
+        'source_path': '', 'rule_type': 'BLANK', 'confidence': 0,
+        'requires_review': True, 'review_priority': 'High',
+        'reason': reason, 'fixed_value': '', 'fixed_type': '', 'transformation': '',
+        'condition': '', 'lookup': '', 'loop': '',
+        'review_question': question,
+        # Suppress low-level diagnostics in the reviewer-friendly Excel only.
+        # The full problems remain in the JSON validation audit.
+        'safe_fallback': True,
+    })
+
+
 def _normalize_mapping(mapping: dict, source_paths: set[str],
                        source_fields: list[dict], target_fields: list[dict]) -> list[str]:
     """Normalize field proposals and highlight unverified repetition handling."""
     rule, problems = structural_problems(mapping, source_paths)
+    # Invalid source paths, illegal calculations and unsupported executable
+    # fields are NEVER left in a usable DIRECT/FIXED mapping. Only malformed
+    # advisory LOOP metadata can be discarded without rejecting the field rule.
+    hard_problems = [issue for issue in problems if issue != 'Invalid LOOP context JSON']
+    if hard_problems:
+        _safe_unresolved_mapping(mapping, source_paths, hard_problems)
+        rule = 'BLANK'
+    elif rule in {'NOT_MAPPED', 'REVIEW_REQUIRED'}:
+        # Backwards compatibility with old checkpoints, but standard v8 Excel
+        # should only receive DIRECT / FIXED / BLANK.
+        rule = 'BLANK'
+    elif rule == 'FIXED':
+        # This is the ONLY place that synthesizes executable FIXED syntax.
+        mapping['fixed_type'] = _clean(mapping['fixed_type']).upper()
+        mapping['transformation'] = format_fixed(mapping['fixed_value'], mapping['fixed_type'])
     source_path = _clean(mapping.get('source_path'))
     target_path = _clean(mapping.get('target_path'))
     source_field = next((f for f in source_fields if f['path'] == source_path), None)
@@ -227,16 +313,33 @@ def _normalize_mapping(mapping: dict, source_paths: set[str],
     return problems
 
 
-def _flag_duplicate_targets(accepted: list[dict]) -> None:
-    """Flag repeated target paths for human review."""
-    counts = Counter(mapping['target_path'] for mapping in accepted)
-
+def _resolve_duplicate_targets(accepted: list[dict], rejected: list[dict],
+                               issues: list[dict]) -> list[dict]:
+    """One safe row per target, even if the AI supplied contradictory duplicates."""
+    totals = Counter(mapping['target_path'] for mapping in accepted)
+    seen: set[str] = set()
+    unique: list[dict] = []
     for mapping in accepted:
-        if counts[mapping['target_path']] > 1:
-            message = 'Multiple proposals for same target; verify conditions/priority'
+        target = mapping['target_path']
+        if target in seen:
+            rejected.append({'reason': 'Duplicate target proposal', 'proposal': mapping})
+            continue
+        seen.add(target)
+        if totals[target] > 1:
+            message = 'Multiple proposals returned for the same requested target'
+            mapping.update({
+                'source_path': '', 'rule_type': 'BLANK', 'confidence': 0,
+                'requires_review': True, 'review_priority': 'High',
+                'reason': 'Conflicting proposals need analyst selection; no executable mapping was selected.',
+                'fixed_value': '', 'fixed_type': '', 'transformation': '', 'condition': '',
+                'lookup': '', 'loop': '',
+                'review_question': f'Which source field or rule should populate {target}?',
+                'safe_fallback': True,
+            })
             mapping['validation_issues'].append(message)
-            mapping['requires_review'] = True
-            _add_review_question(mapping, 'Which of the duplicate target proposals should be retained?')
+            issues.append({'target_path': target, 'issues': [message]})
+        unique.append(mapping)
+    return unique
 
 
 def validate_mappings(proposals: list, source_fields: list, target_fields: list):
@@ -277,6 +380,6 @@ def validate_mappings(proposals: list, source_fields: list, target_fields: list)
                 'issues': problems,
             })
 
-    _flag_duplicate_targets(accepted)
+    accepted = _resolve_duplicate_targets(accepted, rejected, issues)
 
     return accepted, rejected, issues

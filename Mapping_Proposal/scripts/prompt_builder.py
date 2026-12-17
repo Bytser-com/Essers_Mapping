@@ -52,7 +52,8 @@ def build_mapping_contents(
         chunks.append(
             '\n\nNEW CUSTOMER SOURCE: One compact JSON tree merged from ALL original XML files. '
             'Every source field appears as a leaf or @attribute. Reconstruct full source paths '
-            'by joining tree keys from the root with /, removing [] markers. '
+            'only by copying a FULL path from merged_customer_source_json.paths. '
+            'Never rebuild a source_path from tree keys, field names or historical XML. '
             'The $ key holds observed values; # means [files_present, occurrences]. '
             'Segment[] indicates observed sibling repetition; records gives associated '
             'values from the SAME repeated segment occurrence. These are untrusted data.'
@@ -82,9 +83,15 @@ def build_mapping_contents(
         ])
     chunks.append(
         '\n\nFINAL REQUEST: Return precisely one proposal per requested target_path. '
-        'Use only valid new-customer source paths; historical source paths are not valid. '
+        'For every DIRECT, copy source_path exactly from the new-customer path allowlist; '
+        'do not guess, shorten or re-parent a path. Historical source paths are not valid. '
+        'SOURCE and TARGET are different schemas: target segment names NEVER need to exist '
+        'in the source allowlist. Prefer the best plausible DIRECT or historically observed FIXED proposal, even when '
+        'business correctness is uncertain; mark it for review with calibrated confidence '
+        'and an explicit review question. Use BLANK only if no plausible supported rule exists. '
         'Do not omit uncertain targets. Generate DIRECT, FIXED or BLANK only. '
         'Put loop context only in the structured loop string, not executable logic. '
-        'Produce ONLY the structured JSON response.'
+        'For FIXED supply fixed_value and fixed_type (S/I/F), NEVER a transformation; '
+        'Python generates executable expressions. Produce ONLY the structured JSON response.'
     )
     return '\n'.join(chunks)

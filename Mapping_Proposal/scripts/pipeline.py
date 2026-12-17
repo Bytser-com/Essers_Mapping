@@ -33,7 +33,7 @@ from .excel_generator import export_excel
 from .compact_source import build_compact_source
 from .experiment_tracker import ExperimentTracker
 from .historical_evidence import extract_reference_evidence
-from .mapping_validator import find_proposals_needing_retry, validate_mappings
+from .mapping_validator import validate_mappings
 from .models import MappingResult, MappingSettings, PreviewResult
 from .prompt_builder import build_mapping_contents
 from .safe_files import atomic_writer, confined_path
@@ -123,11 +123,11 @@ def unresolved(target: str) -> dict:
         'source_path': '', 'target_path': target,
         'rule_type': 'BLANK', 'confidence': 0,
         'requires_review': True, 'review_priority': 'High',
-        'reason': 'AI did not produce a valid mapping proposal for this target.',
-        'evidence': '', 'fixed_value': '', 'transformation': '',
+        'reason': 'No mapping proposal was returned for this target; analyst input is required.',
+        'fixed_value': '', 'fixed_type': '', 'transformation': '',
         'condition': '', 'lookup': '', 'loop': '',
-        'review_question': 'Which source field or business rule should populate this target?',
-        'risk_category': 'HIGH', 'validation_issues': [],
+        'review_question': 'Which inventoried source field or business rule should populate this target?',
+        'validation_issues': [],
     }
 
 
@@ -398,7 +398,6 @@ def _run_batches(
     active_adapter: AIProvider | None = None
     try:
         proposals = []
-        source_paths = {f['path'] for f in inputs.source_fields}
         for index, batch in enumerate(inputs.batches, start=1):
             progress.stage = 'ai_provider'
             target_paths = [f['path'] for f in batch]
@@ -418,7 +417,7 @@ def _run_batches(
                 if active_adapter is None:
                     active_adapter = create_provider(provider, ai_settings)
                 batch_proposals = _map_batch(
-                    inputs, batch, source_paths, provider, model, tracker, active_adapter,
+                    inputs, batch, provider, model, tracker, active_adapter,
                 )
             except QuotaExceededError as error:
                 # Add the resume hint; all batches finished so far are on disk.
@@ -525,11 +524,15 @@ def _restore_checkpoint(checkpoint: Path, signature: str, target_paths: list[str
     return None
 
 
-def _map_batch(inputs: _Inputs, batch: list[dict], source_paths: set[str],
-               provider: str, model: str, tracker: ExperimentTracker,
-               adapter: AIProvider) -> list[dict]:
-    """Ask the selected AI provider for one batch; retry invalid targets once."""
-    target_paths = [f['path'] for f in batch]
+def _map_batch(inputs: _Inputs, batch: list[dict], provider: str, model: str,
+               tracker: ExperimentTracker, adapter: AIProvider) -> list[dict]:
+    """One mapping-generation request per batch; validation is fully local.
+
+    This intentionally does NOT make a second model call when a proposed path
+    fails deterministic validation. Transport-level API retries (e.g. 503)
+    remain controlled by the existing provider retry policy.
+    """
+    target_paths = {field['path'] for field in batch}
     batch_proposals = run_ai(
         inputs.source_fields, batch, all_target_fields=inputs.all_target_fields,
         source_documents=inputs.source_docs, historical_pairs=inputs.historical_docs,
@@ -537,23 +540,7 @@ def _map_batch(inputs: _Inputs, batch: list[dict], source_paths: set[str],
         provider=provider, model=model, on_event=tracker.event,
         adapter=adapter,
     )
-    repair = find_proposals_needing_retry(batch_proposals, batch, source_paths)
-    if repair:
-        logger.info(f'AI omitted or invalidated {len(repair)} target(s); retrying those once.')
-        corrections = run_ai(
-            inputs.source_fields, repair, all_target_fields=inputs.all_target_fields,
-            source_documents=inputs.source_docs, historical_pairs=inputs.historical_docs,
-        compact_source=inputs.compact_source,
-            provider=provider, model=model, on_event=tracker.event,
-            adapter=adapter,
-        )
-        # Merge: corrected proposals replace the original ones for those targets.
-        repair_paths = {r['path'] for r in repair}
-        corrected = {p.get('target_path'): p for p in corrections
-                     if isinstance(p, dict) and p.get('target_path') in repair_paths}
-        original = {p.get('target_path'): p for p in batch_proposals
-                    if isinstance(p, dict) and p.get('target_path') in target_paths}
-        original.update(corrected)
-        batch_proposals = [original[p] for p in target_paths if p in original]
-    # Drop anything returned by AI for targets that were not part of this batch.
-    return [p for p in batch_proposals if isinstance(p, dict) and p.get('target_path') in target_paths]
+    # Drop extra, unrequested targets. Invalid or duplicate requested proposals
+    # are handled by local validation, never by a follow-up AI request.
+    return [proposal for proposal in batch_proposals
+            if isinstance(proposal, dict) and proposal.get('target_path') in target_paths]

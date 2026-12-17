@@ -35,11 +35,18 @@
             "type": "string"
           },
           "fixed_value": {
-            "type": "string"
-          },
-          "transformation": {
             "type": "string",
-            "description": "Empty for DIRECT/BLANK. For FIXED, typed FIXED(value,type) expression only."
+            "description": "For FIXED: literal value as a string, without quote delimiters or FIXED() syntax. For DIRECT/BLANK: empty string."
+          },
+          "fixed_type": {
+            "type": "string",
+            "enum": [
+              "",
+              "S",
+              "I",
+              "F"
+            ],
+            "description": "For FIXED: S=string/code, I=integer, F=decimal number. For DIRECT/BLANK: empty string. Preserve leading zeros using S."
           },
           "condition": {
             "type": "string"
@@ -64,7 +71,7 @@
           "review_priority",
           "reason",
           "fixed_value",
-          "transformation",
+          "fixed_type",
           "condition",
           "lookup",
           "loop",
