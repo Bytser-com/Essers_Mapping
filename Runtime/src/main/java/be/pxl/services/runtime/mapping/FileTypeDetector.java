@@ -185,12 +185,6 @@ public final class FileTypeDetector {
         return null;
     }
 
-    private record MagicSignature(String type, byte[] prefix) {
-    }
-
-    private record UnicodeBom(byte[] prefix, int unitBytes, Charset charset) {
-    }
-
     private static String decodeStrict(byte[] bytes, int offset, int length, Charset charset) {
         CharsetDecoder decoder = charset.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
@@ -260,5 +254,49 @@ public final class FileTypeDetector {
             }
         }
         return true;
+    }
+
+    private static final class MagicSignature {
+
+        private final String type;
+        private final byte[] prefix;
+
+        private MagicSignature(String type, byte[] prefix) {
+            this.type = type;
+            this.prefix = prefix;
+        }
+
+        private String type() {
+            return type;
+        }
+
+        private byte[] prefix() {
+            return prefix;
+        }
+    }
+
+    private static final class UnicodeBom {
+
+        private final byte[] prefix;
+        private final int unitBytes;
+        private final Charset charset;
+
+        private UnicodeBom(byte[] prefix, int unitBytes, Charset charset) {
+            this.prefix = prefix;
+            this.unitBytes = unitBytes;
+            this.charset = charset;
+        }
+
+        private byte[] prefix() {
+            return prefix;
+        }
+
+        private int unitBytes() {
+            return unitBytes;
+        }
+
+        private Charset charset() {
+            return charset;
+        }
     }
 }
