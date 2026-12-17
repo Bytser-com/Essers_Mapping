@@ -3,20 +3,59 @@
 All structural rules live here, so the batch-retry check in the pipeline and the
 final validation can never disagree with each other.
 """
+import re
 from collections import Counter
+from decimal import Decimal, InvalidOperation
 
 # The only rule types Gemini may use (also listed in prompt.txt).
-RULE_TYPES = {
-    'DIRECT', 'FIXED', 'DEFAULT_IF_EMPTY', 'DERIVED', 'CONDITIONAL',
-    'LOOKUP', 'LOOP', 'FORMAT_DATE', 'REVIEW_REQUIRED', 'NOT_MAPPED',
-}
+# Only DIRECT/FIXED are generated as executable rules; BLANK means unresolved.
+# Old checkpoint placeholders remain readable but are not emitted by the prompt.
+RULE_TYPES = {'DIRECT', 'FIXED', 'BLANK', 'REVIEW_REQUIRED', 'NOT_MAPPED'}
 
-# The 15 fields of one proposal, in the order of the Gemini response schema.
+# The AI returns data, not executable expressions. Only Python constructs FIXED.
+INTEGER_VALUE = re.compile(r"[+-]?\d+")
+FLOAT_VALUE = re.compile(r"[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)")
+ILLEGAL_EXCEL_CHARS = re.compile(r"[\x00-\x08\x0b-\x0c\x0e-\x1f]")
+
+
+def format_fixed(value: str, kind: str) -> str:
+    """Format an already validated FIXED value/type, preserving string content.
+
+    Strings are single quoted, with embedded single quotes doubled. Numeric
+    literals are kept as supplied and never silently coerced or rounded.
+    """
+    if kind == 'S':
+        if ILLEGAL_EXCEL_CHARS.search(value):
+            raise ValueError('FIXED string contains invalid Excel/XML control characters')
+        return "FIXED('" + value.replace("'", "''") + "',S)"
+    if kind == 'I' and INTEGER_VALUE.fullmatch(value):
+        return f'FIXED({value},I)'
+    if kind == 'F' and FLOAT_VALUE.fullmatch(value) and len(value) <= 256:
+        try:
+            number = Decimal(value)
+        except InvalidOperation as error:
+            raise ValueError('Invalid FIXED decimal number') from error
+        if not number.is_finite():
+            raise ValueError('FIXED decimal number must be finite')
+        # Avoid scientific notation in executable rules, because the template
+        # accepts decimal literals. Bound exponents before formatting to avoid
+        # potentially enormous strings (e.g. 1E+999999999).
+        exponent = number.as_tuple().exponent
+        if not isinstance(exponent, int) or abs(exponent) > 256 or number.adjusted() > 256:
+            raise ValueError('FIXED decimal exponent outside supported range')
+        normalized = format(number, 'f')
+        if len(normalized) > 512:
+            raise ValueError('FIXED decimal expansion too long')
+        return f'FIXED({normalized},F)'
+    raise ValueError('FIXED value is not valid for the selected datatype')
+
+
+# AI fields plus the Python-owned transformation output field.
 MAPPING_KEYS = (
     'source_path', 'target_path', 'rule_type', 'confidence',
-    'requires_review', 'review_priority', 'reason', 'evidence',
-    'fixed_value', 'transformation', 'condition', 'lookup', 'loop',
-    'review_question', 'risk_category',
+    'requires_review', 'review_priority', 'reason',
+    'fixed_value', 'fixed_type', 'transformation', 'condition', 'lookup', 'loop',
+    'review_question',
 )
 
 
@@ -26,49 +65,41 @@ def _clean(value) -> str:
 
 
 def structural_problems(proposal: dict, source_paths: set[str]) -> tuple[str, list[str]]:
-    """Check one proposal's rule type, source path and fixed value.
-
-    Returns the normalised rule type (unknown types become REVIEW_REQUIRED) and
-    the list of problems found.
-    """
+    """Reject non-standard AI rules and any executable logic on DIRECT."""
     source_path = _clean(proposal.get('source_path'))
     rule = _clean(proposal.get('rule_type')).upper()
     problems = []
-    # An unknown rule type is reported and treated as REVIEW_REQUIRED for the
-    # remaining checks (same behaviour as the original validator).
     if rule not in RULE_TYPES:
         problems.append(f'Unknown rule type: {rule}')
-        rule = 'REVIEW_REQUIRED'
-    # Gemini may only use paths that really exist in the new customer's XML.
+        rule = 'BLANK'
     if source_path and source_path not in source_paths:
         problems.append(f'Source path not found: {source_path}')
-    # Only a fixed value, an open review question or an explicit "no mapping
-    # possible" (NOT_MAPPED) may do without a source.
-    if not source_path and rule not in {'FIXED', 'REVIEW_REQUIRED', 'NOT_MAPPED'}:
-        problems.append('Non-FIXED proposal has no source path')
-    # NOT_MAPPED means no source could be found, so a source path contradicts it.
-    if rule == 'NOT_MAPPED' and source_path:
-        problems.append('NOT_MAPPED should have an empty source path')
-    if rule == 'FIXED' and not _clean(proposal.get('fixed_value')):
-        problems.append('FIXED mapping has no fixed value')
+    if not source_path and rule == 'DIRECT':
+        problems.append('DIRECT proposal has no source path')
+    if rule in {'FIXED', 'BLANK', 'NOT_MAPPED'} and source_path:
+        problems.append(f'{rule} must have an empty source path')
+    transformation = _clean(proposal.get('transformation'))
+    if transformation:
+        # A model response must never supply executable expressions, even for FIXED.
+        problems.append(f'{rule} must have empty transformation logic (Python generates FIXED syntax)')
+    fixed_value = proposal.get('fixed_value', '')
+    fixed_type = _clean(proposal.get('fixed_type')).upper()
+    if rule == 'FIXED':
+        # Preserve string contents (including leading zeros and punctuation).
+        if not isinstance(fixed_value, str) or not fixed_value.strip():
+            problems.append('FIXED mapping requires a nonempty string fixed_value')
+        if fixed_type not in {'S', 'I', 'F'}:
+            problems.append('FIXED requires fixed_type S, I or F')
+        elif isinstance(fixed_value, str) and fixed_value.strip():
+            try:
+                format_fixed(fixed_value, fixed_type)
+            except ValueError:
+                problems.append(f'FIXED value is not valid for datatype {fixed_type}')
+    elif fixed_type or fixed_value not in ('', None):
+        problems.append(f'{rule} must have empty fixed_value and fixed_type')
+    if any(_clean(proposal.get(key)) for key in ('condition', 'lookup')):
+        problems.append('Unsupported condition/lookup executable logic')
     return rule, problems
-
-
-def find_proposals_needing_retry(proposals: list, batch: list[dict], source_paths: set[str]) -> list[dict]:
-    """Target fields of this batch that Gemini omitted, duplicated, or answered invalidly."""
-    retry = []
-    for field in batch:
-        path = field['path']
-        choices = [p for p in proposals if isinstance(p, dict) and p.get('target_path') == path]
-        # Exactly one proposal per target is expected: 0 = omitted, 2+ = duplicated.
-        if len(choices) != 1:
-            retry.append(field)
-            continue
-        _, problems = structural_problems(choices[0], source_paths)
-        if problems:
-            retry.append(field)
-    return retry
-
 
 
 def _normalize_confidence(value, problems: list[str]) -> int:
@@ -86,76 +117,155 @@ def _normalize_confidence(value, problems: list[str]) -> int:
     return confidence
 
 
-def _normalize_risk_category(value, problems: list[str]) -> str:
-    """Normalize risk severity, requiring review for unsupported values."""
-    risk_raw = _clean(value).upper()
-
-    if risk_raw in {'LOW', 'MEDIUM', 'HIGH'}:
-        return risk_raw
-
-    if risk_raw == 'NONE':
-        return 'LOW'
-
-    problems.append(
-        f'Risk severity must be LOW/MEDIUM/HIGH; received: {risk_raw or "(empty)"}'
-    )
-    return 'HIGH'
+# Gemini owns exceptional-review decisions for DIRECT and FIXED.
+# Python adds only one review rule: every final BLANK requires review.
+# Technical validation findings remain independent in validation_issues.json.
 
 
-def _requires_review(value, problems: list[str], rule: str) -> bool:
-    """Determine whether the proposal requires human review."""
-    return (
-        value is True
-        or str(value).lower() in {'true', 'yes', '1'}
-        or bool(problems)
-        or rule == 'NOT_MAPPED'
-    )
+def _add_review_question(mapping: dict, question: str) -> None:
+    """Append a concrete validator concern without replacing Gemini's question."""
+    if not question:
+        return
+    existing = _clean(mapping.get('review_question'))
+    if question not in existing:
+        mapping['review_question'] = f'{existing} {question}'.strip()
 
 
-def _normalize_review_priority(mapping: dict, problems: list[str]) -> None:
-    """Assign review priority when a proposal requires review."""
-    if (
-        mapping['requires_review']
-        and str(mapping['review_priority']).lower() not in ('high', 'critical')
-    ):
-        mapping['review_priority'] = (
-            'High' if problems else (mapping['review_priority'] or 'Medium')
-        )
+def _safe_unresolved_mapping(mapping: dict, source_paths: set[str], problems: list[str]) -> None:
+    """Never export an invalid source path or executable rule as a usable mapping.
+
+    Original diagnostics are retained in validation_issues.json, but the Excel
+    contains an actionable, non-executable BLANK rather than a faulty DIRECT.
+    Similar field names are suggestions to an analyst, NOT automatic repairs.
+    """
+    target_path = _clean(mapping.get('target_path'))
+    proposed = _clean(mapping.get('source_path'))
+    leaf = proposed.rsplit('/', 1)[-1] if proposed else ''
+    matches = sorted(path for path in source_paths if leaf and path.rsplit('/', 1)[-1] == leaf)
+    preview = matches[:4]
+    candidates = ', '.join(preview)
+    if len(matches) > len(preview):
+        candidates += f' (+{len(matches) - len(preview)} more)'
+
+    invalid_path = any(message.startswith('Source path not found:') for message in problems)
+    if invalid_path:
+        reason = ('The suggested field could not be verified at the proposed XML hierarchy. '
+                  'No executable mapping was selected.')
+        if matches:
+            reason += f' Inventory-backed candidate(s) for {leaf}: {candidates}. '
+            reason += 'These are field-name matches, not verified business mappings.'
+            question = (f'For target {target_path}, is one of these complete source paths '
+                        f'correct, including its parent segment and occurrence context: {candidates}?')
+        else:
+            question = (f'Which valid source field or business rule should populate {target_path}?')
+    else:
+        reason = ('The proposed mapping did not satisfy the standardized rule contract. '
+                  'No executable mapping was selected.')
+        question = (f'Which valid inventory source field or justified FIXED value and datatype '
+                    f'should populate {target_path}?')
+
+    # A rejected executable rule becomes an unresolved BLANK and must be reviewed.
+    # Keep Gemini's priority; technical defects remain separately audited.
+    ai_priority = mapping.get('review_priority', '')
+    mapping.update({
+        'source_path': '', 'rule_type': 'BLANK', 'confidence': 0,
+        'requires_review': True, 'review_priority': ai_priority,
+        'reason': reason, 'fixed_value': '', 'fixed_type': '', 'transformation': '',
+        'condition': '', 'lookup': '', 'loop': '',
+        'review_question': question,
+        # Suppress low-level diagnostics in the reviewer-friendly Excel only.
+        # The full problems remain in the JSON validation audit.
+        'safe_fallback': True,
+    })
 
 
-def _normalize_mapping(mapping: dict, source_paths: set[str]) -> list[str]:
-    """Normalize mapping fields and return structural validation issues."""
+def _normalize_mapping(mapping: dict, source_paths: set[str],
+                       source_fields: list[dict], target_fields: list[dict]) -> list[str]:
+    """Validate executable fields; force review only for final BLANK rules."""
+    ai_review = mapping.get('requires_review') is True
     rule, problems = structural_problems(mapping, source_paths)
+    # Invalid source paths and unsupported executable fields can never become
+    # usable DIRECT/FIXED mappings, regardless of the AI's review decision.
+    if problems:
+        _safe_unresolved_mapping(mapping, source_paths, problems)
+        rule = 'BLANK'
+    elif rule in {'NOT_MAPPED', 'REVIEW_REQUIRED'}:
+        # Backwards compatibility with old checkpoints, but standard v8 Excel
+        # should only receive DIRECT / FIXED / BLANK.
+        rule = 'BLANK'
+    elif rule == 'FIXED':
+        # This is the ONLY place that synthesizes executable FIXED syntax.
+        mapping['fixed_type'] = _clean(mapping['fixed_type']).upper()
+        mapping['transformation'] = format_fixed(mapping['fixed_value'], mapping['fixed_type'])
+    source_path = _clean(mapping.get('source_path'))
+    target_path = _clean(mapping.get('target_path'))
+    source_field = next((f for f in source_fields if f['path'] == source_path), None)
+    target_field = next((f for f in target_fields if f['path'] == target_path), None)
 
-    mapping['target_path'] = _clean(mapping['target_path'])
-    mapping['source_path'] = _clean(mapping['source_path'])
+    # Older checkpoints may contain advisory LOOP metadata. It is not part of
+    # the current AI schema, has no execution support, and must never create a
+    # validator issue or an automatic review flag.
+    mapping['loop'] = ''
+
+    # DIRECT does not select one occurrence from a repeating source on its own.
+    # Even a plausible name match may require a partner qualifier or condition.
+    source_repeats = (source_field or {}).get('repeating_ancestors', [])
+    target_repeats = (target_field or {}).get('repeating_ancestors', [])
+    if rule == 'DIRECT' and source_repeats:
+        # Repetition alone is NOT an exceptional-review trigger. Analysts
+        # already review every proposal; preserve the occurrence caveat in the
+        # reason without painting high-confidence mappings as review-required.
+        if not target_repeats:
+            caveat = (
+                f'Note: source segment {source_repeats[-1]} repeats; the '
+                'correct occurrence or qualifier still needs normal analyst approval.'
+            )
+            current_reason = _clean(mapping.get('reason'))
+            if caveat not in current_reason:
+                mapping['reason'] = f'{current_reason} {caveat}'.strip()
+    mapping['target_path'] = target_path
+    mapping['source_path'] = source_path
     mapping['rule_type'] = rule
-    mapping['confidence'] = _normalize_confidence(
-        mapping['confidence'], problems
-    )
-    mapping['risk_category'] = _normalize_risk_category(
-        mapping.get('risk_category'), problems
-    )
-    mapping['requires_review'] = _requires_review(
-        mapping['requires_review'], problems, rule
-    )
-
-    _normalize_review_priority(mapping, problems)
-
+    mapping['confidence'] = _normalize_confidence(mapping['confidence'], problems)
+    mapping['requires_review'] = ai_review or rule == 'BLANK'
+    if mapping['requires_review'] and not _clean(mapping.get('review_question')):
+        if rule in {'BLANK', 'NOT_MAPPED', 'REVIEW_REQUIRED'}:
+            _add_review_question(mapping, f'Which source or business rule should populate {target_path}?')
+        elif problems:
+            _add_review_question(mapping, f'How should the validation issue be resolved: {problems[0]}?')
+        else:
+            _add_review_question(mapping, f'What uncertainty must be resolved for {target_path}?')
     mapping['validation_issues'] = problems
     return problems
 
 
-def _flag_duplicate_targets(accepted: list[dict]) -> None:
-    """Flag repeated target paths for human review."""
-    counts = Counter(mapping['target_path'] for mapping in accepted)
-
+def _resolve_duplicate_targets(accepted: list[dict], rejected: list[dict],
+                               issues: list[dict]) -> list[dict]:
+    """One safe row per target, even if the AI supplied contradictory duplicates."""
+    totals = Counter(mapping['target_path'] for mapping in accepted)
+    seen: set[str] = set()
+    unique: list[dict] = []
     for mapping in accepted:
-        if counts[mapping['target_path']] > 1:
-            message = 'Multiple proposals for same target; verify conditions/priority'
+        target = mapping['target_path']
+        if target in seen:
+            rejected.append({'reason': 'Duplicate target proposal', 'proposal': mapping})
+            continue
+        seen.add(target)
+        if totals[target] > 1:
+            message = 'Multiple proposals returned for the same requested target'
+            mapping.update({
+                'source_path': '', 'rule_type': 'BLANK', 'confidence': 0,
+                'requires_review': True,
+                'reason': 'Conflicting proposals need analyst selection; no executable mapping was selected.',
+                'fixed_value': '', 'fixed_type': '', 'transformation': '', 'condition': '',
+                'lookup': '', 'loop': '',
+                'review_question': f'Which source field or rule should populate {target}?',
+                'safe_fallback': True,
+            })
             mapping['validation_issues'].append(message)
-            mapping['requires_review'] = True
-
+            issues.append({'target_path': target, 'issues': [message]})
+        unique.append(mapping)
+    return unique
 
 
 def validate_mappings(proposals: list, source_fields: list, target_fields: list):
@@ -186,7 +296,7 @@ def validate_mappings(proposals: list, source_fields: list, target_fields: list)
             })
             continue
 
-        problems = _normalize_mapping(mapping, source_paths)
+        problems = _normalize_mapping(mapping, source_paths, source_fields, target_fields)
         accepted.append(mapping)
 
         if problems:
@@ -196,6 +306,6 @@ def validate_mappings(proposals: list, source_fields: list, target_fields: list)
                 'issues': problems,
             })
 
-    _flag_duplicate_targets(accepted)
+    accepted = _resolve_duplicate_targets(accepted, rejected, issues)
 
     return accepted, rejected, issues

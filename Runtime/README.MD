@@ -1,6 +1,6 @@
 # H.Essers — Generic Runtime Engine (`Runtime`)
 
-The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime Stage of the H.Essers Mapping Platform. It fetches customer XML interfaces from `sftp-runtime`, processes them in parallel across multiple Kubernetes replicas without duplicate handling, and exposes operational metrics for Prometheus/Grafana.
+The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime Stage of the H.Essers Mapping Platform. It fetches customer interface files from `sftp-runtime`, converts them to H. Essers XML in parallel across multiple Kubernetes replicas without duplicate handling, and exposes operational metrics for Prometheus/Grafana.
 
 ---
 
@@ -8,7 +8,7 @@ The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime
 
 `runtime-backend` runs with **3 to 5 concurrent replicas** in Kubernetes (`readOnlyRootFilesystem: true`) without requiring a shared database or message broker:
 
-1. **Adaptive Drain-Loop + Bounded Candidate Buffer (`InterfacePoller` + `SmartLifecycle`):**
+1. **Adaptive Drain-Loop + Bounded Candidate Buffer (`InterfacePoller` + `CandidateBuffer` + `InterfaceWorker`):**
    - Discovered incoming candidates are streamed via `SftpClient.openDir`/`listDir` up to `RUNTIME_POLLER_MAX_SCAN_ENTRIES` (default `500`) across customers in fair round-robin order and kept in a local TTL-bounded work queue (`RUNTIME_POLLER_CANDIDATE_BUFFER_TTL_MS`, default `15000 ms`) so workers claim subsequent files without O(N²) full-directory re-scans.
    - Candidates are shuffled within bounded FIFO windows (`RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW`, default `32`) so multiple Kubernetes replicas do not collide on the exact same first file.
    - When `incoming/` is empty, pods sleep for `baseIntervalMs + random(0..maxJitterMs)` (default `5000 ms` + up to `1500 ms` jitter) to prevent synchronized polling spikes (*thundering herd*).
@@ -22,12 +22,13 @@ The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime
    - Files are claimed atomically via SFTP `rename` into `processing/<filename>.<claimedEpochMs>.<token>.processing` (6-char hex token). Only one pod can win the kernel-level rename.
    - Stale-claim recovery inspects the embedded `<claimedEpochMs>` timestamp rather than POSIX `mtime` (which SFTP `rename` does not update), preventing active files from being stolen during backlogs longer than `RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS` (default `5 min`).
    - XML payloads are pre-sized from SFTP `stat()` and streamed into a zero-copy exact-sized buffer capped at `SFTP_RUNTIME_MAX_FILE_SIZE_BYTES` (default `25 MiB`) to cut peak heap in half and prevent OOM poison-pill crash loops while staying compatible with `readOnlyRootFilesystem: true`.
-   - When `SFTP_RUNTIME_PROCESSED_MODE=DATE_PARTITIONED` (enabled in Kubernetes), converted H. Essers XML files are atomically written via a `.converted.tmp` staging file in `processing/`, renamed into UTC daily subdirectories (`processed/YYYY-MM-DD/`) using collision-free naming, and the original claimed source file is removed in the same SFTP session.
+   - When `SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true` (enabled in Kubernetes), converted H. Essers XML files are atomically written via a `.converted.tmp` staging file in `processing/`, renamed into UTC daily subdirectories (`processed/YYYY-MM-DD/`) using collision-free naming, and the original claimed source file is removed in the same SFTP session.
    - **At-least-once processing with idempotent delivery:** Because SFTP has no multi-operation transaction across `rename(temp -> processed)` and `remove(claimed)`, a pod crash or prolonged network outage between those two steps leaves the original claim in `processing/` so stale-claim recovery will re-process the file; the re-delivery gets the same UTC date partition and name (upload time + content hash) and is skipped (transient session drops immediately after `rename` are retried once on a fresh session to remove the claim without duplicating output). So `processed/` holds each converted upload once.
    - Hidden dotfiles (e.g. `.order.xml`), symlinks, and filenames with control characters are ignored; per-customer SFTP errors are isolated so one broken directory cannot block other customers.
-4. **Mapping Package Resolution, XML Conversion & SFTP Delivery (`InterfaceProcessor` + `ConvertedInterfaceDispatcher`):**
-   - `MappingInterfaceProcessor` (primary `InterfaceProcessor`, replacing `@Fallback MappingPackageInterfaceProcessor`) fetches the customer's active mapping package via `MappingPackageStorage` (`sftp-shared`), parses v3.0/v1.0 rules via `MappingPackageParser`, converts the XML via `XmlConversionEngine`, and hands the result to `SftpConvertedInterfaceDispatcher` (primary `ConvertedInterfaceDispatcher`, replacing `@Fallback LoggingConvertedInterfaceDispatcher`) to atomically deliver the converted XML into `processed/` on `sftp-runtime`.
-   - `SftpMappingPackageStorage` uses dedicated SSH connections (`DefaultSftpSessionFactory(false)`), direct-path SFTP reads (2 round-trips on cache miss), stale-session retry, and a bounded TTL + LRU-evicting cache (`SFTP_SHARED_CACHE_TTL_MS`, default `30000 ms`) with single-flight coalescing so bursts of customer XML files reuse the parsed `MPackage.json`.
+4. **Mapping Package Resolution, Pluggable Format Conversion & SFTP Delivery (`InterfaceProcessor` + `InterfaceConverter` + `ConvertedInterfaceDispatcher`):**
+   - `MappingInterfaceProcessor` fetches the customer's active mapping package via `MappingPackageStorage` (`sftp-shared`), caches parsed v3.0/v1.0 `MappingPackageDefinition` rules per active JSON instance, detects the actual file type via magic bytes (`FileTypeDetector`), selects a matching `InterfaceConverter` bean based on `meta.input_format` or detected type, converts to H. Essers XML, and hands the result to `SftpConvertedInterfaceDispatcher` to atomically deliver the `.xml` output into `processed/` on `sftp-runtime`.
+   - `XmlConversionEngine` is the default `InterfaceConverter` implementation (with compiled `TargetNodeTemplate` caching). Supporting additional input formats (such as EDI or PDF) only requires registering a new `InterfaceConverter` Spring bean (and optionally tuning `SFTP_RUNTIME_ALLOWED_EXTENSIONS`); format errors extending `InvalidInterfaceInputException` or `InterfaceConversionException` are automatically classified as expected business rejections in `FailureReasons`.
+   - `SftpMappingPackageStorage` uses dedicated SSH connections (`DefaultSftpSessionFactory(false)`), direct-path SFTP reads (2 round-trips on cache miss), stale-session retry, and a bounded TTL + LRU-evicting `SingleFlightTtlCache` (`SFTP_SHARED_CACHE_TTL_MS`, default `30000 ms`) so bursts of customer XML files reuse the fetched `MPackage.json`.
 
 ---
 
@@ -38,7 +39,7 @@ same `<customer>/<message-type>/` structure underneath:
 
 ```text
 /
-├── incoming/<customer>/<message-type>/     # customer drops .xml files here (ignores .tmp/.part/dotfiles)
+├── incoming/<customer>/<message-type>/     # customer drops interface files here (ignores .tmp/.part/dotfiles)
 ├── processing/<customer>/<message-type>/   # atomically claimed: <file>.<epochMs>.<token>.processing (removed when empty)
 ├── processed/<customer>/<message-type>/    # converted H. Essers XML as <name>_<date>_<time>_<hash>.xml
 └── error/<customer>/<message-type>/<name>_<date>_<time>/  # one folder per failed file + its .error.txt
@@ -89,14 +90,15 @@ All settings are configured via environment variables (see the root `.env.exampl
 | `SFTP_KNOWN_HOSTS` | *(empty)* | Optional Spring resource path to SSH `known_hosts` file |
 | `SFTP_RUNTIME_SESSION_WAIT_TIMEOUT_MS` | `10000` | Max wait time in ms to borrow a pooled SFTP session |
 | `SFTP_RUNTIME_CONNECT_TIMEOUT_MS` | `10000` | SSH/SFTP connect & socket timeout in ms |
-| `SFTP_RUNTIME_MAX_FILE_SIZE_BYTES` | `26214400` | Max XML payload size in bytes (`25 MiB`); larger files move to `error/` |
+| `SFTP_RUNTIME_MAX_FILE_SIZE_BYTES` | `26214400` | Max incoming payload size in bytes (`25 MiB`); larger files move to `error/` |
+| `SFTP_RUNTIME_ALLOWED_EXTENSIONS` | *(empty — all non-staging files)* | Optional comma-separated incoming file extension filter (e.g. `.xml,.edi`); empty accepts all non-staging files via magic-byte `FileTypeDetector`. Output in `processed/` always uses `.xml` |
 | `SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE` | `false` (`true` in K8s) | Partition `processed/` into `processed/YYYY-MM-DD/` UTC subdirectories |
 | `RUNTIME_POLLER_ENABLED` | `true` | Enable/disable background SFTP polling |
 | `RUNTIME_POLLER_BASE_INTERVAL_MS` | `5000` | Idle polling interval when `incoming/` is empty |
 | `RUNTIME_POLLER_MAX_JITTER_MS` | `1500` | Maximum random jitter added to idle/recovery delays (`0` disables) |
 | `RUNTIME_POLLER_MIN_FILE_AGE_MS` | `3000` | Minimum file age before claiming (avoids partial uploads) |
-| `RUNTIME_WORKER_CONCURRENCY` | `4` (`12` in K8s) | Max parallel XML workers per pod |
-| `RUNTIME_POLLER_MAX_SCAN_ENTRIES` | `500` | Max eligible incoming XML files buffered per streaming SFTP scan |
+| `RUNTIME_WORKER_CONCURRENCY` | `4` (`12` in K8s) | Max parallel interface workers per pod |
+| `RUNTIME_POLLER_MAX_SCAN_ENTRIES` | `500` | Max eligible incoming interface files buffered per streaming SFTP scan |
 | `RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW` | `32` | FIFO window size shuffled per pod to minimize multi-replica claim collisions (`0` disables) |
 | `RUNTIME_POLLER_CANDIDATE_BUFFER_TTL_MS` | `15000` | Max age of locally buffered candidates before re-scanning SFTP (`0` disables buffering) |
 | `RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS` | `300000` | Claim age after which stuck `processing/` files return to `incoming/` |
@@ -115,7 +117,7 @@ Spring Boot Actuator exposes `/actuator/health`, `/actuator/health/readiness`, `
 - `runtime_files_processed_total` — Counter of successfully processed interfaces.
 - `runtime_files_failed_total` — Counter of failed interfaces moved to `error/`.
 - `runtime_poller_errors_total` — Counter of failed SFTP poll or stale-recovery cycles.
-- `runtime_storage_errors_total` — Counter of transient SFTP storage errors in workers during `readBytes`, `deliverConvertedToProcessed`, `moveToProcessed`, or `sftp-shared` package lookups.
+- `runtime_storage_errors_total` — Counter of transient SFTP storage errors in workers during `tryClaimAndRead`, `deliverConvertedToProcessed`, or `sftp-shared` package lookups.
 - `runtime_file_processing_duration_seconds` — Timer recording end-to-end processing latency per claimed file.
 
 ### Kubernetes Infra Alignment & High-Volume Readiness
@@ -126,6 +128,33 @@ The Kubernetes manifests in `Kubernetes/` are aligned for backlog-driven autosca
 3. `runtime-backend` uses HTTP Actuator probes (`/actuator/health/readiness`, `/actuator/health/liveness`) with `terminationGracePeriodSeconds: 35`.
 4. `sftp-runtime` and `sftp-shared` use SFTPGo's lock-free `memory` provider (seeded from `loaddata.json`) with `SFTPGO_COMMON__MAX_PER_HOST_CONNECTIONS=200` to eliminate SQLite-on-NFS contention, and processed files are kept archived in UTC daily folders (`processed/YYYY-MM-DD/`).
 5. **Scaling beyond single-node MiniPC (>1M files/day bursts):** Raise `maxReplicaCount` in `keda-scaledobject.yaml` across multi-node workers and consider decoupling SFTP ingestion via SFTPGo event hooks + object storage/message queue (NATS/RabbitMQ/Kafka).
+
+---
+
+## Code Structure & Extending the Runtime
+
+### Package Overview (`be.pxl.services.runtime`)
+
+| Package | Responsibility |
+|---|---|
+| `config` | SFTP connection pools (`RuntimeSftpConfig`, `SharedSftpConfig`), Java 21 virtual-thread worker executor, scheduler, and validated `@ConfigurationProperties` records |
+| `domain` | Immutable pipeline records (`IncomingInterface` → `ClaimedInterface` → `ConvertedInterface`, `ActiveMappingPackage`, `ClaimReadResult`) |
+| `poller` | Adaptive drain-loop scheduler (`InterfacePoller`), TTL candidate buffer (`CandidateBuffer`), per-file worker lifecycle (`InterfaceWorker`), and failure classification (`FailureReasons`) |
+| `processor` | Pipeline orchestration (`MappingInterfaceProcessor`) and converted XML delivery (`SftpConvertedInterfaceDispatcher`) |
+| `mapping` | Magic-byte detection (`FileTypeDetector`), `MPackage.json` parsing (`MappingPackageParser`), pluggable `InterfaceConverter`, `XmlConversionEngine`, repeating scope resolution (`RepeatingScopeResolver`, `ScopedSourceContext`), and expression/formula evaluators |
+| `storage` | SFTP operations for `sftp-runtime` (`SftpRuntimeInterfaceStorage`, `SftpIncomingScanner`, `SftpStaleClaimRecovery`, `SftpDirectoryOperations`) and `sftp-shared` (`SftpMappingPackageStorage`, `SingleFlightTtlCache`), plus pooled session retry (`SftpSessionRetrySupport`) |
+| `controller` | Read-only REST endpoint (`GET /packages/active`) |
+| `exception` | Domain/storage exception hierarchy consumed by `FailureReasons` and `GlobalExceptionHandler` |
+| `metrics` | Micrometer/Prometheus gauges, counters, and timers (`RuntimeMetrics`) |
+
+### Adding a New Input Format (e.g. EDI or PDF)
+
+Because the poller, SFTP storage, and processor are format-agnostic, adding a new incoming customer format only requires 4 steps:
+
+1. **Detect the format (optional):** If the format has recognizable leading bytes/headers, add its signature to `FileTypeDetector` (or rely on explicit `meta.input_format` in `MPackage.json`).
+2. **Implement `InterfaceConverter`:** Create a Spring `@Service` implementing `InterfaceConverter` (`format()`, `supports(...)`, and `convert(byte[], MappingPackageDefinition)` returning target H. Essers XML bytes). Spring automatically injects all `InterfaceConverter` beans into `MappingInterfaceProcessor`.
+3. **Use the shared exception hierarchy:** Throw `InvalidInterfaceInputException` (or a subclass) for malformed customer input and `InterfaceConversionException` (or a subclass) for transformation errors so `FailureReasons` automatically classifies them as expected business rejections in `error/` without stack traces.
+4. **Configure extensions (optional):** Keep `SFTP_RUNTIME_ALLOWED_EXTENSIONS` empty to accept all non-staging files via magic-byte detection, or add the new extension if restricting incoming filenames.
 
 ---
 

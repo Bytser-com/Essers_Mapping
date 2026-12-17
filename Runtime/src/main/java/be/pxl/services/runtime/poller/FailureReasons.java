@@ -3,10 +3,13 @@ package be.pxl.services.runtime.poller;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import be.pxl.services.runtime.exception.InterfaceConversionException;
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
+import be.pxl.services.runtime.exception.InvalidInterfaceInputException;
 import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.InvalidXmlException;
 import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
+import be.pxl.services.runtime.exception.UnsupportedInterfaceFormatException;
 import be.pxl.services.runtime.exception.XmlConversionException;
 
 /**
@@ -24,21 +27,30 @@ final class FailureReasons {
 
     static final String UNEXPECTED_ERROR = "Onverwachte fout bij het verwerken";
     static final String CODE_INVALID_XML = "INVALID_XML";
+    static final String CODE_INVALID_INPUT = "INVALID_INPUT";
+    static final String CODE_UNSUPPORTED_INPUT_FORMAT = "UNSUPPORTED_INPUT_FORMAT";
     static final String CODE_MAPPING_PACKAGE_NOT_FOUND = "MAPPING_PACKAGE_NOT_FOUND";
     static final String CODE_INVALID_MAPPING_PACKAGE = "INVALID_MAPPING_PACKAGE";
     static final String CODE_XML_CONVERSION_ERROR = "XML_CONVERSION_ERROR";
+    static final String CODE_CONVERSION_ERROR = "CONVERSION_ERROR";
     static final String CODE_PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE";
     static final String CODE_UNEXPECTED_ERROR = "UNEXPECTED_ERROR";
     static final int MAX_DETAIL_LENGTH = 300;
+    private static final String CONVERSION_ERROR_SENTENCE = "Fout tijdens de conversie";
 
-    // Checked in this order; subclasses of these exceptions get the same code and sentence
+    // Checked in this order (most specific subclass first); subclasses inherit the matching code and sentence
     private static final List<KnownFailure> KNOWN_FAILURES = List.of(
             new KnownFailure(InvalidXmlException.class, CODE_INVALID_XML, "Interface is geen geldige XML"),
+            new KnownFailure(UnsupportedInterfaceFormatException.class, CODE_UNSUPPORTED_INPUT_FORMAT,
+                    "Bestandsformaat van de interface wordt niet ondersteund"),
+            new KnownFailure(InvalidInterfaceInputException.class, CODE_INVALID_INPUT,
+                    "Interface kan niet ingelezen worden"),
             new KnownFailure(MappingPackageNotFoundException.class, CODE_MAPPING_PACKAGE_NOT_FOUND,
                     "Geen actief mapping package voor deze klant en dit type"),
             new KnownFailure(InvalidMappingPackageException.class, CODE_INVALID_MAPPING_PACKAGE,
                     "Mapping package kan niet ingelezen worden"),
-            new KnownFailure(XmlConversionException.class, CODE_XML_CONVERSION_ERROR, "Fout tijdens de conversie"),
+            new KnownFailure(XmlConversionException.class, CODE_XML_CONVERSION_ERROR, CONVERSION_ERROR_SENTENCE),
+            new KnownFailure(InterfaceConversionException.class, CODE_CONVERSION_ERROR, CONVERSION_ERROR_SENTENCE),
             new KnownFailure(InterfacePayloadTooLargeException.class, CODE_PAYLOAD_TOO_LARGE,
                     "Interface is te groot om te verwerken")
     );
@@ -84,14 +96,6 @@ final class FailureReasons {
         // Unknown failure: only the type, never its message
         String reason = UNEXPECTED_ERROR + " (" + failure.getClass().getSimpleName() + ")";
         return new FailureClassification(CODE_UNEXPECTED_ERROR, reason, false);
-    }
-
-    /**
-     * Readable reason for a processing failure, e.g.
-     * {@code "Interface is geen geldige XML (Interface XML contains no root element)"}.
-     */
-    static String describe(Throwable failure) {
-        return classify(failure).reason();
     }
 
     /**

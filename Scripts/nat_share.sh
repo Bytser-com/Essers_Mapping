@@ -1789,7 +1789,7 @@ start_nat() {
             echo -n "  [6/6] Launching DHCP service (dnsmasq)... "
 
             UPSTREAM_DNS_RAW=$(resolvectl dns "$UPSTREAM_IF" 2>/dev/null | awk -F':' '{print $2}' || true)
-            DNS_SERVERS="1.1.1.1,8.8.8.8"
+            DNS_SERVERS="86.54.11.100,8.8.8.8"
             for d in $UPSTREAM_DNS_RAW; do
                 if [[ "$d" =~ ^[0-9.]+$ ]]; then
                     DNS_SERVERS="$d,$DNS_SERVERS"

@@ -32,6 +32,12 @@ final class ScopedSourceContext implements SourceXmlContext {
         return new ScopedSourceContext(xmlSupport, List.of(new ScopeBinding(rootPath, root)));
     }
 
+    /**
+     * Pushes a binding for {@code sourceElement} together with every intermediate ancestor between
+     * it and the deepest previously bound scope. Binding intermediate ancestors ensures sibling
+     * fields under those ancestors (for example header fields on a repeating parent) resolve
+     * against the same branch instead of re-scanning from the document root.
+     */
     ScopedSourceContext pushWithAncestors(XmlPath sourcePath, Element sourceElement) {
         int boundDepth = findDeepestBinding(sourcePath)
                 .map(binding -> binding.sourcePath().elementDepth())
@@ -52,6 +58,8 @@ final class ScopedSourceContext implements SourceXmlContext {
         return new ScopedSourceContext(xmlSupport, next);
     }
 
+    // Returns the most specific active scope that is a prefix of sourcePath so expressions
+    // evaluate relative to the innermost repeating parent (falling back to the root element).
     Optional<ScopeBinding> findDeepestBinding(XmlPath sourcePath) {
         ScopeBinding best = null;
         for (ScopeBinding binding : bindings) {

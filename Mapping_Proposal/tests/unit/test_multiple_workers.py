@@ -411,7 +411,7 @@ def test_tc_288_16_a_worker_that_lost_its_upload_stops_before_the_next_ai_batch(
         }]
 
     monkeypatch.setattr(pipeline, 'run_ai', fake_gemini)
-    settings = MappingSettings(history_pairs=1, source_samples=1, limit_targets=3, batch_size=1)
+    settings = MappingSettings(history_pairs=1, limit_targets=3, batch_size=1)
     hanging = IncomingWatcher(incoming, store, settings=settings, run=pipeline.run_mapping)
 
     hanging.run_once()

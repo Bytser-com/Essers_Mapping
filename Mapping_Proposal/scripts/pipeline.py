@@ -19,6 +19,7 @@ from pathlib import Path
 from .ai.base import AIProvider
 from .ai.factory import create_provider
 from .ai.service import run_ai
+from .compact_source import build_compact_source
 from .config import (
     HISTORICAL_DIR,
     OUTPUT_DIR,
@@ -34,7 +35,7 @@ from .excel_generator import export_excel
 from .experiment_tracker import ExperimentTracker
 from .file_type import find_xml_files
 from .historical_evidence import extract_reference_evidence
-from .mapping_validator import find_proposals_needing_retry, validate_mappings
+from .mapping_validator import validate_mappings
 from .models import MappingResult, MappingSettings, PreviewResult
 from .prompt_builder import build_mapping_contents
 from .safe_files import atomic_writer, confined_path
@@ -43,7 +44,6 @@ from .xml_parser import (
     discover_historical_pairs,
     parse_xml_files,
     select_historical_examples,
-    select_raw_examples,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
 CODE_FILES = [
     ROOT / 'main.py',
     *(ROOT / 'scripts' / name for name in (
-        'config.py', 'errors.py', 'models.py', 'pipeline.py', 'xml_parser.py',
+        'config.py', 'errors.py', 'models.py', 'pipeline.py', 'xml_parser.py', 'compact_source.py',
         'readprompt.py', 'prompt_builder.py', 'mapping_validator.py', 'historical_evidence.py', 'excel_generator.py',
         'experiment_tracker.py', 'safe_files.py',
     )),
@@ -134,13 +134,13 @@ def unresolved(target: str) -> dict:
     """Clearly labelled placeholder when AI omits a target."""
     return {
         'source_path': '', 'target_path': target,
-        'rule_type': 'REVIEW_REQUIRED', 'confidence': 0,
+        'rule_type': 'BLANK', 'confidence': 0,
         'requires_review': True, 'review_priority': 'High',
-        'reason': 'AI did not produce a valid mapping proposal for this target.',
-        'evidence': '', 'fixed_value': '', 'transformation': '',
+        'reason': 'No mapping proposal was returned for this target; analyst input is required.',
+        'fixed_value': '', 'fixed_type': '', 'transformation': '',
         'condition': '', 'lookup': '', 'loop': '',
-        'review_question': 'Which source field or business rule should populate this target?',
-        'risk_category': 'HIGH', 'validation_issues': [],
+        'review_question': 'Which inventoried source field or business rule should populate this target?',
+        'validation_issues': [],
     }
 
 
@@ -156,7 +156,7 @@ class _Inputs:
     source_fields: list[dict]
     all_target_fields: list[dict]
     target_fields: list[dict]
-    source_docs: list[dict]
+    compact_source: dict
     historical_docs: list[dict]
     batches: list[list[dict]]
     first_request_chars: int
@@ -169,8 +169,8 @@ def _prepare(settings: MappingSettings) -> _Inputs:
     except ValueError as error:
         raise ConfigError(str(error)) from error
 
-    # Python scans ALL files, so the lists of valid source and target paths are
-    # complete, even though the AI provider only receives a few example documents.
+    # Python scans ALL customer XMLs and builds one compact source representation.
+    # The full set of valid paths remains available to deterministic validation.
     # settings.source_dir is set when a run belongs to a proposal (services/proposal_runner.py).
     # Only the XML files directly in the folder: uploads waiting in subfolders of
     # data/source/ (see services/incoming_watcher.py) are not part of this run.
@@ -206,23 +206,25 @@ def _prepare(settings: MappingSettings) -> _Inputs:
     if settings.limit_targets:
         target_fields = target_fields[:settings.limit_targets]
 
-    # The AI provider receives SELECTED complete raw XML files, not all hundreds by default.
+    # One exhaustive, bounded JSON source representation; no raw customer XML
+    # examples are sent to the model. Historical pairs retain their raw format.
     try:
-        source_docs = select_raw_examples(source_files, settings.source_samples, settings.max_source_chars)
+        compact_source = build_compact_source(source_files, source_fields)
         historical_docs = select_historical_examples(pairs, settings.history_pairs)
     except ValueError as error:
         raise InputDataError(str(error)) from error
-    # Split the requested targets into batches of --batch-size fields per request.
-    batches = [target_fields[i:i + settings.batch_size]
-               for i in range(0, len(target_fields), settings.batch_size)]
-    # Build the first request only to report its size in the preview.
+    # Default: one request for every selected target. A positive batch size is
+    # an internal fallback for unusually large outputs, never a frontend choice.
+    size = settings.batch_size or len(target_fields)
+    batches = [target_fields[i:i + size] for i in range(0, len(target_fields), size)]
     first_contents = build_mapping_contents(
-        source_fields, batches[0], all_target_fields, source_docs, historical_docs
+        source_fields, batches[0], all_target_fields, historical_docs,
+        compact_source=compact_source,
     )
     return _Inputs(
         source_files=source_files, pairs=pairs, converted_files=converted_files,
         source_fields=source_fields, all_target_fields=all_target_fields,
-        target_fields=target_fields, source_docs=source_docs,
+        target_fields=target_fields, compact_source=compact_source,
         historical_docs=historical_docs, batches=batches,
         first_request_chars=len(first_contents),
     )
@@ -239,11 +241,11 @@ def _preview(inputs: _Inputs, settings: MappingSettings) -> PreviewResult:
         converted_file_count=len(inputs.converted_files),
         target_path_count=len(inputs.all_target_fields),
         selected_target_count=len(inputs.target_fields),
-        source_documents=[d['filename'] for d in inputs.source_docs],
         historical_documents=[f"{p['company']}/{p['pair_id']}" for p in inputs.historical_docs],
         first_request_chars=inputs.first_request_chars,
         batch_count=len(inputs.batches),
-        source_budget_warning=len(inputs.source_docs) < settings.source_samples,
+        compact_source_chars=len(json.dumps(inputs.compact_source, ensure_ascii=False,
+                                            separators=(',', ':'))),
     )
 
 
@@ -258,13 +260,11 @@ def log_preview(preview: PreviewResult) -> None:
                 f'{preview.source_field_count} unique source fields.')
     logger.info(f'Target format: {preview.converted_file_count} historical converted XML files; '
                 f'{preview.target_path_count} total paths, {preview.selected_target_count} selected.')
-    logger.info(f'Raw customer XMLs provided to AI: {len(preview.source_documents)}')
-    logger.info('  ' + ', '.join(preview.source_documents))
+    logger.info('Source format: compact-json (standard)')
+    logger.info(f'Merged customer JSON payload: {preview.compact_source_chars:,} characters; raw customer XMLs: 0')
     logger.info(f'Matched historical pairs provided to AI: {len(preview.historical_documents)}')
     logger.info('  ' + (', '.join(preview.historical_documents) or '(none)'))
     logger.info(f'First request size: {preview.first_request_chars:,} characters; batches: {preview.batch_count}')
-    if preview.source_budget_warning:
-        logger.warning('Not all requested raw customer examples fit the character budget.')
 
 
 # ---------------------------------------------------------------------------
@@ -299,11 +299,9 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     run_settings = {
         'provider': provider, 'model': model, 'history_direction': settings.history_direction,
         'history_pairs_per_company': settings.history_pairs,
-        'source_samples': settings.source_samples,
-        'max_source_chars': settings.max_source_chars,
+        'source_format': 'compact-json',
         'target_paths': [f['path'] for f in inputs.target_fields],
-        'batch_size': settings.batch_size,
-        'selected_source_docs': [d['filename'] for d in inputs.source_docs],
+        'batch_size': len(inputs.batches[0]),
         'selected_history_docs': [p['company'] + '/' + p['pair_id'] for p in inputs.historical_docs],
     }
     data_files = [
@@ -313,8 +311,8 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     prompt_hash = hashlib.sha256(PROMPT_PATH.read_bytes()).hexdigest()
     code_hash = code_fingerprint()
     signature = job_signature(run_settings, dataset_hash, prompt_hash, code_hash)
-    name = (f"history{settings.history_pairs}_source{settings.source_samples}"
-            f"_targets{len(inputs.target_fields)}_{signature[:8]}")
+    name = (f'history{settings.history_pairs}_sourcecompact'
+            f'_targets{len(inputs.target_fields)}_{signature[:8]}')
     # Each unique job gets its own folder under output/runs/.
     run_dir = RUNS_DIR / name
     checkpoints = run_dir / 'checkpoints'
@@ -325,13 +323,17 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
             'dataset_version': dataset_hash[:12],
             'prompt_sha256': prompt_hash,
             'code_version': code_hash[:12],
+            'source_format': 'compact-json',
+            'first_request_chars': inputs.first_request_chars,
+            'compact_source_chars': len(json.dumps(inputs.compact_source, ensure_ascii=False,
+                                                    separators=(',', ':'))),
             'history_pairs_per_company': settings.history_pairs,
             'historical_pairs_sent': len(inputs.historical_docs),
-            'source_samples_requested': settings.source_samples,
-            'source_samples_sent': len(inputs.source_docs),
+            'source_samples_requested': 0,
+            'source_samples_sent': 0,
             'target_segment': settings.target_segment,
             'targets_requested': len(inputs.target_fields),
-            'batch_size': settings.batch_size,
+            'batch_size': len(inputs.batches[0]),
             'batches_total': len(inputs.batches),
         },
     )
@@ -342,14 +344,19 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
         'code_sha256': code_hash,
         'source_files_read_by_python': len(inputs.source_files),
         'historical_pairs_discovered': len(inputs.pairs),
-        'raw_customer_examples': [d['filename'] for d in inputs.source_docs],
+        'source_format': 'compact-json',
+        'raw_customer_examples': [],
         'historical_examples': [
             {'company': p['company'], 'pair_id': p['pair_id'],
              'original': p['original_filename'], 'converted': p['converted_filename']}
             for p in inputs.historical_docs
         ],
-        'note': 'The model sees selected raw examples plus full source/target path lists; not every original XML value.',
+        'note': ('The model sees one merged customer JSON and the full target path inventory; '
+                 'historical pairs are unchanged. Only bounded representative values are included.'),
     })
+    # Inspectable customer-source context (targets/history are separate).
+    save_json(run_dir / 'merged_source.json', inputs.compact_source)
+    logger.info('Merged source JSON saved: %s', run_dir / 'merged_source.json')
     logger.info(f'Output folder: {run_dir}')
     logger.info('Experiment tracking: output/experiments.csv and output/experiments/ (global log)')
     # 'stage' records where a failure happened, for the experiment log.
@@ -381,7 +388,6 @@ def _run_batches(
     active_adapter: AIProvider | None = None
     try:
         proposals = []
-        source_paths = {f['path'] for f in inputs.source_fields}
         for index, batch in enumerate(inputs.batches, start=1):
             progress.stage = 'ai_provider'
             target_paths = [f['path'] for f in batch]
@@ -404,7 +410,7 @@ def _run_batches(
                 if active_adapter is None:
                     active_adapter = create_provider(provider, ai_settings)
                 batch_proposals = _map_batch(
-                    inputs, batch, source_paths, provider, model, tracker, active_adapter,
+                    inputs, batch, provider, model, tracker, active_adapter,
                 )
             except QuotaExceededError as error:
                 # Add the resume hint; all batches finished so far are on disk.
@@ -470,15 +476,18 @@ def _finish_mapping(
         if workbook.is_relative_to(ROOT)
         else workbook.as_posix()
     )
+    unresolved_count = sum(m['rule_type'] not in {'DIRECT', 'FIXED'} for m in accepted)
     tracker.finish(status='completed', results={
         'mapping_rows': len(accepted), 'placeholders': len(missing),
+        'unresolved_mappings': unresolved_count,
         'rejected_proposals': len(rejected), 'structural_issues': len(issues),
         'workbook_path': workbook_path_str,
         'historical_evidence_checked': len(reference_evidence),
         'historical_evidence_rejected': 0,
     })
     logger.info(f'Created Excel: {workbook}')
-    logger.info(f'{len(accepted)} rows; {len(missing)} placeholders; {len(rejected)} rejected; '
+    logger.info(f'{len(accepted)} rows; {len(missing)} missing-target placeholders; '
+                f'{unresolved_count} unresolved mappings; {len(rejected)} rejected; '
                 f'{len(issues)} structural issues.')
     logger.info(f'Experiment recorded: output/experiments.csv and output/experiments/{tracker.run_id}.json')
     logger.info('Every proposal needs expert approval; structural checks cannot prove business correctness.')
@@ -508,33 +517,23 @@ def _restore_checkpoint(checkpoint: Path, signature: str, target_paths: list[str
     return None
 
 
-def _map_batch(inputs: _Inputs, batch: list[dict], source_paths: set[str],
-               provider: str, model: str, tracker: ExperimentTracker,
-               adapter: AIProvider) -> list[dict]:
-    """Ask the selected AI provider for one batch; retry invalid targets once."""
-    target_paths = [f['path'] for f in batch]
+def _map_batch(inputs: _Inputs, batch: list[dict], provider: str, model: str,
+               tracker: ExperimentTracker, adapter: AIProvider) -> list[dict]:
+    """One mapping-generation request per batch; validation is fully local.
+
+    This intentionally does NOT make a second model call when a proposed path
+    fails deterministic validation. Transport-level API retries (e.g. 503)
+    remain controlled by the existing provider retry policy.
+    """
+    target_paths = {field['path'] for field in batch}
     batch_proposals = run_ai(
         inputs.source_fields, batch, all_target_fields=inputs.all_target_fields,
-        source_documents=inputs.source_docs, historical_pairs=inputs.historical_docs,
+        historical_pairs=inputs.historical_docs,
+        compact_source=inputs.compact_source,
         provider=provider, model=model, on_event=tracker.event,
         adapter=adapter,
     )
-    repair = find_proposals_needing_retry(batch_proposals, batch, source_paths)
-    if repair:
-        logger.info(f'AI omitted or invalidated {len(repair)} target(s); retrying those once.')
-        corrections = run_ai(
-            inputs.source_fields, repair, all_target_fields=inputs.all_target_fields,
-            source_documents=inputs.source_docs, historical_pairs=inputs.historical_docs,
-            provider=provider, model=model, on_event=tracker.event,
-            adapter=adapter,
-        )
-        # Merge: corrected proposals replace the original ones for those targets.
-        repair_paths = {r['path'] for r in repair}
-        corrected = {p.get('target_path'): p for p in corrections
-                     if isinstance(p, dict) and p.get('target_path') in repair_paths}
-        original = {p.get('target_path'): p for p in batch_proposals
-                    if isinstance(p, dict) and p.get('target_path') in target_paths}
-        original.update(corrected)
-        batch_proposals = [original[p] for p in target_paths if p in original]
-    # Drop anything returned by AI for targets that were not part of this batch.
-    return [p for p in batch_proposals if isinstance(p, dict) and p.get('target_path') in target_paths]
+    # Drop extra, unrequested targets. Invalid or duplicate requested proposals
+    # are handled by local validation, never by a follow-up AI request.
+    return [proposal for proposal in batch_proposals
+            if isinstance(proposal, dict) and proposal.get('target_path') in target_paths]

@@ -20,9 +20,9 @@ configMapGenerator:
       - GEMINI_TIMEOUT_MS=120000
       - GEMINI_REVIEW_TIMEOUT_SECONDS=60
       - AI_LIMIT_TARGETS=0
-      - AI_SOURCE_SAMPLES=5
-      - AI_HISTORY_PAIRS=2
-      - AI_BATCH_SIZE=10
+      # Customer source is always merged into compact JSON; do not sample raw XML.
+      - AI_HISTORY_PAIRS=1
+      - AI_BATCH_SIZE=0
       - GEMINI_MAX_ATTEMPTS=20
       - AI_RETRY_MAX_ATTEMPTS=3
       - AI_RETRY_DELAY_SECONDS=30

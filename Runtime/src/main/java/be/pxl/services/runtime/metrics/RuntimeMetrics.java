@@ -54,7 +54,7 @@ public class RuntimeMetrics {
                 .register(meterRegistry);
 
         this.storageErrors = Counter.builder(STORAGE_ERRORS_METRIC)
-                .description("Total number of transient SFTP storage errors in workers during read or moveToProcessed")
+                .description("Total number of transient SFTP storage errors in workers during read, lookup, or delivery")
                 .register(meterRegistry);
 
         this.processingDuration = Timer.builder(PROCESSING_DURATION_METRIC)

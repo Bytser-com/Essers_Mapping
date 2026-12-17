@@ -85,9 +85,10 @@ class FormulaEvaluatorTest {
     @Test
     @DisplayName("Throws XmlConversionException for undefined variables")
     void throwsOnUndefinedVariable() {
+        Map<String, BigDecimal> vars = Map.of("Known", BigDecimal.ONE);
         XmlConversionException ex = assertThrows(
                 XmlConversionException.class,
-                () -> evaluator.evaluate("Known + MissingVar", Map.of("Known", BigDecimal.ONE))
+                () -> evaluator.evaluate("Known + MissingVar", vars)
         );
         assertTrue(ex.getMessage().contains("Undefined variable in formula: MissingVar"));
     }
@@ -95,19 +96,21 @@ class FormulaEvaluatorTest {
     @Test
     @DisplayName("Throws XmlConversionException on division by zero")
     void throwsOnDivisionByZero() {
+        Map<String, BigDecimal> emptyVars = Map.of();
         XmlConversionException literalEx = assertThrows(
                 XmlConversionException.class,
-                () -> evaluator.evaluate("10 / 0", Map.of())
+                () -> evaluator.evaluate("10 / 0", emptyVars)
         );
         assertTrue(literalEx.getMessage().contains("Division by zero"));
 
         assertThrows(
                 XmlConversionException.class,
-                () -> evaluator.evaluate("10 / (5 - 5)", Map.of())
+                () -> evaluator.evaluate("10 / (5 - 5)", emptyVars)
         );
+        Map<String, BigDecimal> zeroVars = Map.of("ZeroVar", new BigDecimal("0.00"));
         assertThrows(
                 XmlConversionException.class,
-                () -> evaluator.evaluate("10 / ZeroVar", Map.of("ZeroVar", new BigDecimal("0.00")))
+                () -> evaluator.evaluate("10 / ZeroVar", zeroVars)
         );
     }
 

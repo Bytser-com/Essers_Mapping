@@ -71,8 +71,8 @@ public class XmlDocumentSupport {
         if (xmlBytes == null || xmlBytes.length == 0) {
             throw new InvalidXmlException("Interface is empty and cannot be parsed as XML");
         }
-        if (!FileTypeDetector.isXml(xmlBytes)) {
-            String detected = FileTypeDetector.detectType(xmlBytes);
+        String detected = FileTypeDetector.detectType(xmlBytes);
+        if (!FileTypeDetector.TYPE_XML.equals(detected)) {
             throw new InvalidXmlException(
                     "Interface is geen geldige XML (gedetecteerd bestandstype: " + detected + ")");
         }
@@ -84,7 +84,7 @@ public class XmlDocumentSupport {
             }
             return document;
         } catch (SAXException | IOException | ParserConfigurationException ex) {
-            throw new InvalidXmlException("Interface is geen geldige XML: " + ex.getMessage(), ex);
+            throw new InvalidXmlException("Malformed XML: " + ex.getMessage(), ex);
         }
     }
 
@@ -131,18 +131,6 @@ public class XmlDocumentSupport {
             }
         }
         return current;
-    }
-
-    public List<Element> findElementsFromRoot(Document document, List<String> absoluteSegments) {
-        if (document == null || document.getDocumentElement() == null
-                || absoluteSegments == null || absoluteSegments.isEmpty()) {
-            return List.of();
-        }
-        Element root = document.getDocumentElement();
-        if (!absoluteSegments.getFirst().equals(localName(root))) {
-            return List.of();
-        }
-        return findElements(root, absoluteSegments.subList(1, absoluteSegments.size()));
     }
 
     public List<Element> findDirectChildren(Element parent, String targetLocalName) {

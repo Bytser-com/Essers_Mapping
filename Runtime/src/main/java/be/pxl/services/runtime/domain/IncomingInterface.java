@@ -15,20 +15,10 @@ public record IncomingInterface(
         Instant lastModified
 ) {
     public IncomingInterface {
-        customer = requireExactNonBlank(customer, "customer");
-        messageType = requireExactNonBlank(messageType, "messageType");
-        filename = requireExactNonBlank(filename, "filename");
-        remotePath = requireExactNonBlank(remotePath, "remotePath");
+        customer = DomainValidation.requireExactNonBlank(customer, "customer");
+        messageType = DomainValidation.requireExactNonBlank(messageType, "messageType");
+        filename = DomainValidation.requireExactNonBlank(filename, "filename");
+        remotePath = DomainValidation.requireExactNonBlank(remotePath, "remotePath");
         Objects.requireNonNull(lastModified, "lastModified must not be null");
-    }
-
-    private static String requireExactNonBlank(String value, String field) {
-        if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(field + " must not be blank");
-        }
-        if (!value.equals(value.trim())) {
-            throw new IllegalArgumentException(field + " must not have leading or trailing whitespace");
-        }
-        return value;
     }
 }

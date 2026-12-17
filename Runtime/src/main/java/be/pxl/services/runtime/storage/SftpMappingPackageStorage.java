@@ -1,10 +1,8 @@
 package be.pxl.services.runtime.storage;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Clock;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -12,10 +10,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
@@ -36,7 +30,12 @@ import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
 import be.pxl.services.runtime.exception.SharedStorageException;
 
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isDirectory;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isMissingFileError;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isRegularFile;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isSafeSegment;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.joinPath;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.listDirectoryEntries;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.normalizeRoot;
 
 /**
@@ -65,12 +64,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
     private final SftpRemoteFileTemplate sftpTemplate;
     private final String packagesRoot;
     private final ObjectMapper objectMapper;
-    private final Clock clock;
-    private final long cacheTtlMs;
-
-    private final ConcurrentHashMap<CacheKey, CachedPackage> packageCache = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<CacheKey, CompletableFuture<ActiveMappingPackage>> inFlight = new ConcurrentHashMap<>();
-    private final AtomicLong accessSequence = new AtomicLong(0);
+    private final SingleFlightTtlCache<CacheKey, ActiveMappingPackage> packageCache;
 
     @Autowired
     public SftpMappingPackageStorage(
@@ -82,8 +76,12 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
         this.sftpTemplate = sftpTemplate;
         this.packagesRoot = normalizeRoot(sftpProperties.packagesPath());
         this.objectMapper = objectMapper;
-        this.clock = clock;
-        this.cacheTtlMs = sftpProperties.cacheTtlMs();
+        this.packageCache = new SingleFlightTtlCache<>(
+                clock,
+                sftpProperties.cacheTtlMs(),
+                MAX_CACHE_ENTRIES,
+                key -> new SharedStorageException("Interrupted while loading mapping package for " + key.customerLower()),
+                cause -> new SharedStorageException("Failed to read mapping package", cause));
     }
 
     SftpMappingPackageStorage(
@@ -98,77 +96,8 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
     public ActiveMappingPackage getActivePackage(String customer, String packageType) {
         String customerName = requireSafeSegment("customer", customer);
         String type = requireSafeSegment("packageType", packageType).toLowerCase(Locale.ROOT);
-
-        if (cacheTtlMs <= 0) {
-            return loadActivePackageFromSftp(customerName, type);
-        }
-
         CacheKey key = new CacheKey(customerName.toLowerCase(Locale.ROOT), type);
-        CachedPackage cached = packageCache.get(key);
-        if (cached != null && cached.isValid(clock.instant())) {
-            cached.touch(accessSequence.incrementAndGet());
-            return cached.value();
-        }
-
-        return loadWithSingleFlight(key, customerName, type);
-    }
-
-    private ActiveMappingPackage loadWithSingleFlight(CacheKey key, String customerName, String type) {
-        CompletableFuture<ActiveMappingPackage> ownFuture = new CompletableFuture<>();
-        CompletableFuture<ActiveMappingPackage> existing = inFlight.putIfAbsent(key, ownFuture);
-        if (existing != null) {
-            return awaitInFlight(existing);
-        }
-        boolean completed = false;
-        try {
-            ActiveMappingPackage loaded = loadActivePackageFromSftp(customerName, type);
-            storeInCache(key, loaded);
-            ownFuture.complete(loaded);
-            completed = true;
-            return loaded;
-        } catch (RuntimeException ex) {
-            ownFuture.completeExceptionally(ex);
-            completed = true;
-            throw ex;
-        } finally {
-            if (!completed) {
-                ownFuture.completeExceptionally(new SharedStorageException(
-                        "Interrupted while loading mapping package for " + customerName));
-            }
-            inFlight.remove(key, ownFuture);
-        }
-    }
-
-    private static ActiveMappingPackage awaitInFlight(CompletableFuture<ActiveMappingPackage> future) {
-        try {
-            return future.join();
-        } catch (CompletionException ex) {
-            Throwable cause = ex.getCause();
-            if (cause instanceof RuntimeException runtimeEx) {
-                throw runtimeEx;
-            }
-            throw new SharedStorageException("Failed to read mapping package", cause);
-        }
-    }
-
-    private void storeInCache(CacheKey key, ActiveMappingPackage value) {
-        Instant now = clock.instant();
-        if (packageCache.size() >= MAX_CACHE_ENTRIES && !packageCache.containsKey(key)) {
-            packageCache.entrySet().removeIf(entry -> !entry.getValue().isValid(now));
-            if (packageCache.size() >= MAX_CACHE_ENTRIES) {
-                evictLeastRecentlyUsed(Math.max(1, MAX_CACHE_ENTRIES / 4));
-            }
-        }
-        packageCache.put(key, new CachedPackage(value, now.plusMillis(cacheTtlMs), accessSequence.incrementAndGet()));
-    }
-
-    private void evictLeastRecentlyUsed(int countToEvict) {
-        packageCache.entrySet().stream()
-                .sorted(Comparator.comparingLong(e -> e.getValue().lastAccessSeq()))
-                .limit(countToEvict)
-                .map(Map.Entry::getKey)
-                .toList()
-                .forEach(packageCache::remove);
+        return packageCache.getOrLoad(key, () -> loadActivePackageFromSftp(customerName, type));
     }
 
     private ActiveMappingPackage loadActivePackageFromSftp(String customerName, String type) {
@@ -305,7 +234,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
             return null;
         }
         String typePath = joinPath(versionPath, typeFolder);
-        for (SftpClient.DirEntry entry : listEntries(session, typePath)) {
+        for (SftpClient.DirEntry entry : listDirectoryEntries(session, typePath)) {
             if (PACKAGE_FILENAME.equalsIgnoreCase(entry.getFilename()) && isRegularFile(entry)) {
                 return joinPath(typePath, entry.getFilename());
             }
@@ -376,7 +305,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
         try {
             in = session.readRaw(path);
         } catch (IOException ex) {
-            if (SftpInterfacePathSupport.isMissingFileError(ex)) {
+            if (isMissingFileError(ex)) {
                 return Optional.empty();
             }
             throw ex;
@@ -398,20 +327,18 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
 
     private byte[] drainRawStream(Session<SftpClient.DirEntry> session, String path, InputStream in, int maxBytes)
             throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        BoundedByteArrayOutputStream out = new BoundedByteArrayOutputStream(
+                8_192, maxBytes, () -> new SharedStorageException(path + " is larger than " + maxBytes + " bytes"));
         try (InputStream stream = in) {
-            byte[] buffer = new byte[8192];
+            byte[] buffer = new byte[8_192];
             int read;
             while ((read = stream.read(buffer)) != -1) {
-                if (out.size() + read > maxBytes) {
-                    throw new SharedStorageException(path + " is larger than " + maxBytes + " bytes");
-                }
                 out.write(buffer, 0, read);
             }
         } finally {
             session.finalizeRaw();
         }
-        return out.toByteArray();
+        return out.toExactByteArray();
     }
 
     // Finds a subdirectory by name, ignoring upper/lower case ("Nouryon" finds "nouryon")
@@ -426,37 +353,13 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
 
     private List<String> listSubdirectories(Session<SftpClient.DirEntry> session, String path) throws IOException {
         List<String> names = new ArrayList<>();
-        for (SftpClient.DirEntry entry : listEntries(session, path)) {
+        for (SftpClient.DirEntry entry : listDirectoryEntries(session, path)) {
             String name = entry.getFilename();
             if (!".".equals(name) && !"..".equals(name) && isDirectory(entry)) {
                 names.add(name);
             }
         }
         return names;
-    }
-
-    // Direct list() without a preceding exists() round-trip; missing folders return an empty array
-    private SftpClient.DirEntry[] listEntries(Session<SftpClient.DirEntry> session, String path) throws IOException {
-        try {
-            SftpClient.DirEntry[] entries = session.list(path);
-            return entries != null ? entries : new SftpClient.DirEntry[0];
-        } catch (IOException ex) {
-            if (SftpInterfacePathSupport.isMissingFileError(ex)) {
-                return new SftpClient.DirEntry[0];
-            }
-            throw ex;
-        }
-    }
-
-    // Symlinks are not followed: only real folders and files count
-    private static boolean isDirectory(SftpClient.DirEntry entry) {
-        SftpClient.Attributes attributes = entry.getAttributes();
-        return attributes != null && attributes.isDirectory() && !attributes.isSymbolicLink();
-    }
-
-    private static boolean isRegularFile(SftpClient.DirEntry entry) {
-        SftpClient.Attributes attributes = entry.getAttributes();
-        return attributes != null && attributes.isRegularFile() && !attributes.isSymbolicLink();
     }
 
     // A value from the "meta" block of MPackage.json, or null
@@ -482,43 +385,6 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
         return trimmed;
     }
 
-    private static boolean isSafeSegment(String trimmed) {
-        return !trimmed.isEmpty()
-                && !trimmed.contains("/")
-                && !trimmed.contains("\\")
-                && !trimmed.contains("..")
-                && !trimmed.startsWith(".")
-                && trimmed.chars().noneMatch(Character::isISOControl);
-    }
-
     private record CacheKey(String customerLower, String packageTypeLower) {
-    }
-
-    private static final class CachedPackage {
-        private final ActiveMappingPackage value;
-        private final Instant expiresAt;
-        private final AtomicLong lastAccessSeq;
-
-        CachedPackage(ActiveMappingPackage value, Instant expiresAt, long initialSeq) {
-            this.value = value;
-            this.expiresAt = expiresAt;
-            this.lastAccessSeq = new AtomicLong(initialSeq);
-        }
-
-        ActiveMappingPackage value() {
-            return value;
-        }
-
-        boolean isValid(Instant now) {
-            return now.isBefore(expiresAt);
-        }
-
-        void touch(long seq) {
-            lastAccessSeq.set(seq);
-        }
-
-        long lastAccessSeq() {
-            return lastAccessSeq.get();
-        }
     }
 }

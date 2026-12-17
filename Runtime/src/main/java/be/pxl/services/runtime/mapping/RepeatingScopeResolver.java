@@ -15,6 +15,19 @@ import be.pxl.services.runtime.mapping.model.XmlPath;
 /**
  * Resolves which source XML path drives repetition for leaf, direct container,
  * and wrapper container nodes in a {@link TargetNodeTemplate} tree.
+ *
+ * <p>Three repetition shapes exist when building target XML from a source DOM:
+ * <ul>
+ *   <li><b>Repeating leaf:</b> a target leaf references a repeating source element (e.g.
+ *       multiple {@code <Note>} elements mapped to {@code /SHP/NOTE}).</li>
+ *   <li><b>Direct container:</b> a target container owns leaf/attribute rules referencing a
+ *       repeating source parent (e.g. {@code /SHP/ITEM/QTY} mapped from {@code /Order/Line/Qty}
+ *       causes {@code <ITEM>} to repeat once per {@code <Line>}).</li>
+ *   <li><b>Wrapper container:</b> a target container has no direct leaf rules of its own, only
+ *       child containers sharing a common repeating source ancestor (e.g. {@code <SHIPMENT>}
+ *       wrapping both {@code <HEADER>} and {@code <LINES>} under each repeating source
+ *       {@code <Delivery>}).</li>
+ * </ul>
  */
 final class RepeatingScopeResolver {
 
@@ -24,6 +37,10 @@ final class RepeatingScopeResolver {
         this.xmlSupport = xmlSupport;
     }
 
+    /**
+     * Finds the deepest repeating source element for a target leaf node (including the leaf
+     * element itself, so repeated sibling source leaves emit multiple target leaf elements).
+     */
     Optional<XmlPath> resolveLeafRepeatingSourcePath(TargetNodeTemplate node, ScopedSourceContext scope) {
         Set<XmlPath> leafSourcePaths = node.ownSourcePaths();
         if (leafSourcePaths.isEmpty()) {
@@ -40,6 +57,11 @@ final class RepeatingScopeResolver {
                 .max(Comparator.comparingInt(XmlPath::elementDepth));
     }
 
+    /**
+     * Resolves the repeating source scope for a target container node: first checks direct leaf
+     * rules owned by the container, then falls back to wrapper-container inference when the
+     * container only groups child containers.
+     */
     Optional<XmlPath> resolveRepeatingSourcePath(TargetNodeTemplate node, ScopedSourceContext scope) {
         Set<XmlPath> directSourcePaths = node.directSourcePaths();
         if (!directSourcePaths.isEmpty()) {
@@ -55,6 +77,9 @@ final class RepeatingScopeResolver {
             TargetNodeTemplate node,
             Set<XmlPath> directSourcePaths,
             ScopedSourceContext scope) {
+        // When this container also wraps nested child containers (e.g. Delivery -> Line), bind the
+        // shallowest repeating ancestor here so child containers can bind the deeper level next.
+        // Otherwise bind the deepest repeating ancestor directly at this container.
         boolean hasChildContainers = !node.sourceBearingChildContainers().isEmpty();
         Set<XmlPath> candidates = new LinkedHashSet<>();
         for (XmlPath sourcePath : directSourcePaths) {
@@ -86,9 +111,13 @@ final class RepeatingScopeResolver {
             return Optional.empty();
         }
         XmlPath shallowest = commonRepeating.getFirst();
+        // Repeat this wrapper when multiple child containers share the repeating ancestor (e.g. a
+        // wrapper around HEADER + LINES), or when its tag name matches the repeating source tag.
         if (sourceBearingChildren.size() >= 2 || node.elementName().equals(shallowest.lastElement())) {
             return Optional.of(shallowest);
         }
+        // For a single-child wrapper chain (e.g. <ITEMS><ITEM>...</ITEM></ITEMS>), keep the outer
+        // collection tag single unless there are more nested repeating levels than wrapper levels.
         int chainDepthBelow = countSingleChildWrapperDepth(sourceBearingChildren.getFirst());
         return commonRepeating.size() > chainDepthBelow
                 ? Optional.of(shallowest)
@@ -158,6 +187,8 @@ final class RepeatingScopeResolver {
         if (deepest.isEmpty()) {
             return List.of();
         }
+        // Exclude the leaf element itself for container checks (unless it is an attribute, whose
+        // owning element may repeat); include it when resolving repetition for a target leaf node.
         int boundDepth = deepest.get().sourcePath().elementDepth();
         int maxDepth = (includeSelf || sourcePath.isAttribute())
                 ? sourcePath.elementDepth()

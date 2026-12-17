@@ -22,7 +22,6 @@ import be.pxl.services.runtime.mapping.model.MappingExpression;
 public class ExpressionEvaluator {
 
     private static final int MAX_NUMERIC_INPUT_LENGTH = 64;
-    private static final int MAX_DECIMAL_MAGNITUDE = 1000;
 
     private final FormulaEvaluator formulaEvaluator;
 
@@ -35,6 +34,10 @@ public class ExpressionEvaluator {
         this.formulaEvaluator = Objects.requireNonNull(formulaEvaluator, "formulaEvaluator must not be null");
     }
 
+    /**
+     * Evaluates {@code expression} within {@code context} and returns all resolved target string
+     * values (multiple values are possible for multi-valued {@code field} expressions).
+     */
     public List<String> evaluateValues(
             MappingExpression expression,
             DataType targetDataType,
@@ -71,6 +74,8 @@ public class ExpressionEvaluator {
         return List.of(constant.value() == null ? "" : constant.value());
     }
 
+    // Evaluates parts in configured position order (pre-sorted by ConcatExpression), omits blank
+    // parts, and joins each surviving part using its own separator (except after the last part).
     private List<String> evaluateConcat(MappingExpression.ConcatExpression concat, SourceXmlContext context) {
         List<ResolvedConcatPart> nonEmptyParts = new ArrayList<>(concat.parts().size());
         for (MappingExpression.ConcatPart part : concat.parts()) {
@@ -94,6 +99,8 @@ public class ExpressionEvaluator {
         return List.of(result.toString());
     }
 
+    // Evaluates candidates in ascending priority order (pre-sorted by FallbackExpression) and
+    // returns the first non-blank result.
     private List<String> evaluateFallback(
             MappingExpression.FallbackExpression fallback,
             DataType targetDataType,
@@ -108,6 +115,8 @@ public class ExpressionEvaluator {
         return List.of();
     }
 
+    // Missing or blank formula variables default to 0 so optional numeric XML elements do not fail
+    // arithmetic expressions such as "grossWeight - tareWeight".
     private List<String> evaluateFormula(
             MappingExpression.FormulaExpression formula,
             SourceXmlContext context
@@ -136,9 +145,7 @@ public class ExpressionEvaluator {
         }
         try {
             BigDecimal parsed = new BigDecimal(trimmed);
-            long magnitude = (long) parsed.precision() - parsed.scale();
-            if (Math.abs((long) parsed.scale()) > MAX_DECIMAL_MAGNITUDE
-                    || Math.abs(magnitude) > MAX_DECIMAL_MAGNITUDE) {
+            if (!DataType.isWithinDecimalBounds(parsed)) {
                 throw new XmlConversionException(
                         "Variable '" + varName + "' has out-of-range numeric value '" + trimmed + "' in formula: " + formulaText
                 );

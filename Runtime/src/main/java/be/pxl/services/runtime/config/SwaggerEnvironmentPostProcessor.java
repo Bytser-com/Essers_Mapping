@@ -9,8 +9,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Ensures Swagger / OpenAPI documentation is governed solely by ENVIRONMENT:
- * enabled in development and testing, and disabled in staging and production.
+ * Controls Swagger / OpenAPI availability based on {@code ENVIRONMENT} and optional
+ * {@code SWAGGER_ENABLED} override: enabled in development/testing and disabled in staging/production.
  */
 public class SwaggerEnvironmentPostProcessor implements EnvironmentPostProcessor {
 
@@ -23,13 +23,11 @@ public class SwaggerEnvironmentPostProcessor implements EnvironmentPostProcessor
                 || "production".equals(env) || "prod".equals(env)
                 || "false".equals(swaggerOverride) || "0".equals(swaggerOverride) || "no".equals(swaggerOverride) || "off".equals(swaggerOverride);
 
-        boolean isAllowed = !isBlocked && (
+        boolean enabled = !isBlocked && (
                 env.isEmpty() || "development".equals(env) || "dev".equals(env) || "local".equals(env)
                 || "testing".equals(env) || "test".equals(env)
                 || "true".equals(swaggerOverride) || "1".equals(swaggerOverride) || "yes".equals(swaggerOverride) || "on".equals(swaggerOverride)
         );
-
-        boolean enabled = !isBlocked && isAllowed;
 
         Map<String, Object> props = new HashMap<>();
         props.put("springdoc.swagger-ui.path", "/docs");

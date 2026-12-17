@@ -20,9 +20,9 @@ spec:
       - CreateNamespace=true
       - RespectIgnoreDifferences=true
       - ServerSideApply=true
-  # Pure GitOps: Argo CD reconciles Production container digests directly from
-  # Kubernetes/overlays/production/kustomization.yaml; only HPA/KEDA replicas
-  # and operational rollout annotations are ignored.
+  # Hybrid GitOps: Argo CD reconciles all Kubernetes manifests and config with
+  # selfHeal=true, while service-cd.yml promotes immutable tested @sha256:...
+  # digests on Testing -> main merges and HPA/KEDA manage live replica counts.
   ignoreDifferences:
     - group: apps
       kind: Deployment
@@ -33,3 +33,11 @@ spec:
         - /metadata/annotations/essers.io~1image-source-sha
         - /spec/template/metadata/annotations/essers.io~1gemini-deploy-run
         - /spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt
+      jqPathExpressions:
+        - .spec.template.spec.containers[].image
+    - group: keda.sh
+      kind: ScaledObject
+      managedFieldsManagers:
+        - keda-operator
+      jsonPointers:
+        - /metadata/labels/scaledobject.keda.sh~1name

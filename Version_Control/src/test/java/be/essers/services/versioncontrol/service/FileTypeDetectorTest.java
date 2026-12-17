@@ -51,7 +51,7 @@ class FileTypeDetectorTest {
     @Test
     @DisplayName("isXls detects OLE2 Compound Binary magic bytes")
     void isXls_ole2Header_returnsTrue() {
-        byte[] ole2 = new byte[]{
+        byte[] ole2 = {
                 (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0,
                 (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1,
                 0x00, 0x00

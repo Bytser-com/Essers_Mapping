@@ -7,7 +7,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -22,7 +21,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
+import be.pxl.services.runtime.RuntimeTestProperties;
 import be.pxl.services.runtime.config.RuntimePollerProperties;
+import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
 import be.pxl.services.runtime.metrics.RuntimeMetrics;
@@ -59,6 +60,7 @@ class InterfacePollerConcurrencyTest {
             try {
                 firstWaveStarted.countDown();
                 releaseFirstWave.await(5, TimeUnit.SECONDS);
+                storage.deliverConvertedToProcessed(claimed, xml);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             } finally {
@@ -69,9 +71,7 @@ class InterfacePollerConcurrencyTest {
 
         ExecutorService virtualExecutor = Executors.newVirtualThreadPerTaskExecutor();
         RuntimeMetrics metrics = new RuntimeMetrics(new SimpleMeterRegistry());
-        RuntimePollerProperties props = new RuntimePollerProperties(
-                true, 5_000L, 0L, 0L, maxConcurrency, 300_000L, 60_000L, 10, "pod-bounded"
-        );
+        RuntimePollerProperties props = RuntimeTestProperties.poller(5_000L, 0L, 0L, maxConcurrency, 10, "pod-bounded");
         InterfacePoller poller = new InterfacePoller(
                 storage, processor, props, metrics, mock(TaskScheduler.class), virtualExecutor, Clock.systemUTC());
 
@@ -108,7 +108,10 @@ class InterfacePollerConcurrencyTest {
         int concurrency = 3;
         InMemoryAtomicStorage storage = new InMemoryAtomicStorage(fileCount);
         CountDownLatch allProcessed = new CountDownLatch(fileCount);
-        InterfaceProcessor processor = (claimed, xml) -> allProcessed.countDown();
+        InterfaceProcessor processor = (claimed, xml) -> {
+            storage.deliverConvertedToProcessed(claimed, xml);
+            allProcessed.countDown();
+        };
 
         ThreadPoolTaskScheduler realScheduler = new ThreadPoolTaskScheduler();
         realScheduler.setPoolSize(2);
@@ -116,9 +119,7 @@ class InterfacePollerConcurrencyTest {
         realScheduler.initialize();
         ExecutorService virtualExecutor = Executors.newVirtualThreadPerTaskExecutor();
         RuntimeMetrics metrics = new RuntimeMetrics(new SimpleMeterRegistry());
-        RuntimePollerProperties props = new RuntimePollerProperties(
-                true, 50L, 0L, 0L, concurrency, 300_000L, 60_000L, 5, "pod-scheduler"
-        );
+        RuntimePollerProperties props = RuntimeTestProperties.poller(50L, 0L, 0L, concurrency, 5, "pod-scheduler");
         InterfacePoller poller = new InterfacePoller(
                 storage, processor, props, metrics, realScheduler, virtualExecutor, Clock.systemUTC());
 
@@ -148,6 +149,7 @@ class InterfacePollerConcurrencyTest {
         Set<String> processedNames = ConcurrentHashMap.newKeySet();
 
         InterfaceProcessor processor = (claimed, xml) -> {
+            storage.deliverConvertedToProcessed(claimed, xml);
             totalInvocations.incrementAndGet();
             processedNames.add(claimed.filename());
         };
@@ -161,9 +163,7 @@ class InterfacePollerConcurrencyTest {
             for (int i = 1; i <= podCount; i++) {
                 ExecutorService workerExec = Executors.newVirtualThreadPerTaskExecutor();
                 executors.add(workerExec);
-                RuntimePollerProperties props = new RuntimePollerProperties(
-                        true, 5_000L, 500L, 0L, workersPerPod, 300_000L, 60_000L, 10, "pod-" + i
-                );
+                RuntimePollerProperties props = RuntimeTestProperties.poller(5_000L, 500L, 0L, workersPerPod, 10, "pod-" + i);
                 InterfacePoller podPoller = new InterfacePoller(
                         storage, processor, props, new RuntimeMetrics(new SimpleMeterRegistry()),
                         mock(TaskScheduler.class), workerExec, Clock.systemUTC());
@@ -214,9 +214,7 @@ class InterfacePollerConcurrencyTest {
         };
 
         ExecutorService virtualExecutor = Executors.newVirtualThreadPerTaskExecutor();
-        RuntimePollerProperties props = new RuntimePollerProperties(
-                true, 5_000L, 0L, 0L, 1, 300_000L, 60_000L, 1, "pod-timeout"
-        );
+        RuntimePollerProperties props = RuntimeTestProperties.poller(5_000L, 0L, 0L, 1, 1, "pod-timeout");
         InterfacePoller poller = new InterfacePoller(
                 storage, stuckProcessor, props, new RuntimeMetrics(new SimpleMeterRegistry()),
                 mock(TaskScheduler.class), virtualExecutor, Clock.systemUTC());
@@ -296,28 +294,25 @@ class InterfacePollerConcurrencyTest {
         }
 
         @Override
-        public Optional<ClaimedInterface> tryClaim(IncomingInterface candidate, String instanceId) {
+        public ClaimReadResult tryClaimAndRead(IncomingInterface candidate) {
             byte[] payload = incoming.remove(candidate.filename());
             if (payload == null) {
-                return Optional.empty();
+                return ClaimReadResult.alreadyClaimed();
             }
-            String claimedPath = PROCESSING_DIR + "/" + candidate.filename() + "." + instanceId + ".processing";
+            String claimedPath = PROCESSING_DIR + "/" + candidate.filename() + ".processing";
             processing.put(claimedPath, payload);
             notifyProgress();
-            return Optional.of(new ClaimedInterface(
-                    candidate.customer(), candidate.messageType(), candidate.filename(), claimedPath));
+            ClaimedInterface claimed = new ClaimedInterface(
+                    candidate.customer(), candidate.messageType(), candidate.filename(), claimedPath);
+            return ClaimReadResult.ready(claimed, payload);
         }
 
         @Override
-        public byte[] readBytes(ClaimedInterface claimed) {
-            return processing.getOrDefault(claimed.claimedPath(), new byte[0]);
-        }
-
-        @Override
-        public void moveToProcessed(ClaimedInterface claimed) {
+        public String deliverConvertedToProcessed(ClaimedInterface claimed, byte[] convertedXml) {
             processing.remove(claimed.claimedPath());
             processed.add(claimed.filename());
             notifyProgress();
+            return "/processed/" + claimed.customer() + "/" + claimed.messageType() + "/" + claimed.filename();
         }
 
         @Override
