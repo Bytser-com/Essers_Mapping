@@ -22,7 +22,8 @@ public final class RuntimeTestProperties {
         return new RuntimeSftpProperties(
                 "127.0.0.1", port, user, password,
                 null, null, null, "/", true,
-                5_000L, 5_000, maxFileSizeBytes, partitionProcessedByDate
+                5_000L, 5_000, maxFileSizeBytes, partitionProcessedByDate,
+                RuntimeSftpProperties.DEFAULT_ALLOWED_EXTENSIONS
         );
     }
 

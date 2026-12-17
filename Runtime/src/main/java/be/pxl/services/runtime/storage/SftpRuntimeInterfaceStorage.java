@@ -84,7 +84,8 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             Clock clock
     ) {
         this(sftpTemplate, sftpProperties.remoteDir(), sftpProperties.maxFileSizeBytes(),
-                pollerProperties.maxScanEntries(), sftpProperties.partitionProcessedByDate(), clock);
+                pollerProperties.maxScanEntries(), sftpProperties.partitionProcessedByDate(),
+                sftpProperties.allowedExtensions(), clock);
     }
 
     SftpRuntimeInterfaceStorage(
@@ -95,6 +96,19 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
             boolean partitionProcessedByDate,
             Clock clock
     ) {
+        this(sftpTemplate, rootDir, maxFileSizeBytes, maxScanEntries, partitionProcessedByDate,
+                RuntimeSftpProperties.DEFAULT_ALLOWED_EXTENSIONS, clock);
+    }
+
+    SftpRuntimeInterfaceStorage(
+            SftpRemoteFileTemplate sftpTemplate,
+            String rootDir,
+            long maxFileSizeBytes,
+            int maxScanEntries,
+            boolean partitionProcessedByDate,
+            List<String> allowedExtensions,
+            Clock clock
+    ) {
         this.sftpTemplate = sftpTemplate;
         this.rootDir = normalizeRoot(rootDir);
         this.maxFileSizeBytes = maxFileSizeBytes > 0
@@ -103,10 +117,14 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
         int effectiveMaxScanEntries = maxScanEntries > 0
                 ? maxScanEntries
                 : RuntimePollerProperties.DEFAULT_MAX_SCAN_ENTRIES;
+        List<String> effectiveAllowedExtensions = (allowedExtensions == null || allowedExtensions.isEmpty())
+                ? RuntimeSftpProperties.DEFAULT_ALLOWED_EXTENSIONS
+                : allowedExtensions;
         this.partitionProcessedByDate = partitionProcessedByDate;
         this.clock = clock;
         this.directoryOps = new SftpDirectoryOperations(this.rootDir, clock);
-        this.incomingScanner = new SftpIncomingScanner(this.directoryOps, this.rootDir, effectiveMaxScanEntries);
+        this.incomingScanner = new SftpIncomingScanner(
+                this.directoryOps, this.rootDir, effectiveMaxScanEntries, effectiveAllowedExtensions);
         this.staleRecovery = new SftpStaleClaimRecovery(this.directoryOps, this.rootDir, effectiveMaxScanEntries);
     }
 

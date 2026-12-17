@@ -248,6 +248,32 @@ class SftpRuntimeInterfaceStorageTest {
         assertTrue(name.matches("interface_2026-11-27_13-00-00_[0-9a-f]{6}\\.xml"), name);
         assertEquals(name, SftpInterfacePathSupport.deliveryName("interface.xml", FIXED_NOW, first.clone()));
         assertNotEquals(name, SftpInterfacePathSupport.deliveryName("interface.xml", FIXED_NOW, second));
+        assertEquals(name, SftpInterfacePathSupport.deliveryName("interface.edi", FIXED_NOW, first));
+        assertEquals(name, SftpInterfacePathSupport.deliveryName("interface.PDF", FIXED_NOW, first));
+        assertEquals(name, SftpInterfacePathSupport.deliveryName("interface", FIXED_NOW, first));
+    }
+
+    @Test
+    @DisplayName("listReadyIncoming respects configured allowedExtensions and always ignores internal suffixes")
+    void listReadyIncomingRespectsConfiguredAllowedExtensions() throws Exception {
+        SftpRuntimeInterfaceStorage multiFormatStorage = new SftpRuntimeInterfaceStorage(
+                template, "/", MAX_FILE_BYTES, 500, false,
+                List.of(".xml", ".edi", ".pdf"), Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        when(session.list("/incoming")).thenReturn(new SftpClient.DirEntry[] { dirEntry("nouryon") });
+        when(session.list("/incoming/nouryon")).thenReturn(new SftpClient.DirEntry[] { dirEntry("inbound") });
+        when(session.list("/incoming/nouryon/inbound")).thenReturn(new SftpClient.DirEntry[] {
+                fileEntry("order_1.edi", FIXED_NOW.minusSeconds(30)),
+                fileEntry("invoice_2.PDF", FIXED_NOW.minusSeconds(20)),
+                fileEntry("order_3.xml", FIXED_NOW.minusSeconds(10)),
+                fileEntry("ignored.csv", FIXED_NOW.minusSeconds(30)),
+                fileEntry("order_1.edi.processing", FIXED_NOW.minusSeconds(30)),
+                fileEntry("order_1.edi.converted.tmp", FIXED_NOW.minusSeconds(30))
+        });
+
+        List<IncomingInterface> ready = multiFormatStorage.listReadyIncoming(Duration.ofSeconds(3));
+
+        assertEquals(List.of("order_1.edi", "invoice_2.PDF", "order_3.xml"),
+                ready.stream().map(IncomingInterface::filename).toList());
     }
 
     @Test

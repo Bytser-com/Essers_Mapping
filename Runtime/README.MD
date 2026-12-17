@@ -89,7 +89,8 @@ All settings are configured via environment variables (see the root `.env.exampl
 | `SFTP_KNOWN_HOSTS` | *(empty)* | Optional Spring resource path to SSH `known_hosts` file |
 | `SFTP_RUNTIME_SESSION_WAIT_TIMEOUT_MS` | `10000` | Max wait time in ms to borrow a pooled SFTP session |
 | `SFTP_RUNTIME_CONNECT_TIMEOUT_MS` | `10000` | SSH/SFTP connect & socket timeout in ms |
-| `SFTP_RUNTIME_MAX_FILE_SIZE_BYTES` | `26214400` | Max XML payload size in bytes (`25 MiB`); larger files move to `error/` |
+| `SFTP_RUNTIME_MAX_FILE_SIZE_BYTES` | `26214400` | Max incoming payload size in bytes (`25 MiB`); larger files move to `error/` |
+| `SFTP_RUNTIME_ALLOWED_EXTENSIONS` | `.xml` | Comma-separated incoming file extensions scanned in `incoming/` (e.g. `.xml,.edi,.pdf`); converted output in `processed/` always uses `.xml` |
 | `SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE` | `false` (`true` in K8s) | Partition `processed/` into `processed/YYYY-MM-DD/` UTC subdirectories |
 | `RUNTIME_POLLER_ENABLED` | `true` | Enable/disable background SFTP polling |
 | `RUNTIME_POLLER_BASE_INTERVAL_MS` | `5000` | Idle polling interval when `incoming/` is empty |

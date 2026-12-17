@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -100,13 +101,22 @@ final class SftpInterfacePathSupport {
     }
 
     /**
-     * Name in processed/ that only depends on the upload: {@code "interface.xml"} uploaded at 16:07:03
-     * becomes {@code "interface_2026-12-10_16-07-03_3f9a2c.xml"}, with the first 6 hex characters of the
-     * SHA-256 of the content. Processing the same upload again gives the same name, so it can be recognised
-     * as already delivered; another upload with the same name gets another time or hash.
+     * Name in processed/ that only depends on the upload and always uses the {@code .xml} output
+     * extension (the Runtime always converts incoming customer interfaces to H. Essers XML):
+     * {@code "interface.xml"} or {@code "interface.edi"} uploaded at 16:07:03 becomes
+     * {@code "interface_2026-12-10_16-07-03_3f9a2c.xml"}, with the first 6 hex characters of the
+     * SHA-256 of the converted XML content.
      */
     static String deliveryName(String filename, Instant uploadedAt, byte[] content) {
-        return withSuffix(filename, "_" + LOCAL_TIME.format(uploadedAt) + "_" + shortHash(content));
+        return stripExtension(filename)
+                + "_" + LOCAL_TIME.format(uploadedAt)
+                + "_" + shortHash(content)
+                + XML_EXTENSION;
+    }
+
+    static String stripExtension(String filename) {
+        int dotIndex = filename.lastIndexOf('.');
+        return dotIndex > 0 ? filename.substring(0, dotIndex) : filename;
     }
 
     static String shortHash(byte[] content) {
@@ -164,15 +174,32 @@ final class SftpInterfacePathSupport {
                 + "reason=" + safeReason + "\n";
     }
 
-    static boolean isEligibleXmlFile(SftpClient.DirEntry entry, Instant cutoff) {
+    static boolean isEligibleIncomingFile(
+            SftpClient.DirEntry entry,
+            Instant cutoff,
+            List<String> allowedExtensions
+    ) {
         if (!isRegularFile(entry)) {
             return false;
         }
         String filename = entry.getFilename();
-        if (!isSafeSegment(filename) || !filename.toLowerCase(Locale.ROOT).endsWith(XML_EXTENSION)) {
+        if (!isSafeSegment(filename) || !hasAllowedExtension(filename, allowedExtensions)) {
             return false;
         }
         return extractModifyTime(entry).map(modified -> !modified.isAfter(cutoff)).orElse(false);
+    }
+
+    private static boolean hasAllowedExtension(String filename, List<String> allowedExtensions) {
+        String lower = filename.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(PROCESSING_SUFFIX) || lower.endsWith(CONVERTED_TEMP_SUFFIX)) {
+            return false;
+        }
+        for (String extension : allowedExtensions) {
+            if (lower.endsWith(extension) && lower.length() > extension.length()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean isStaleProcessingFile(SftpClient.DirEntry entry, Instant staleCutoff) {
