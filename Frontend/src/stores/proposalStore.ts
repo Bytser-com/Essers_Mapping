@@ -17,6 +17,17 @@ export type ApprovalMessage = {
   message: string;
 };
 
+// The same proposal (customer, version, type), also after it was reloaded as a new object
+function isSameProposal(a: Proposal | null, b: Proposal | null): boolean {
+  return (
+    a !== null &&
+    b !== null &&
+    a.klant === b.klant &&
+    a.versie === b.versie &&
+    (a.proposalType ?? "") === (b.proposalType ?? "")
+  );
+}
+
 export function buildApprovalKey(company: string, version: string, proposalType = ""): string {
   return `${company.trim().toLowerCase()}::${version.trim().toLowerCase()}::${proposalType.trim().toLowerCase()}`;
 }
@@ -134,7 +145,10 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
   },
 
   approveProposal: async (company, version, description, override = false) => {
-    const proposalType = get().proposal?.proposalType ?? "";
+    // The approval keeps running after the page navigates away; by the time it finishes the
+    // analyst may have opened another proposal, which must not be cleared or get this error
+    const approved = get().proposal;
+    const proposalType = approved?.proposalType ?? "";
     const key = buildApprovalKey(company, version, proposalType);
     if (get().approvingKeys.includes(key)) {
       return false;
@@ -149,7 +163,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       await approveProposal(company, version, proposalType, description, override);
       const result = buildApprovalMessage(true, override);
       set((state) => ({
-        proposal: null,
+        ...(isSameProposal(state.proposal, approved) ? { proposal: null } : {}),
         approvalMessage: result,
         approvalToast: result,
         approvingKeys: state.approvingKeys.filter((k) => k !== key),
@@ -160,7 +174,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       const msg = err instanceof Error ? err.message : t("errors.unknown");
       const result = buildApprovalMessage(false, override, msg);
       set((state) => ({
-        actionError: msg,
+        ...(isSameProposal(state.proposal, approved) ? { actionError: msg } : {}),
         approvalMessage: result,
         approvalToast: result,
         approvingKeys: state.approvingKeys.filter((k) => k !== key),
