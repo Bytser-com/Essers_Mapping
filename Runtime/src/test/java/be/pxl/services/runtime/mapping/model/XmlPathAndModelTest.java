@@ -12,8 +12,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import be.pxl.services.runtime.mapping.SourceXmlContext;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -180,9 +178,5 @@ class XmlPathAndModelTest {
         assertEquals("3.0", pkg.schemaVersion());
         assertEquals(1, pkg.rules().size());
         assertThrows(UnsupportedOperationException.class, () -> pkg.rules().add(rule));
-
-        SourceXmlContext ctx = path -> path.equals(target) ? List.of("first", "second") : List.of();
-        assertEquals(Optional.of("first"), ctx.resolveFirstValue(target));
-        assertEquals(Optional.empty(), ctx.resolveFirstValue(XmlPath.parse("/TGT/OTHER")));
     }
 }

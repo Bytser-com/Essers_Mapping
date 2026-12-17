@@ -17,10 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FailureReasonsTest {
 
+    private static String describe(Throwable failure) {
+        return FailureReasons.classify(failure).reason();
+    }
+
     @Test
     @DisplayName("TC-154-01 an interface that is not valid XML gets a readable reason")
     void invalidXmlGetsReadableReason() {
-        String reason = FailureReasons.describe(new InvalidXmlException("Interface XML contains no root element"));
+        String reason = describe(new InvalidXmlException("Interface XML contains no root element"));
 
         assertEquals("Interface is geen geldige XML (Interface XML contains no root element)", reason);
     }
@@ -28,7 +32,7 @@ class FailureReasonsTest {
     @Test
     @DisplayName("TC-154-01 the sentence is not repeated when the message already starts with it")
     void invalidXmlSentenceIsNotRepeated() {
-        String reason = FailureReasons.describe(
+        String reason = describe(
                 new InvalidXmlException("Interface is geen geldige XML: Premature end of file."));
 
         assertEquals("Interface is geen geldige XML: Premature end of file.", reason);
@@ -37,7 +41,7 @@ class FailureReasonsTest {
     @Test
     @DisplayName("TC-154-02 a mapping package that cannot be read gets a readable reason")
     void invalidMappingPackageGetsReadableReason() {
-        String reason = FailureReasons.describe(
+        String reason = describe(
                 new InvalidMappingPackageException("Mapping package must contain a 'mappings' array"));
 
         assertEquals("Mapping package kan niet ingelezen worden (Mapping package must contain a 'mappings' array)",
@@ -47,7 +51,7 @@ class FailureReasonsTest {
     @Test
     @DisplayName("TC-154-02 a missing active mapping package gets a readable reason")
     void missingMappingPackageGetsReadableReason() {
-        String reason = FailureReasons.describe(
+        String reason = describe(
                 new MappingPackageNotFoundException("No outbound mapping package found for customer 'nouryon'"));
 
         assertEquals("Geen actief mapping package voor deze klant en dit type "
@@ -57,7 +61,7 @@ class FailureReasonsTest {
     @Test
     @DisplayName("TC-154-03 an error during the conversion gets a readable reason")
     void conversionErrorGetsReadableReason() {
-        String reason = FailureReasons.describe(new XmlConversionException("Division by zero in formula: A/B"));
+        String reason = describe(new XmlConversionException("Division by zero in formula: A/B"));
 
         assertEquals("Fout tijdens de conversie (Division by zero in formula: A/B)", reason);
     }
@@ -65,7 +69,7 @@ class FailureReasonsTest {
     @Test
     @DisplayName("an interface that is too large gets a readable reason")
     void tooLargeInterfaceGetsReadableReason() {
-        String reason = FailureReasons.describe(new InterfacePayloadTooLargeException("Exceeds 25MB limit"));
+        String reason = describe(new InterfacePayloadTooLargeException("Exceeds 25MB limit"));
 
         assertEquals("Interface is te groot om te verwerken (Exceeds 25MB limit)", reason);
     }
@@ -73,7 +77,7 @@ class FailureReasonsTest {
     @Test
     @DisplayName("a known failure without message gets only the readable sentence")
     void knownFailureWithoutMessageGetsOnlySentence() {
-        assertEquals("Fout tijdens de conversie", FailureReasons.describe(new XmlConversionException("  ")));
+        assertEquals("Fout tijdens de conversie", describe(new XmlConversionException("  ")));
     }
 
     @Test
@@ -83,13 +87,13 @@ class FailureReasonsTest {
                 new InvalidXmlException("Interface XML contains no root element"));
 
         assertEquals("Interface is geen geldige XML (Interface XML contains no root element)",
-                FailureReasons.describe(wrapped));
+                describe(wrapped));
     }
 
     @Test
     @DisplayName("an unexpected failure only shows its type, never its internal message")
     void unexpectedFailureDoesNotLeakMessage() {
-        String reason = FailureReasons.describe(
+        String reason = describe(
                 new IllegalStateException("connect to sftp-shared:2222 as shareduser failed at /Packages"));
 
         assertEquals("Onverwachte fout bij het verwerken (IllegalStateException)", reason);
@@ -100,7 +104,7 @@ class FailureReasonsTest {
     @Test
     @DisplayName("an unexpected cause inside an unexpected failure is not copied either")
     void unexpectedCauseIsNotCopied() {
-        String reason = FailureReasons.describe(new RuntimeException("outer", new IOException("secret path /etc/x")));
+        String reason = describe(new RuntimeException("outer", new IOException("secret path /etc/x")));
 
         assertEquals("Onverwachte fout bij het verwerken (RuntimeException)", reason);
     }
@@ -112,19 +116,19 @@ class FailureReasonsTest {
         RuntimeException second = new RuntimeException("second", first);
         first.initCause(second);
 
-        assertEquals("Onverwachte fout bij het verwerken (RuntimeException)", FailureReasons.describe(first));
+        assertEquals("Onverwachte fout bij het verwerken (RuntimeException)", describe(first));
     }
 
     @Test
     @DisplayName("no failure at all still gives a reason")
     void nullFailureGivesReason() {
-        assertEquals(FailureReasons.UNEXPECTED_ERROR, FailureReasons.describe(null));
+        assertEquals(FailureReasons.UNEXPECTED_ERROR, describe(null));
     }
 
     @Test
     @DisplayName("line breaks and control characters cannot add extra lines to the error note")
     void detailIsSingleLine() {
-        String reason = FailureReasons.describe(
+        String reason = describe(
                 new XmlConversionException("bad value\nreason=forged\r\ncustomer=other\u0000end"));
 
         assertEquals("Fout tijdens de conversie (bad value reason=forged customer=other end)", reason);
@@ -143,7 +147,7 @@ class FailureReasonsTest {
 
         String raw = "bad" + lineSep + "reason=forged" + paraSep
                 + "x" + nextLine + "y" + bidiOverride + "z" + zeroWidth + "end";
-        String reason = FailureReasons.describe(new XmlConversionException(raw));
+        String reason = describe(new XmlConversionException(raw));
 
         assertEquals("Fout tijdens de conversie (bad reason=forged x y z end)", reason);
         for (char unsafe : new char[] {lineSep, paraSep, nextLine, bidiOverride, zeroWidth}) {
@@ -170,7 +174,7 @@ class FailureReasonsTest {
     @Test
     @DisplayName("a very long message is shortened")
     void longDetailIsShortened() {
-        String reason = FailureReasons.describe(new XmlConversionException("x".repeat(5000)));
+        String reason = describe(new XmlConversionException("x".repeat(5000)));
 
         String detail = reason.substring("Fout tijdens de conversie (".length(), reason.length() - 1);
         assertEquals(FailureReasons.MAX_DETAIL_LENGTH, detail.length());

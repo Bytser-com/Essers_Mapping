@@ -64,7 +64,6 @@ public class SftpRuntimeInterfaceStorage implements RuntimeInterfaceStorage {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SftpRuntimeInterfaceStorage.class);
     private static final String CLAIMED_REQUIRED_MESSAGE = "claimed must not be null";
-    static final int MAX_BACKLOG_OBSERVATION_COUNT = SftpIncomingScanner.MAX_BACKLOG_OBSERVATION_COUNT;
     private static final DateTimeFormatter UTC_DATE_PARTITION =
             DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
 

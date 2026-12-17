@@ -87,14 +87,6 @@ final class FailureReasons {
     }
 
     /**
-     * Readable reason for a processing failure, e.g.
-     * {@code "Interface is geen geldige XML (Interface XML contains no root element)"}.
-     */
-    static String describe(Throwable failure) {
-        return classify(failure).reason();
-    }
-
-    /**
      * Sanitize a value for quoted key=value structured log fields (single line, no control chars or double quotes).
      */
     static String sanitizeLogValue(String value) {

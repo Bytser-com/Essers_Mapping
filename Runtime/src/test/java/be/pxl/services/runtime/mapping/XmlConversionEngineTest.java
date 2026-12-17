@@ -611,7 +611,14 @@ class XmlConversionEngineTest {
     }
 
     private List<Element> elements(Document document, String... absoluteSegments) {
-        return xmlSupport.findElementsFromRoot(document, List.of(absoluteSegments));
+        if (document == null || document.getDocumentElement() == null || absoluteSegments.length == 0) {
+            return List.of();
+        }
+        Element root = document.getDocumentElement();
+        if (!absoluteSegments[0].equals(xmlSupport.localName(root))) {
+            return List.of();
+        }
+        return xmlSupport.findElements(root, List.of(absoluteSegments).subList(1, absoluteSegments.length));
     }
 
     private List<String> texts(Document document, String... absoluteSegments) {
