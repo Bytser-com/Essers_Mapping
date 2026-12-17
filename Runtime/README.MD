@@ -8,7 +8,7 @@ The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime
 
 `runtime-backend` runs with **3 to 5 concurrent replicas** in Kubernetes (`readOnlyRootFilesystem: true`) without requiring a shared database or message broker:
 
-1. **Adaptive Drain-Loop + Bounded Candidate Buffer (`InterfacePoller` + `SmartLifecycle`):**
+1. **Adaptive Drain-Loop + Bounded Candidate Buffer (`InterfacePoller` + `CandidateBuffer` + `InterfaceWorker`):**
    - Discovered incoming candidates are streamed via `SftpClient.openDir`/`listDir` up to `RUNTIME_POLLER_MAX_SCAN_ENTRIES` (default `500`) across customers in fair round-robin order and kept in a local TTL-bounded work queue (`RUNTIME_POLLER_CANDIDATE_BUFFER_TTL_MS`, default `15000 ms`) so workers claim subsequent files without O(N²) full-directory re-scans.
    - Candidates are shuffled within bounded FIFO windows (`RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW`, default `32`) so multiple Kubernetes replicas do not collide on the exact same first file.
    - When `incoming/` is empty, pods sleep for `baseIntervalMs + random(0..maxJitterMs)` (default `5000 ms` + up to `1500 ms` jitter) to prevent synchronized polling spikes (*thundering herd*).
@@ -22,12 +22,12 @@ The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime
    - Files are claimed atomically via SFTP `rename` into `processing/<filename>.<claimedEpochMs>.<token>.processing` (6-char hex token). Only one pod can win the kernel-level rename.
    - Stale-claim recovery inspects the embedded `<claimedEpochMs>` timestamp rather than POSIX `mtime` (which SFTP `rename` does not update), preventing active files from being stolen during backlogs longer than `RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS` (default `5 min`).
    - XML payloads are pre-sized from SFTP `stat()` and streamed into a zero-copy exact-sized buffer capped at `SFTP_RUNTIME_MAX_FILE_SIZE_BYTES` (default `25 MiB`) to cut peak heap in half and prevent OOM poison-pill crash loops while staying compatible with `readOnlyRootFilesystem: true`.
-   - When `SFTP_RUNTIME_PROCESSED_MODE=DATE_PARTITIONED` (enabled in Kubernetes), converted H. Essers XML files are atomically written via a `.converted.tmp` staging file in `processing/`, renamed into UTC daily subdirectories (`processed/YYYY-MM-DD/`) using collision-free naming, and the original claimed source file is removed in the same SFTP session.
+   - When `SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true` (enabled in Kubernetes), converted H. Essers XML files are atomically written via a `.converted.tmp` staging file in `processing/`, renamed into UTC daily subdirectories (`processed/YYYY-MM-DD/`) using collision-free naming, and the original claimed source file is removed in the same SFTP session.
    - **At-least-once processing with idempotent delivery:** Because SFTP has no multi-operation transaction across `rename(temp -> processed)` and `remove(claimed)`, a pod crash or prolonged network outage between those two steps leaves the original claim in `processing/` so stale-claim recovery will re-process the file; the re-delivery gets the same UTC date partition and name (upload time + content hash) and is skipped (transient session drops immediately after `rename` are retried once on a fresh session to remove the claim without duplicating output). So `processed/` holds each converted upload once.
    - Hidden dotfiles (e.g. `.order.xml`), symlinks, and filenames with control characters are ignored; per-customer SFTP errors are isolated so one broken directory cannot block other customers.
 4. **Mapping Package Resolution, XML Conversion & SFTP Delivery (`InterfaceProcessor` + `ConvertedInterfaceDispatcher`):**
-   - `MappingInterfaceProcessor` (primary `InterfaceProcessor`, replacing `@Fallback MappingPackageInterfaceProcessor`) fetches the customer's active mapping package via `MappingPackageStorage` (`sftp-shared`), parses v3.0/v1.0 rules via `MappingPackageParser`, converts the XML via `XmlConversionEngine`, and hands the result to `SftpConvertedInterfaceDispatcher` (primary `ConvertedInterfaceDispatcher`, replacing `@Fallback LoggingConvertedInterfaceDispatcher`) to atomically deliver the converted XML into `processed/` on `sftp-runtime`.
-   - `SftpMappingPackageStorage` uses dedicated SSH connections (`DefaultSftpSessionFactory(false)`), direct-path SFTP reads (2 round-trips on cache miss), stale-session retry, and a bounded TTL + LRU-evicting cache (`SFTP_SHARED_CACHE_TTL_MS`, default `30000 ms`) with single-flight coalescing so bursts of customer XML files reuse the parsed `MPackage.json`.
+   - `MappingInterfaceProcessor` fetches the customer's active mapping package via `MappingPackageStorage` (`sftp-shared`), caches parsed v3.0/v1.0 `MappingPackageDefinition` rules per active JSON instance, converts the XML via `XmlConversionEngine` (with compiled `TargetNodeTemplate` caching), and hands the result to `SftpConvertedInterfaceDispatcher` to atomically deliver the converted XML into `processed/` on `sftp-runtime`.
+   - `SftpMappingPackageStorage` uses dedicated SSH connections (`DefaultSftpSessionFactory(false)`), direct-path SFTP reads (2 round-trips on cache miss), stale-session retry, and a bounded TTL + LRU-evicting `SingleFlightTtlCache` (`SFTP_SHARED_CACHE_TTL_MS`, default `30000 ms`) so bursts of customer XML files reuse the fetched `MPackage.json`.
 
 ---
 
@@ -115,7 +115,7 @@ Spring Boot Actuator exposes `/actuator/health`, `/actuator/health/readiness`, `
 - `runtime_files_processed_total` — Counter of successfully processed interfaces.
 - `runtime_files_failed_total` — Counter of failed interfaces moved to `error/`.
 - `runtime_poller_errors_total` — Counter of failed SFTP poll or stale-recovery cycles.
-- `runtime_storage_errors_total` — Counter of transient SFTP storage errors in workers during `readBytes`, `deliverConvertedToProcessed`, `moveToProcessed`, or `sftp-shared` package lookups.
+- `runtime_storage_errors_total` — Counter of transient SFTP storage errors in workers during `tryClaimAndRead`, `deliverConvertedToProcessed`, or `sftp-shared` package lookups.
 - `runtime_file_processing_duration_seconds` — Timer recording end-to-end processing latency per claimed file.
 
 ### Kubernetes Infra Alignment & High-Volume Readiness
