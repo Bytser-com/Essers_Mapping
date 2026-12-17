@@ -5,27 +5,13 @@ import iconError from "../assets/home/icon-error.svg";
 import iconSuccess from "../assets/home/icon-success.svg";
 import ApproveProposalDialog from "../components/ApproveProposalDialog";
 import DeleteProposalDialog from "../components/DeleteProposalDialog";
+import ProposalMappingTable from "../components/ProposalMappingTable";
+import ProposalSummaryCards from "../components/ProposalSummaryCards";
 import UploadExcelDialog from "../components/UploadExcelDialog";
 import TruckLoader from "../components/TruckLoader";
 import { useTranslation } from "../i18n";
 import AiRejectionNotice from "../components/AiRejectionNotice";
 import { POLL_INTERVAL_MS } from "../services/proposalOverviewService";
-import type { StepStatus } from "../types/proposal";
-
-// One line of the REVIEW card; a failed step is red so it stands out (story IT2627T06-63)
-function StepStatusLine({ label, status }: Readonly<{ label: string; status?: StepStatus | undefined }>) {
-  const { t } = useTranslation();
-  const value = status ?? "NOT_RUN";
-  return (
-    <span className="text-xs text-anthracite">
-      {label}:{" "}
-      <span className={`font-semibold ${value === "FAILED" ? "text-red" : "text-anthracite"}`}>
-        {t(`statuses.step.${value}`)}
-      </span>
-    </span>
-  );
-}
-
 
 type ProposalPageProps = {
   onDownload?: () => void;
@@ -34,17 +20,8 @@ type ProposalPageProps = {
   onDelete?: () => void;
 };
 
-type ConfidenceProps = {
-  value: number | null;
-};
-
-const REVIEW_REQUIRED = "REVIEW_REQUIRED";
 const IN_REVIEW = "In review";
 const AI_CHECKING_REVIEW = "AI_CHECKING_REVIEW";
-
-const thClass =
-  "px-3 py-2.5 first:pl-4 last:pr-4 text-left font-bold text-[11px] tracking-[0.06em] uppercase text-grey select-none";
-const tdClass = "px-3 py-[13px] first:pl-4 last:pr-4 align-middle text-[13px]";
 
 function formatUploadDate(isoDate: string, language: "nl" | "en"): string {
   const date = new Date(isoDate);
@@ -58,15 +35,6 @@ function formatUploadDate(isoDate: string, language: "nl" | "en"): string {
 
   const connector = language === "nl" ? "om" : "at";
   return `${day}/${month}/${date.getFullYear()} ${connector} ${hours}:${minutes}`;
-}
-
-function formatDateOnly(dateStr?: string | null): string {
-  if (!dateStr) return "—";
-  const parts = dateStr.split("-");
-  if (parts.length === 3) {
-    return `${parts[2]}/${parts[1]}/${parts[0]}`;
-  }
-  return dateStr;
 }
 
 /** Why "Goedkeuren" is disabled, or undefined when the proposal can be approved. */
@@ -124,30 +92,6 @@ function useApproveDialog(
   return { isOpen, isApproving: false, isOverride, open, close: () => setIsOpen(false), confirm };
 }
 
-function Confidence({ value }: Readonly<ConfidenceProps>) {
-  const { t } = useTranslation();
-  if (value === null || value === undefined) {
-    return <span className="text-grey text-xs">—</span>;
-  }
-
-  // Color-coded certainty: >= 80% anthracite/bold, 50-79% mid-grey, < 50% red accent
-  let barColor = "bg-anthracite";
-  if (value < 50) {
-    barColor = "bg-red";
-  } else if (value < 80) {
-    barColor = "bg-mid-grey";
-  }
-
-  return (
-    <div className="flex items-center gap-2" title={t("proposalPage.confidenceTitle", { value })}>
-      <span className="font-semibold text-xs tabular-nums w-8">{value}%</span>
-      <span className="relative w-16 h-1.5 overflow-hidden rounded-[3px] bg-line-grey">
-        <span className={`absolute inset-y-0 left-0 rounded-[3px] ${barColor}`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
-      </span>
-    </div>
-  );
-}
-
 export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete }: Readonly<ProposalPageProps>) {
   const { t, language } = useTranslation();
   const navigate = useNavigate();
@@ -177,8 +121,6 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   );
   const actionError = useProposalStore((state) => state.actionError);
 
-  const [searchTerm, setSearchTerm] = useState("");
-  const [filterMissingOnly, setFilterMissingOnly] = useState(false);
   const [uploadSucceeded, setUploadSucceeded] = useState(false);
 
   useEffect(() => {
@@ -314,20 +256,6 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   // Rejected by the AI on content (not a technical failure): the analyst may override (story 318)
   const isContentRejected = proposal.statusCode === "RETURNED" && proposal.aiReview?.decision === "REJECTED";
 
-  const filteredMappings = proposal.mappings.filter((mapping) => {
-    if (filterMissingOnly && mapping.bronveld) {
-      return false;
-    }
-    if (!searchTerm.trim()) {
-      return true;
-    }
-    const q = searchTerm.toLowerCase();
-    const sourceMatch = (mapping.bronveld || "").toLowerCase().includes(q);
-    const targetMatch = (mapping.doelveld || "").toLowerCase().includes(q);
-    const commentMatch = (mapping.opmerking || "").toLowerCase().includes(q);
-    return sourceMatch || targetMatch || commentMatch;
-  });
-
   return (
     <main className="flex flex-1 flex-col gap-5 min-h-screen px-8 py-7 bg-background">
       {/* Top Header */}
@@ -437,43 +365,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
         </div>
       </header>
 
-      {/* Info / Metadata Card Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-        <div className="flex flex-col gap-1 p-3.5 bg-surface border border-line-grey rounded-small">
-          <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">{t("proposalPage.cardTotalFields")}</span>
-          <span className="font-title text-xl font-bold text-anthracite">{totalMappings}</span>
-        </div>
-
-        <div className="flex flex-col gap-1 p-3.5 bg-surface border border-line-grey rounded-small">
-          <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">{t("proposalPage.cardAutoMatched")}</span>
-          <span className="font-title text-xl font-bold text-anthracite">
-            {matchedCount} <span className="text-xs font-normal text-grey">{t("proposalPage.ofTotal", { total: totalMappings })}</span>
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-1 p-3.5 bg-surface border border-line-grey rounded-small">
-          <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">{t("proposalPage.cardReviewRequired")}</span>
-          <span className={`font-title text-xl font-bold ${reviewCount > 0 ? "text-red" : "text-anthracite"}`}>
-            {reviewCount}
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-1 p-3.5 bg-surface border border-line-grey rounded-small">
-          <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">{t("proposalPage.cardLastUpdated")}</span>
-          <span className="text-xs font-medium text-anthracite mt-1 truncate" title={proposal.updatedDate || t("proposalPage.notUpdated")}>
-            {proposal.updatedDate ? `${formatDateOnly(proposal.updatedDate)} ${proposal.updatedTime ? proposal.updatedTime.slice(0, 5) : ""}` : "—"}
-          </span>
-          {proposal.createdBy && (
-            <span className="text-[11px] text-grey truncate">{t("common.byLabel", { user: proposal.createdBy })}</span>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-1 p-3.5 bg-surface border border-line-grey rounded-small" aria-label={t("proposalPage.cardReview")}>
-          <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">{t("proposalPage.cardReview")}</span>
-          <StepStatusLine label={t("proposalPage.stepAiReview")} status={proposal.reviewStatus} />
-          <StepStatusLine label={t("proposalPage.stepConversion")} status={proposal.conversionStatus} />
-        </div>
-      </div>
+      <ProposalSummaryCards proposal={proposal} totalMappings={totalMappings} matchedCount={matchedCount} reviewCount={reviewCount} />
 
       {/* Error banner when downloading or uploading failed */}
       {actionError && (
@@ -505,89 +397,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
         <AiRejectionNotice aiReview={proposal.aiReview} />
       )}
 
-      {/* Table section header & search filter toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-        <h2 className="m-0 font-title text-base font-bold">{t("proposalPage.contentHeading")}</h2>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {reviewCount > 0 && (
-            <button
-              type="button"
-              className={`text-xs px-2.5 py-1.5 rounded-small font-medium border cursor-pointer transition-colors ${filterMissingOnly
-                ? "bg-anthracite text-(--color-on-primary) border-anthracite"
-                : "bg-surface text-anthracite border-line-grey hover:bg-background"
-                }`}
-              onClick={() => setFilterMissingOnly(!filterMissingOnly)}
-              aria-pressed={filterMissingOnly}
-            >
-              {filterMissingOnly ? t("proposalPage.filterShowAll") : t("proposalPage.filterMissingOnly", { count: reviewCount })}
-            </button>
-          )}
-
-          <input
-            type="search"
-            placeholder={t("proposalPage.searchPlaceholder")}
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="px-3 py-1.5 text-xs bg-surface border border-line-grey rounded-small text-anthracite placeholder:text-mid-grey focus:outline-none focus:border-anthracite w-56 sm:w-64"
-            aria-label={t("proposalPage.searchAria")}
-          />
-        </div>
-      </div>
-
-      {/* Data Table */}
-      <div className="overflow-x-auto border border-line-grey rounded-medium bg-surface">
-        <table className="w-full table-fixed border-collapse">
-          <colgroup>
-            <col className="w-1/4 min-w-[200px]" />
-            <col className="w-1/4 min-w-[200px]" />
-            <col className="w-40" />
-            <col className="w-auto min-w-[220px]" />
-          </colgroup>
-          <thead className="bg-background border-b border-line-grey">
-            <tr>
-              <th scope="col" className={thClass}>{t("proposalPage.colSourceField")}</th>
-              <th scope="col" className={thClass}>{t("proposalPage.colTargetField")}</th>
-              <th scope="col" className={thClass}>{t("proposalPage.colConfidence")}</th>
-              <th scope="col" className={thClass}>{t("proposalPage.colComment")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filteredMappings.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-xs text-grey">
-                  {t("proposalPage.noMatchingFields")}
-                </td>
-              </tr>
-            ) : (
-              filteredMappings.map((mapping) => (
-                <tr key={mapping.id} className="border-b border-line-grey last:border-b-0 hover:bg-background/40 transition-colors">
-                  <td className={tdClass}>
-                    {!mapping.bronveld ? (
-                      <span className="status status--required">{REVIEW_REQUIRED}</span>
-                    ) : (
-                      <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-background border border-line-grey text-anthracite break-all">
-                        {mapping.bronveld}
-                      </code>
-                    )}
-                  </td>
-                  <td className={tdClass}>
-                    <code className="font-mono text-xs text-anthracite font-medium break-all">
-                      {mapping.doelveld}
-                    </code>
-                  </td>
-                  <td className={tdClass}>
-                    <Confidence value={mapping.zekerheid} />
-                  </td>
-                  <td className={`${tdClass} text-grey text-xs break-words`}>
-                    {mapping.opmerking || "—"}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      <ProposalMappingTable mappings={proposal.mappings} reviewCount={reviewCount} />
       {approveDialog.isOpen && (
         <ApproveProposalDialog
           customer={proposal.klant}
