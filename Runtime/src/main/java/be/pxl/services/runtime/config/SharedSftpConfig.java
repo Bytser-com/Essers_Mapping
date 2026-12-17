@@ -6,7 +6,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ResourceLoader;
-import org.springframework.integration.file.remote.session.CachingSessionFactory;
 import org.springframework.integration.file.remote.session.SessionFactory;
 import org.springframework.integration.sftp.session.DefaultSftpSessionFactory;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
@@ -29,21 +28,17 @@ public class SharedSftpConfig {
             SharedSftpProperties sftpProperties,
             ResourceLoader resourceLoader
     ) {
-        // Dedicated SSH connection per pooled session distributes load across sftp-shared replicas
-        // and avoids single-TCP contention, SSH MaxSessions limits, and virtual-thread pinning.
-        DefaultSftpSessionFactory factory = new DefaultSftpSessionFactory(false);
-        factory.setHost(sftpProperties.host());
-        factory.setPort(sftpProperties.port());
-        factory.setUser(sftpProperties.user());
-        if (!sftpProperties.password().isEmpty()) {
-            factory.setPassword(sftpProperties.password());
-        }
-        if (sftpProperties.knownHosts() != null && !sftpProperties.knownHosts().isBlank()) {
-            factory.setKnownHostsResource(resourceLoader.getResource(sftpProperties.knownHosts()));
-        }
-        factory.setAllowUnknownKeys(sftpProperties.allowUnknownKeys());
-        factory.setTimeout(sftpProperties.timeoutMs());
-        return factory;
+        return SftpSessionFactorySupport.createDelegateFactory(
+                sftpProperties.host(),
+                sftpProperties.port(),
+                sftpProperties.user(),
+                sftpProperties.password(),
+                null,
+                null,
+                sftpProperties.knownHosts(),
+                sftpProperties.allowUnknownKeys(),
+                sftpProperties.timeoutMs(),
+                resourceLoader);
     }
 
     @Bean(name = SHARED_SFTP_SESSION_FACTORY)
@@ -51,12 +46,8 @@ public class SharedSftpConfig {
             @Qualifier(SHARED_SFTP_CONNECTION) DefaultSftpSessionFactory connection,
             SharedSftpProperties sftpProperties
     ) {
-        CachingSessionFactory<SftpClient.DirEntry> cachingFactory =
-                new CachingSessionFactory<>(connection, sftpProperties.poolSize());
-        cachingFactory.setSessionWaitTimeout(sftpProperties.timeoutMs());
-        // Avoid per-borrow SFTP round-trips; stale sessions are evicted and retried on transport errors.
-        cachingFactory.setTestSession(false);
-        return cachingFactory;
+        return SftpSessionFactorySupport.createCachingSessionFactory(
+                connection, sftpProperties.poolSize(), sftpProperties.timeoutMs());
     }
 
     @Bean(name = SHARED_SFTP_TEMPLATE)

@@ -72,15 +72,7 @@ final class SftpDirectoryOperations {
 
     SftpClient.DirEntry[] listDirectoryEntries(Session<SftpClient.DirEntry> session, String dirPath)
             throws IOException {
-        try {
-            SftpClient.DirEntry[] entries = session.list(dirPath);
-            return entries != null ? entries : new SftpClient.DirEntry[0];
-        } catch (IOException ex) {
-            if (isMissingFileError(ex)) {
-                return new SftpClient.DirEntry[0];
-            }
-            throw ex;
-        }
+        return SftpInterfacePathSupport.listDirectoryEntries(session, dirPath);
     }
 
     List<String> listSafeSubdirectories(Session<SftpClient.DirEntry> session, String parentDir) throws IOException {
@@ -110,12 +102,7 @@ final class SftpDirectoryOperations {
         boolean usedCache = ensureDirectoryExists(session, targetDir);
         Optional<String> destination = renameWithoutOverwrite(session, sourcePath, targetDir, filename);
         if (destination.isEmpty() && (usedCache || usedParentCache)) {
-            if (parentDir != null) {
-                evictDirectoryAndAncestors(parentDir);
-                ensureDirectoryExists(session, parentDir);
-            }
-            evictDirectoryAndAncestors(targetDir);
-            ensureDirectoryExists(session, targetDir);
+            evictAndEnsureDirectories(session, parentDir, targetDir);
             destination = renameWithoutOverwrite(session, sourcePath, targetDir, filename);
         }
         return destination;
@@ -424,15 +411,23 @@ final class SftpDirectoryOperations {
         ExactRename outcome = tryExactRename(session, sourcePath, target);
         if (outcome == ExactRename.SOURCE_MISSING && (usedCache || usedParentCache)) {
             // "No such file" can also mean the cached target folder was removed: recreate it and retry once
-            if (parentDir != null) {
-                evictDirectoryAndAncestors(parentDir);
-                ensureDirectoryExists(session, parentDir);
-            }
-            evictDirectoryAndAncestors(targetDir);
-            ensureDirectoryExists(session, targetDir);
+            evictAndEnsureDirectories(session, parentDir, targetDir);
             outcome = tryExactRename(session, sourcePath, target);
         }
         return outcome;
+    }
+
+    private void evictAndEnsureDirectories(
+            Session<SftpClient.DirEntry> session,
+            String parentDir,
+            String targetDir
+    ) throws IOException {
+        if (parentDir != null) {
+            evictDirectoryAndAncestors(parentDir);
+            ensureDirectoryExists(session, parentDir);
+        }
+        evictDirectoryAndAncestors(targetDir);
+        ensureDirectoryExists(session, targetDir);
     }
 
     private static ExactRename tryExactRename(Session<SftpClient.DirEntry> session, String sourcePath, String target)

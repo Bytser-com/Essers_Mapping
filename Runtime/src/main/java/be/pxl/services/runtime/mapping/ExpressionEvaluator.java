@@ -22,7 +22,6 @@ import be.pxl.services.runtime.mapping.model.MappingExpression;
 public class ExpressionEvaluator {
 
     private static final int MAX_NUMERIC_INPUT_LENGTH = 64;
-    private static final int MAX_DECIMAL_MAGNITUDE = 1000;
 
     private final FormulaEvaluator formulaEvaluator;
 
@@ -136,9 +135,7 @@ public class ExpressionEvaluator {
         }
         try {
             BigDecimal parsed = new BigDecimal(trimmed);
-            long magnitude = (long) parsed.precision() - parsed.scale();
-            if (Math.abs((long) parsed.scale()) > MAX_DECIMAL_MAGNITUDE
-                    || Math.abs(magnitude) > MAX_DECIMAL_MAGNITUDE) {
+            if (!DataType.isWithinDecimalBounds(parsed)) {
                 throw new XmlConversionException(
                         "Variable '" + varName + "' has out-of-range numeric value '" + trimmed + "' in formula: " + formulaText
                 );

@@ -1,5 +1,6 @@
 package be.pxl.services.runtime.storage;
 
+import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.attribute.FileTime;
@@ -16,6 +17,7 @@ import java.util.UUID;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.common.SftpConstants;
 import org.apache.sshd.sftp.common.SftpException;
+import org.springframework.integration.file.remote.session.Session;
 
 import be.pxl.services.runtime.domain.ClaimedInterface;
 
@@ -212,13 +214,26 @@ final class SftpInterfacePathSupport {
         return extractEmbeddedTimestamp(entry, suffix).map(timestamp -> !timestamp.isAfter(staleCutoff)).orElse(false);
     }
 
+    static SftpClient.DirEntry[] listDirectoryEntries(Session<SftpClient.DirEntry> session, String dirPath)
+            throws IOException {
+        try {
+            SftpClient.DirEntry[] entries = session.list(dirPath);
+            return entries != null ? entries : new SftpClient.DirEntry[0];
+        } catch (IOException ex) {
+            if (isMissingFileError(ex)) {
+                return new SftpClient.DirEntry[0];
+            }
+            throw ex;
+        }
+    }
+
     static boolean isSafeSegment(String segment) {
         if (segment == null || segment.isBlank() || segment.startsWith(".") || !segment.equals(segment.trim())) {
             return false;
         }
         for (int i = 0; i < segment.length(); i++) {
             char ch = segment.charAt(i);
-            if (ch == '/' || ch == '\\' || ch < 0x20 || ch == 0x7F) {
+            if (ch == '/' || ch == '\\' || Character.isISOControl(ch)) {
                 return false;
             }
         }

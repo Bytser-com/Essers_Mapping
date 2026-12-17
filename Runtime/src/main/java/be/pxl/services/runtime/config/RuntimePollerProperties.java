@@ -27,6 +27,7 @@ public record RuntimePollerProperties(
         long candidateBufferTtlMs
 ) {
     private static final Logger LOGGER = LoggerFactory.getLogger(RuntimePollerProperties.class);
+    private static final String PREFIX = "runtime.poller";
     private static final Pattern INVALID_INSTANCE_ID_CHARS = Pattern.compile("[^A-Za-z0-9_-]");
 
     public static final long DEFAULT_BASE_INTERVAL_MS = 5_000L;
@@ -43,34 +44,25 @@ public record RuntimePollerProperties(
 
     @ConstructorBinding
     public RuntimePollerProperties {
-        baseIntervalMs = positiveOrDefault("base-interval-ms", baseIntervalMs, DEFAULT_BASE_INTERVAL_MS);
-        maxJitterMs = nonNegativeOrZero("max-jitter-ms", maxJitterMs);
-        minFileAgeMs = nonNegativeOrZero("min-file-age-ms", minFileAgeMs);
-        if (workerConcurrency <= 0) {
-            LOGGER.warn("Invalid runtime.poller.worker-concurrency={}; falling back to {}",
-                    workerConcurrency, DEFAULT_WORKER_CONCURRENCY);
-            workerConcurrency = DEFAULT_WORKER_CONCURRENCY;
-        }
-        staleClaimTimeoutMs = positiveOrDefault(
-                "stale-claim-timeout-ms", staleClaimTimeoutMs, DEFAULT_STALE_CLAIM_TIMEOUT_MS);
-        staleRecoveryIntervalMs = positiveOrDefault(
-                "stale-recovery-interval-ms", staleRecoveryIntervalMs, DEFAULT_STALE_RECOVERY_INTERVAL_MS);
-        if (shutdownAwaitSeconds <= 0) {
-            LOGGER.warn("Invalid runtime.poller.shutdown-await-seconds={}; falling back to {}",
-                    shutdownAwaitSeconds, DEFAULT_SHUTDOWN_AWAIT_SECONDS);
-            shutdownAwaitSeconds = DEFAULT_SHUTDOWN_AWAIT_SECONDS;
-        }
+        baseIntervalMs = PropertyValidation.positiveLongOrDefault(
+                LOGGER, PREFIX, "base-interval-ms", baseIntervalMs, DEFAULT_BASE_INTERVAL_MS);
+        maxJitterMs = PropertyValidation.nonNegativeLongOrZero(LOGGER, PREFIX, "max-jitter-ms", maxJitterMs);
+        minFileAgeMs = PropertyValidation.nonNegativeLongOrZero(LOGGER, PREFIX, "min-file-age-ms", minFileAgeMs);
+        workerConcurrency = PropertyValidation.positiveIntOrDefault(
+                LOGGER, PREFIX, "worker-concurrency", workerConcurrency, DEFAULT_WORKER_CONCURRENCY);
+        staleClaimTimeoutMs = PropertyValidation.positiveLongOrDefault(
+                LOGGER, PREFIX, "stale-claim-timeout-ms", staleClaimTimeoutMs, DEFAULT_STALE_CLAIM_TIMEOUT_MS);
+        staleRecoveryIntervalMs = PropertyValidation.positiveLongOrDefault(
+                LOGGER, PREFIX, "stale-recovery-interval-ms", staleRecoveryIntervalMs, DEFAULT_STALE_RECOVERY_INTERVAL_MS);
+        shutdownAwaitSeconds = PropertyValidation.positiveIntOrDefault(
+                LOGGER, PREFIX, "shutdown-await-seconds", shutdownAwaitSeconds, DEFAULT_SHUTDOWN_AWAIT_SECONDS);
         instanceId = resolveInstanceId(instanceId);
-        if (maxScanEntries <= 0) {
-            LOGGER.warn("Invalid runtime.poller.max-scan-entries={}; falling back to {}",
-                    maxScanEntries, DEFAULT_MAX_SCAN_ENTRIES);
-            maxScanEntries = DEFAULT_MAX_SCAN_ENTRIES;
-        }
-        if (claimShuffleWindow < 0) {
-            LOGGER.warn("Invalid runtime.poller.claim-shuffle-window={}; clamping to 0", claimShuffleWindow);
-            claimShuffleWindow = 0;
-        }
-        candidateBufferTtlMs = nonNegativeOrZero("candidate-buffer-ttl-ms", candidateBufferTtlMs);
+        maxScanEntries = PropertyValidation.positiveIntOrDefault(
+                LOGGER, PREFIX, "max-scan-entries", maxScanEntries, DEFAULT_MAX_SCAN_ENTRIES);
+        claimShuffleWindow = PropertyValidation.nonNegativeIntOrZero(
+                LOGGER, PREFIX, "claim-shuffle-window", claimShuffleWindow);
+        candidateBufferTtlMs = PropertyValidation.nonNegativeLongOrZero(
+                LOGGER, PREFIX, "candidate-buffer-ttl-ms", candidateBufferTtlMs);
     }
 
     public RuntimePollerProperties(
@@ -107,21 +99,5 @@ public record RuntimePollerProperties(
             return cleaned;
         }
         return "runtime-" + UUID.randomUUID().toString().substring(0, 8);
-    }
-
-    private static long positiveOrDefault(String name, long value, long defaultValue) {
-        if (value <= 0) {
-            LOGGER.warn("Invalid runtime.poller.{}={}; falling back to {}", name, value, defaultValue);
-            return defaultValue;
-        }
-        return value;
-    }
-
-    private static long nonNegativeOrZero(String name, long value) {
-        if (value < 0) {
-            LOGGER.warn("Invalid runtime.poller.{}={}; clamping to 0", name, value);
-            return 0L;
-        }
-        return value;
     }
 }

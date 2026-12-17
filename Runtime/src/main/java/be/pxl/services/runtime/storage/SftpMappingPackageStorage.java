@@ -36,7 +36,12 @@ import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
 import be.pxl.services.runtime.exception.SharedStorageException;
 
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isDirectory;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isMissingFileError;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isRegularFile;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.isSafeSegment;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.joinPath;
+import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.listDirectoryEntries;
 import static be.pxl.services.runtime.storage.SftpInterfacePathSupport.normalizeRoot;
 
 /**
@@ -305,7 +310,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
             return null;
         }
         String typePath = joinPath(versionPath, typeFolder);
-        for (SftpClient.DirEntry entry : listEntries(session, typePath)) {
+        for (SftpClient.DirEntry entry : listDirectoryEntries(session, typePath)) {
             if (PACKAGE_FILENAME.equalsIgnoreCase(entry.getFilename()) && isRegularFile(entry)) {
                 return joinPath(typePath, entry.getFilename());
             }
@@ -376,7 +381,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
         try {
             in = session.readRaw(path);
         } catch (IOException ex) {
-            if (SftpInterfacePathSupport.isMissingFileError(ex)) {
+            if (isMissingFileError(ex)) {
                 return Optional.empty();
             }
             throw ex;
@@ -426,37 +431,13 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
 
     private List<String> listSubdirectories(Session<SftpClient.DirEntry> session, String path) throws IOException {
         List<String> names = new ArrayList<>();
-        for (SftpClient.DirEntry entry : listEntries(session, path)) {
+        for (SftpClient.DirEntry entry : listDirectoryEntries(session, path)) {
             String name = entry.getFilename();
             if (!".".equals(name) && !"..".equals(name) && isDirectory(entry)) {
                 names.add(name);
             }
         }
         return names;
-    }
-
-    // Direct list() without a preceding exists() round-trip; missing folders return an empty array
-    private SftpClient.DirEntry[] listEntries(Session<SftpClient.DirEntry> session, String path) throws IOException {
-        try {
-            SftpClient.DirEntry[] entries = session.list(path);
-            return entries != null ? entries : new SftpClient.DirEntry[0];
-        } catch (IOException ex) {
-            if (SftpInterfacePathSupport.isMissingFileError(ex)) {
-                return new SftpClient.DirEntry[0];
-            }
-            throw ex;
-        }
-    }
-
-    // Symlinks are not followed: only real folders and files count
-    private static boolean isDirectory(SftpClient.DirEntry entry) {
-        SftpClient.Attributes attributes = entry.getAttributes();
-        return attributes != null && attributes.isDirectory() && !attributes.isSymbolicLink();
-    }
-
-    private static boolean isRegularFile(SftpClient.DirEntry entry) {
-        SftpClient.Attributes attributes = entry.getAttributes();
-        return attributes != null && attributes.isRegularFile() && !attributes.isSymbolicLink();
     }
 
     // A value from the "meta" block of MPackage.json, or null
@@ -480,15 +461,6 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
             throw new IllegalArgumentException(name + " contains illegal characters");
         }
         return trimmed;
-    }
-
-    private static boolean isSafeSegment(String trimmed) {
-        return !trimmed.isEmpty()
-                && !trimmed.contains("/")
-                && !trimmed.contains("\\")
-                && !trimmed.contains("..")
-                && !trimmed.startsWith(".")
-                && trimmed.chars().noneMatch(Character::isISOControl);
     }
 
     private record CacheKey(String customerLower, String packageTypeLower) {

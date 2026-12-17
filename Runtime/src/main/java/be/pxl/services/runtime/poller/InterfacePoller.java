@@ -504,14 +504,7 @@ public class InterfacePoller implements SmartLifecycle {
     }
 
     private void scheduleNextPollLocked(long delayMs) {
-        if (!running.get()) {
-            return;
-        }
-        ScheduledFuture<?> next = taskScheduler.schedule(this::pollAndReschedule, clock.instant().plusMillis(delayMs));
-        ScheduledFuture<?> previous = pollFuture.getAndSet(next);
-        if (previous != null && previous != next) {
-            previous.cancel(false);
-        }
+        scheduleLocked(pollFuture, this::pollAndReschedule, delayMs);
     }
 
     private void scheduleNextRecovery(long delayMs) {
@@ -521,12 +514,15 @@ public class InterfacePoller implements SmartLifecycle {
     }
 
     private void scheduleNextRecoveryLocked(long delayMs) {
+        scheduleLocked(recoveryFuture, this::recoverStaleAndReschedule, delayMs);
+    }
+
+    private void scheduleLocked(AtomicReference<ScheduledFuture<?>> slot, Runnable task, long delayMs) {
         if (!running.get()) {
             return;
         }
-        ScheduledFuture<?> next = taskScheduler.schedule(
-                this::recoverStaleAndReschedule, clock.instant().plusMillis(delayMs));
-        ScheduledFuture<?> previous = recoveryFuture.getAndSet(next);
+        ScheduledFuture<?> next = taskScheduler.schedule(task, clock.instant().plusMillis(delayMs));
+        ScheduledFuture<?> previous = slot.getAndSet(next);
         if (previous != null && previous != next) {
             previous.cancel(false);
         }
