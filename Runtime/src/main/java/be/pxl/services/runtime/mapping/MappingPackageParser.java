@@ -35,6 +35,11 @@ public class MappingPackageParser {
         // Stateless component
     }
 
+    /**
+     * Parses and validates a raw {@code MPackage.json} tree into an immutable
+     * {@link MappingPackageDefinition}. Supports both schema v3.0 expression rules and legacy v1.0
+     * flat {@code source_path}/{@code target_path} entries.
+     */
     public MappingPackageDefinition parse(JsonNode rootNode) {
         if (rootNode == null || !rootNode.isObject()) {
             throw new InvalidMappingPackageException("Mapping package must be a JSON object");
@@ -91,6 +96,8 @@ public class MappingPackageParser {
             throw new InvalidMappingPackageException(context + " must be a JSON object");
         }
 
+        // Detect v3 entries either by v3-only fields or an explicit "3.x" schema_version; entries
+        // without those markers fall back to the legacy v1 flat source_path -> target_path format.
         boolean isV3Entry = entry.has("expression")
                 || entry.has("mapping_type")
                 || entry.has("target_paths")
@@ -116,6 +123,8 @@ public class MappingPackageParser {
                 0
         );
 
+        // Dropped mappings (1:0) intentionally produce no target XML elements and therefore require
+        // no target_path(s), while still having their expression validated above.
         if (DROPPED_MAPPING_TYPE.equals(mappingType)) {
             return;
         }
@@ -210,6 +219,7 @@ public class MappingPackageParser {
             String context,
             int depth
     ) {
+        // Guard against maliciously deep recursive JSON expressions (concat/fallback/formula).
         if (depth > MAX_EXPRESSION_DEPTH) {
             throw new InvalidMappingPackageException(context + " exceeds maximum expression nesting depth of " + MAX_EXPRESSION_DEPTH);
         }

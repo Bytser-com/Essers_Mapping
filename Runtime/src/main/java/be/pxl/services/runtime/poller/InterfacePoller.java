@@ -56,6 +56,11 @@ public class InterfacePoller implements SmartLifecycle {
     private final CandidateBuffer candidateBuffer;
     private final InterfaceWorker worker;
 
+    // Lock hierarchy / roles:
+    // - lifecycleLock: guards start/stop transitions, scheduled futures, and the wakeup flags below;
+    //   never held while doing SFTP I/O.
+    // - drainLock: serializes SFTP incoming scans and candidate-buffer access (awaited during stop).
+    // - recoveryLock: serializes periodic stale-claim recovery scans (awaited during stop).
     private final Object lifecycleLock = new Object();
     private final ReentrantLock drainLock = new ReentrantLock();
     private final ReentrantLock recoveryLock = new ReentrantLock();
@@ -64,7 +69,13 @@ public class InterfacePoller implements SmartLifecycle {
     private final AtomicReference<ScheduledFuture<?>> pollFuture = new AtomicReference<>();
     private final AtomicReference<ScheduledFuture<?>> recoveryFuture = new AtomicReference<>();
 
-    // Guarded strictly by lifecycleLock to eliminate wakeup/reschedule races.
+    // Guarded strictly by lifecycleLock to eliminate wakeup/reschedule races between a worker
+    // releasing a slot and pollAndReschedule() deciding its next sleep delay:
+    // - pollInFlight: a poll cycle is currently executing; worker completions set wakeupRequested
+    //   instead of scheduling concurrently.
+    // - wakeupRequested: a worker finished while pollInFlight was true, so reschedule immediately.
+    // - waitingForWorkerSlot: the last cycle ended in WORKERS_BUSY, so the next finishing worker
+    //   should wake the poller immediately rather than waiting for BUSY_RETRY_DELAY_MS.
     private boolean pollInFlight;
     private boolean wakeupRequested;
     private boolean waitingForWorkerSlot;
@@ -172,6 +183,12 @@ public class InterfacePoller implements SmartLifecycle {
         };
     }
 
+    /**
+     * Runs one poll cycle and schedules the next one based on {@link DrainOutcome}:
+     * {@code DRAINED} loops immediately (0 ms), {@code WORKERS_BUSY} pauses until a worker frees a
+     * slot or {@link #BUSY_RETRY_DELAY_MS} elapses, and {@code IDLE} sleeps for
+     * {@code baseIntervalMs + random jitter} to avoid synchronized multi-pod polling spikes.
+     */
     void pollAndReschedule() {
         synchronized (lifecycleLock) {
             if (!running.get()) {
@@ -310,6 +327,8 @@ public class InterfacePoller implements SmartLifecycle {
         }
     }
 
+    // Releases the worker's concurrency permit and wakes a poller parked in WORKERS_BUSY
+    // (or sets wakeupRequested if a poll cycle is currently in flight).
     private void wakePollerIfWaiting() {
         synchronized (lifecycleLock) {
             if (!running.get()) {
