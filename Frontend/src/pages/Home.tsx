@@ -80,8 +80,8 @@ function Home() {
         />
       )}
       <div className="flex flex-col gap-[6px]">
-        <h1 className="font-['Montserrat',sans-serif] text-[24px] font-bold">{t('home.title')}</h1>
-        <p className="text-[13px] text-[#6b6b73]">
+        <h1 className="font-title text-[24px] font-bold">{t('home.title')}</h1>
+        <p className="text-[13px] text-grey">
           {t('home.subtitle')}
         </p>
       </div>
@@ -90,19 +90,19 @@ function Home() {
         <div
           role="status"
           data-testid="delete-success-banner"
-          className="banner-enter flex items-center justify-between gap-3 rounded-lg border border-[#1c1c1f] bg-white px-4 py-3"
+          className="banner-enter flex items-center justify-between gap-3 rounded-lg border border-anthracite bg-surface px-4 py-3"
         >
           <div className="flex items-center gap-3">
             <img src={iconSuccess} alt="" width={18} height={18} />
             <div className="flex flex-col gap-[2px]">
               <p className="text-[13px] font-semibold">{t('home.deleteSuccessTitle')}</p>
-              <p className="text-[12px] text-[#6b6b73]">{deleteMessage}</p>
+              <p className="text-[12px] text-grey">{deleteMessage}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={handleDismissDelete}
-            className="cursor-pointer text-xs font-semibold text-[#6b6b73] hover:text-[#1c1c1f] px-2 py-1"
+            className="cursor-pointer text-xs font-semibold text-grey hover:text-anthracite px-2 py-1"
             aria-label={t('common.dismissNotice')}
           >
             ✕
@@ -114,8 +114,8 @@ function Home() {
         <div
           role={approvalBanner.type === 'error' ? 'alert' : 'status'}
           data-testid={approvalBanner.type === 'error' ? 'approval-error-banner' : 'approval-success-banner'}
-          className={`banner-enter flex items-center justify-between gap-3 rounded-lg border bg-white px-4 py-3 ${
-            approvalBanner.type === 'error' ? 'border-red bg-[#fee2e2]/40' : 'border-[#1c1c1f]'
+          className={`banner-enter flex items-center justify-between gap-3 rounded-lg border bg-surface px-4 py-3 ${
+            approvalBanner.type === 'error' ? 'border-red bg-red-light/40' : 'border-anthracite'
           }`}
         >
           <div className="flex items-center gap-3">
@@ -127,13 +127,13 @@ function Home() {
             />
             <div className="flex flex-col gap-[2px]">
               <p className="text-[13px] font-semibold text-anthracite">{approvalBanner.title}</p>
-              <p className="text-[12px] text-[#6b6b73]">{approvalBanner.message}</p>
+              <p className="text-[12px] text-grey">{approvalBanner.message}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={handleDismissApproval}
-            className="cursor-pointer text-xs font-semibold text-[#6b6b73] hover:text-[#1c1c1f] px-2 py-1"
+            className="cursor-pointer text-xs font-semibold text-grey hover:text-anthracite px-2 py-1"
             aria-label={t('common.dismissNotice')}
           >
             ✕

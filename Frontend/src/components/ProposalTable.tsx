@@ -23,10 +23,10 @@ type ProposalTableProps = {
 type LabelStyle = 'dark' | 'grey' | 'outlined' | 'dotted'
 
 const LABEL_STYLES: Record<LabelStyle, string> = {
-  dark: 'bg-[#1c1c1f] text-white',
-  grey: 'bg-[#a1a1ab] text-white',
-  outlined: 'border border-[#1c1c1f] bg-white text-[#1c1c1f]',
-  dotted: 'border border-dashed border-[#6b6b73] bg-white text-[#6b6b73]',
+  dark: 'bg-anthracite text-(--color-on-primary)',
+  grey: 'bg-mid-grey text-white',
+  outlined: 'border border-anthracite bg-surface text-anthracite',
+  dotted: 'border border-dashed border-grey bg-surface text-grey',
 }
 
 const STATUS_LABEL_STYLE: Record<ProposalStatus, LabelStyle> = {
@@ -69,13 +69,13 @@ const AI_CELL = 'w-[162px] pr-3' // 150 + 12
 const ACTION_CELL = 'pr-4 text-right' // rest of the width
 
 const HEADER_TEXT =
-  "py-[10px] text-left align-middle font-['Inter',sans-serif] text-[11px] font-bold tracking-[0.66px] text-[#6b6b73]"
+  "py-[10px] text-left align-middle font-text text-[11px] font-bold tracking-[0.66px] text-grey"
 const BODY_CELL = 'py-[13px] align-middle'
 
 function Label({ style, inTransit = false, children }: { style: LabelStyle; inTransit?: boolean; children: string }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-[9px] py-[3px] leading-[normal] font-['Inter',sans-serif] text-[12px] font-medium whitespace-nowrap ${LABEL_STYLES[style]} ${inTransit ? 'status-in-transit' : ''}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-[9px] py-[3px] leading-[normal] font-text text-[12px] font-medium whitespace-nowrap ${LABEL_STYLES[style]} ${inTransit ? 'status-in-transit' : ''}`}
     >
       {inTransit && <span aria-hidden="true" className="status-dot-live" />}
       {children}
@@ -85,7 +85,7 @@ function Label({ style, inTransit = false, children }: { style: LabelStyle; inTr
 
 function AiStatusCell({ status }: { status: AiStatus | null }) {
   const { t } = useTranslation()
-  if (!status) return <span className="text-[13px] text-[#6b6b73]">—</span>
+  if (!status) return <span className="text-[13px] text-grey">—</span>
   return (
     <Label style={AI_STATUS_LABEL_STYLE[status]} inTransit={status === 'RUNNING'}>
       {t(`statuses.ai.${status}`)}
@@ -95,7 +95,7 @@ function AiStatusCell({ status }: { status: AiStatus | null }) {
 
 // Figma "Knop": Secundair when enabled, Uitgeschakeld when disabled.
 const OPEN_BUTTON =
-  'rounded-[8px] border border-[#e3e3e8] bg-white px-4 py-[10px] text-[14px] leading-[normal] font-semibold text-[#1c1c1f] hover:bg-[#f4f4f6] disabled:cursor-not-allowed disabled:border-0 disabled:bg-[#e3e3e8] disabled:text-[#a1a1ab]'
+  'rounded-[8px] border border-line-grey bg-surface px-4 py-[10px] text-[14px] leading-[normal] font-semibold text-anthracite hover:bg-background disabled:cursor-not-allowed disabled:border-0 disabled:bg-line-grey disabled:text-mid-grey'
 
 // "Openen" goes to /proposals/<customer>. Inside the app this uses the router (no page
 // reload); without a router (e.g. a component test of Home) it is a normal page load.
@@ -132,9 +132,9 @@ function RouterOpenButton({ proposal }: { proposal: Proposal }) {
 function ProposalTable({ proposals, onRetry, retryingIds }: Readonly<ProposalTableProps>) {
   const { t } = useTranslation()
   return (
-    <div className="overflow-hidden rounded-[12px] border border-[#e3e3e8] bg-white">
-      <table className="w-full table-fixed border-collapse leading-[normal] font-['Inter',sans-serif] text-[13px] text-[#1c1c1f]">
-        <thead className="border-b border-[#e3e3e8] bg-[#f4f4f6]">
+    <div className="overflow-hidden rounded-[12px] border border-line-grey bg-surface">
+      <table className="w-full table-fixed border-collapse leading-[normal] font-text text-[13px] text-anthracite">
+        <thead className="border-b border-line-grey bg-background">
           <tr>
             <th className={`${FIRST_CELL} ${HEADER_TEXT}`}>{t('proposalOverview.colCustomer')}</th>
             <th className={`${VERSION_CELL} ${HEADER_TEXT}`}>{t('proposalOverview.colVersion')}</th>
@@ -147,7 +147,7 @@ function ProposalTable({ proposals, onRetry, retryingIds }: Readonly<ProposalTab
         </thead>
         <tbody>
           {proposals.map((proposal) => (
-            <tr key={proposal.id} className="border-b border-[#e3e3e8] last:border-b-0">
+            <tr key={proposal.id} className="border-b border-line-grey last:border-b-0">
               <td className={`${FIRST_CELL} ${BODY_CELL} truncate font-semibold`}>{proposal.customer}</td>
               <td className={`${VERSION_CELL} ${BODY_CELL}`}>v{proposal.version}</td>
               <td className={`${TYPE_CELL} ${BODY_CELL} truncate`} title={proposal.proposal_type ?? undefined}>
@@ -181,7 +181,7 @@ function ProposalTable({ proposals, onRetry, retryingIds }: Readonly<ProposalTab
                       <div
                         id={`retry-menu-${proposal.id.replace(/[^a-zA-Z0-9-]/g, "-")}`}
                         popover="auto"
-                        className="m-0 rounded-medium border border-line-grey bg-white p-1 shadow-lg"
+                        className="m-0 rounded-medium border border-line-grey bg-surface p-1 shadow-lg"
                       >
                         <button
                           type="button"

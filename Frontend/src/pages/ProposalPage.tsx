@@ -330,7 +330,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
   if (error) {
     return (
       <main className="flex flex-1 flex-col gap-5 min-h-screen px-8 py-7 bg-background">
-        <div role="alert" className="flex items-center gap-3 rounded-small border border-anthracite bg-[#fee2e2] px-4 py-3">
+        <div role="alert" className="flex items-center gap-3 rounded-small border border-anthracite bg-red-light px-4 py-3">
           <img src={iconError} alt="" width={18} height={18} />
           <p className="m-0 text-[13px] font-semibold text-anthracite">{error}</p>
         </div>
@@ -442,7 +442,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
                 {isApproveMenuOpen && (
                   <div
                     id="approve-menu"
-                    className="absolute right-0 top-full z-30 mt-1 min-w-40 rounded-medium border border-line-grey bg-white p-1 shadow-lg"
+                    className="absolute right-0 top-full z-30 mt-1 min-w-40 rounded-medium border border-line-grey bg-surface p-1 shadow-lg"
                   >
                     <button
                       type="button"
@@ -472,26 +472,26 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
 
       {/* Info / Metadata Card Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-        <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small">
+        <div className="flex flex-col gap-1 p-3.5 bg-surface border border-line-grey rounded-small">
           <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">{t("proposalPage.cardTotalFields")}</span>
           <span className="font-title text-xl font-bold text-anthracite">{totalMappings}</span>
         </div>
 
-        <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small">
+        <div className="flex flex-col gap-1 p-3.5 bg-surface border border-line-grey rounded-small">
           <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">{t("proposalPage.cardAutoMatched")}</span>
           <span className="font-title text-xl font-bold text-anthracite">
             {matchedCount} <span className="text-xs font-normal text-grey">{t("proposalPage.ofTotal", { total: totalMappings })}</span>
           </span>
         </div>
 
-        <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small">
+        <div className="flex flex-col gap-1 p-3.5 bg-surface border border-line-grey rounded-small">
           <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">{t("proposalPage.cardReviewRequired")}</span>
           <span className={`font-title text-xl font-bold ${reviewCount > 0 ? "text-red" : "text-anthracite"}`}>
             {reviewCount}
           </span>
         </div>
 
-        <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small">
+        <div className="flex flex-col gap-1 p-3.5 bg-surface border border-line-grey rounded-small">
           <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">{t("proposalPage.cardLastUpdated")}</span>
           <span className="text-xs font-medium text-anthracite mt-1 truncate" title={proposal.updatedDate || t("proposalPage.notUpdated")}>
             {proposal.updatedDate ? `${formatDateOnly(proposal.updatedDate)} ${proposal.updatedTime ? proposal.updatedTime.slice(0, 5) : ""}` : "—"}
@@ -501,7 +501,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
           )}
         </div>
 
-        <div className="flex flex-col gap-1 p-3.5 bg-white border border-line-grey rounded-small" aria-label={t("proposalPage.cardReview")}>
+        <div className="flex flex-col gap-1 p-3.5 bg-surface border border-line-grey rounded-small" aria-label={t("proposalPage.cardReview")}>
           <span className="text-[11px] font-bold tracking-[0.06em] uppercase text-grey">{t("proposalPage.cardReview")}</span>
           <StepStatusLine label={t("proposalPage.stepAiReview")} status={proposal.reviewStatus} />
           <StepStatusLine label={t("proposalPage.stepConversion")} status={proposal.conversionStatus} />
@@ -510,14 +510,14 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
 
       {/* Error banner when downloading or uploading failed */}
       {actionError && (
-        <div role="alert" className="flex items-center gap-3 rounded-small border border-anthracite bg-[#fee2e2] px-4 py-3">
+        <div role="alert" className="flex items-center gap-3 rounded-small border border-anthracite bg-red-light px-4 py-3">
           <img src={iconError} alt="" width={18} height={18} />
           <p className="m-0 text-[13px] font-semibold text-anthracite">{actionError}</p>
         </div>
       )}
 
       {uploadSucceeded && (
-        <output className="flex items-center gap-3 rounded-small border border-anthracite bg-white px-4 py-3">
+        <output className="flex items-center gap-3 rounded-small border border-anthracite bg-surface px-4 py-3">
           <img src={iconSuccess} alt="" width={18} height={18} />
           <p className="m-0 text-[13px] font-semibold">{t("proposalPage.uploadSuccess")}</p>
         </output>
@@ -525,7 +525,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
 
       {/* Action banner if review is required */}
       {hasReviewFields && (
-        <div className="flex items-center gap-2.5 px-3.5 py-2.5 border border-red/40 rounded-small bg-[#fee2e2] text-[13px] text-anthracite">
+        <div className="flex items-center gap-2.5 px-3.5 py-2.5 border border-red/40 rounded-small bg-red-light text-[13px] text-anthracite">
           <span className="inline-flex justify-center items-center size-4.5 shrink-0 rounded-full bg-red text-white text-[11px] font-bold" aria-hidden="true">
             !
           </span>
@@ -547,8 +547,8 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
             <button
               type="button"
               className={`text-xs px-2.5 py-1.5 rounded-small font-medium border cursor-pointer transition-colors ${filterMissingOnly
-                ? "bg-anthracite text-white border-anthracite"
-                : "bg-white text-anthracite border-line-grey hover:bg-background"
+                ? "bg-anthracite text-(--color-on-primary) border-anthracite"
+                : "bg-surface text-anthracite border-line-grey hover:bg-background"
                 }`}
               onClick={() => setFilterMissingOnly(!filterMissingOnly)}
               aria-pressed={filterMissingOnly}
@@ -562,14 +562,14 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
             placeholder={t("proposalPage.searchPlaceholder")}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="px-3 py-1.5 text-xs bg-white border border-line-grey rounded-small text-anthracite placeholder:text-mid-grey focus:outline-none focus:border-anthracite w-56 sm:w-64"
+            className="px-3 py-1.5 text-xs bg-surface border border-line-grey rounded-small text-anthracite placeholder:text-mid-grey focus:outline-none focus:border-anthracite w-56 sm:w-64"
             aria-label={t("proposalPage.searchAria")}
           />
         </div>
       </div>
 
       {/* Data Table */}
-      <div className="overflow-x-auto border border-line-grey rounded-medium bg-white">
+      <div className="overflow-x-auto border border-line-grey rounded-medium bg-surface">
         <table className="w-full table-fixed border-collapse">
           <colgroup>
             <col className="w-1/4 min-w-[200px]" />
@@ -636,7 +636,7 @@ export default function ProposalPage({ onDownload, onUpload, onApprove, onDelete
           <dialog
             open
             aria-labelledby="upload-dialog-title"
-            className="dialog-panel-enter static flex flex-col gap-4 w-140 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white"
+            className="dialog-panel-enter static flex flex-col gap-4 w-140 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-surface"
           >
             <h2 id="upload-dialog-title" className="m-0 font-title text-xl font-bold">
               {t("proposalPage.uploadDialogTitle")}

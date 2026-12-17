@@ -132,10 +132,10 @@ function InterfaceUpload() {
 
   return (
     <>
-      <section className="flex items-start gap-5 rounded-xl border border-[#e3e3e8] bg-white p-5">
+      <section className="flex items-start gap-5 rounded-xl border border-line-grey bg-surface p-5">
         <div className="flex w-[300px] shrink-0 flex-col gap-2">
-          <h2 className="font-['Montserrat',sans-serif] text-[16px] font-bold">{t('upload.heading')}</h2>
-          <label htmlFor="customer-name" className="text-[12px] font-medium text-[#6b6b73]">
+          <h2 className="font-title text-[16px] font-bold">{t('upload.heading')}</h2>
+          <label htmlFor="customer-name" className="text-[12px] font-medium text-grey">
             {t('upload.customerLabel')}
           </label>
           <input
@@ -148,10 +148,10 @@ function InterfaceUpload() {
               setCustomerName(event.target.value)
               setUploadError(null)
             }}
-            className="w-full rounded-lg border border-[#e3e3e8] bg-white px-3 py-[10px] text-[13px]"
+            className="w-full rounded-lg border border-line-grey bg-surface px-3 py-[10px] text-[13px]"
           />
           <MaxLengthHint id="customer-name-max" value={customerName} max={MAX_CUSTOMER_LENGTH} />
-          <label htmlFor="proposal-type" className="text-[12px] font-medium text-[#6b6b73]">
+          <label htmlFor="proposal-type" className="text-[12px] font-medium text-grey">
             {t('upload.typeLabel')}
           </label>
           <div className="relative">
@@ -163,7 +163,7 @@ function InterfaceUpload() {
                 setProposalType(event.target.value)
                 setUploadError(null)
               }}
-              className="w-full cursor-pointer appearance-none rounded-lg border border-[#e3e3e8] bg-white px-3 py-[10px] pr-8 text-[13px] text-[#1c1c1f] focus:border-[#1c1c1f] focus:outline-none"
+              className="w-full cursor-pointer appearance-none rounded-lg border border-line-grey bg-surface px-3 py-[10px] pr-8 text-[13px] text-anthracite focus:border-anthracite focus:outline-none"
             >
               <option value="">{t('upload.selectType')}</option>
               {PROPOSAL_TYPE_OPTIONS.map((option) => (
@@ -172,7 +172,7 @@ function InterfaceUpload() {
                 </option>
               ))}
             </select>
-            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3 text-[#6b6b73]">
+            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3 text-grey">
               <svg className="h-4 w-4 fill-current" viewBox="0 0 20 20" aria-hidden="true">
                 <path
                   fillRule="evenodd"
@@ -194,7 +194,7 @@ function InterfaceUpload() {
           className={`flex flex-1 flex-col items-center gap-2 rounded-[10px] border border-dashed px-5 py-[18px] transition-all duration-150 ${
             isDragging
               ? 'scale-[1.01] border-red bg-red-light/40'
-              : 'border-[#a1a1ab] bg-[#f4f4f6]'
+              : 'border-mid-grey bg-background'
           }`}
         >
           <img
@@ -208,7 +208,7 @@ function InterfaceUpload() {
           <button
             type="button"
             onClick={() => fileInput.current?.click()}
-            className="cursor-pointer rounded-lg border border-[#e3e3e8] bg-white px-4 py-[10px] text-[14px] font-semibold transition-colors hover:bg-[#f4f4f6]"
+            className="cursor-pointer rounded-lg border border-line-grey bg-surface px-4 py-[10px] text-[14px] font-semibold transition-colors hover:bg-background"
           >
             {t('upload.chooseFiles')}
           </button>
@@ -221,20 +221,20 @@ function InterfaceUpload() {
             className="hidden"
             data-testid="file-input"
           />
-          <p className="text-[12px] text-[#6b6b73]">{t('upload.xmlOnlyHint')}</p>
+          <p className="text-[12px] text-grey">{t('upload.xmlOnlyHint')}</p>
           {files.length > 0 && (
             <ul className="flex flex-wrap justify-center gap-2">
               {files.map((file, index) => (
                 <li
                   key={`${file.name}-${index}`}
-                  className="upload-chip-enter flex items-center gap-2 rounded-full border border-[#e3e3e8] bg-white py-1 pr-2 pl-3 text-[12px] font-semibold"
+                  className="upload-chip-enter flex items-center gap-2 rounded-full border border-line-grey bg-surface py-1 pr-2 pl-3 text-[12px] font-semibold"
                 >
                   {file.name}
                   <button
                     type="button"
                     onClick={() => removeFile(index)}
                     aria-label={t('upload.removeFileAria', { filename: file.name })}
-                    className="cursor-pointer rounded-full px-1 text-[14px] leading-none text-[#6b6b73] hover:bg-[#f4f4f6] hover:text-[#1c1c1f]"
+                    className="cursor-pointer rounded-full px-1 text-[14px] leading-none text-grey hover:bg-background hover:text-anthracite"
                   >
                     ×
                   </button>
@@ -249,7 +249,7 @@ function InterfaceUpload() {
             type="button"
             onClick={handleUpload}
             disabled={isUploading}
-            className="cursor-pointer rounded-lg bg-[#1c1c1f] px-4 py-[10px] text-[14px] font-semibold text-white transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-60"
+            className="cursor-pointer rounded-lg bg-anthracite px-4 py-[10px] text-[14px] font-semibold text-(--color-on-primary) transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {t('common.upload')}
           </button>
@@ -257,30 +257,30 @@ function InterfaceUpload() {
       </section>
 
       {uploadError && (
-        <div role="alert" className="banner-enter flex items-center gap-3 rounded-lg border border-[#1c1c1f] bg-[#fee2e2] px-4 py-3">
+        <div role="alert" className="banner-enter flex items-center gap-3 rounded-lg border border-anthracite bg-red-light px-4 py-3">
           <img src={iconError} alt="" width={18} height={18} />
           <div className="flex flex-col gap-[2px]">
             {uploadError === 'customer' ? (
               <>
                 <p className="text-[13px] font-semibold">{t('upload.errCustomerTitle')}</p>
-                <p className="text-[12px] text-[#6b6b73]">{t('upload.errCustomerHint')}</p>
+                <p className="text-[12px] text-grey">{t('upload.errCustomerHint')}</p>
               </>
             ) : uploadError === 'type' ? (
               <>
                 <p className="text-[13px] font-semibold">{t('upload.errTypeTitle')}</p>
-                <p className="text-[12px] text-[#6b6b73]">{t('upload.errTypeHint')}</p>
+                <p className="text-[12px] text-grey">{t('upload.errTypeHint')}</p>
               </>
             ) : uploadError === 'noFile' ? (
               <>
                 <p className="text-[13px] font-semibold">{t('upload.errNoFileTitle')}</p>
-                <p className="text-[12px] text-[#6b6b73]">{t('upload.errNoFileHint')}</p>
+                <p className="text-[12px] text-grey">{t('upload.errNoFileHint')}</p>
               </>
             ) : uploadError === 'server' ? (
               <p className="text-[13px] font-semibold">{serverMessage}</p>
             ) : (
               <>
                 <p className="text-[13px] font-semibold">{t('upload.errFileTitle')}</p>
-                <p className="text-[12px] text-[#6b6b73]">{t('upload.errFileHint')}</p>
+                <p className="text-[12px] text-grey">{t('upload.errFileHint')}</p>
               </>
             )}
           </div>
@@ -288,13 +288,13 @@ function InterfaceUpload() {
       )}
 
       {uploadedFor && (
-        <div role="status" className="banner-enter flex items-center gap-3 rounded-lg border border-[#1c1c1f] bg-white px-4 py-3">
+        <div role="status" className="banner-enter flex items-center gap-3 rounded-lg border border-anthracite bg-surface px-4 py-3">
           <img src={iconSuccess} alt="" width={18} height={18} />
           <div className="flex flex-col gap-[2px]">
             <p className="text-[13px] font-semibold">
               {t('upload.successTitle', { customer: uploadedFor })}
             </p>
-            <p className="text-[12px] text-[#6b6b73]">{t('upload.successHint')}</p>
+            <p className="text-[12px] text-grey">{t('upload.successHint')}</p>
           </div>
         </div>
       )}

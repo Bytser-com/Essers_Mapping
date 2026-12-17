@@ -92,7 +92,7 @@ export default function VersionControl() {
       </header>
 
       {/* Search on customer name: implemented in user story 159 */}
-      <label className="flex w-120 items-center gap-2.5 rounded-small border border-line-grey bg-white px-3.5 py-2.75">
+      <label className="flex w-120 items-center gap-2.5 rounded-small border border-line-grey bg-surface px-3.5 py-2.75">
         <img src={iconSearch} alt="" width={18} height={18} />
         <input
           type="search"
@@ -105,7 +105,7 @@ export default function VersionControl() {
       </label>
 
       {loading && (
-        <div className="rounded-medium border border-line-grey bg-white px-4 py-6">
+        <div className="rounded-medium border border-line-grey bg-surface px-4 py-6">
           <TruckLoader size="sm" label={t('versionControl.loading')} />
         </div>
       )}
@@ -113,7 +113,7 @@ export default function VersionControl() {
       {error && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-white px-4 py-3.25 text-[13px]"
+          className="flex items-center justify-between gap-4 rounded-medium border border-anthracite bg-surface px-4 py-3.25 text-[13px]"
         >
           <span>{t('versionControl.loadError')}</span>
           <button type="button" className="btn" onClick={() => void fetchPackages()}>
@@ -123,13 +123,13 @@ export default function VersionControl() {
       )}
 
       {!loading && !error && packages?.length === 0 && (
-        <div className="rounded-medium border border-line-grey bg-white px-4 py-6 text-[13px] text-grey">
+        <div className="rounded-medium border border-line-grey bg-surface px-4 py-6 text-[13px] text-grey">
           {t('versionControl.empty')}
         </div>
       )}
 
       {!loading && packages && packages.length > 0 && (
-        <div className="overflow-hidden rounded-medium border border-line-grey bg-white">
+        <div className="overflow-hidden rounded-medium border border-line-grey bg-surface">
           <table className="w-full table-fixed border-collapse text-[13px] text-anthracite">
             <thead className="border-b border-line-grey bg-background">
               <tr>
