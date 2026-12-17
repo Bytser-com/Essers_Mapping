@@ -156,6 +156,8 @@ const nl = {
     confirmOverride: 'Overschrijven',
   },
   approvalMessages: {
+    inProgressTitle: 'Goedkeuring bezig…',
+    inProgressMessage: 'De AI controleert en converteert het voorstel op de achtergrond.',
     successTitle: 'Voorstel goedgekeurd.',
     successMessage: 'Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.',
     overrideSuccessTitle: 'Voorstel goedgekeurd na overschrijving.',

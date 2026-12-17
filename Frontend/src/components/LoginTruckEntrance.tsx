@@ -10,12 +10,12 @@ type LoginTruckEntranceProps = {
 function Wheel({ cx, cy }: Readonly<{ cx: number; cy: number }>) {
   return (
     <g className="truck-wheel" style={{ transformOrigin: `${cx}px ${cy}px` }}>
-      <circle cx={cx} cy={cy} r="20" fill="#1c1c1f" />
-      <circle cx={cx} cy={cy} r="13" fill="#2d2d34" />
-      <circle cx={cx} cy={cy} r="8" fill="#d4d4dc" />
-      <circle cx={cx} cy={cy} r="3" fill="#1c1c1f" />
-      <line x1={cx} y1={cy - 8} x2={cx} y2={cy + 8} stroke="#1c1c1f" strokeWidth="2.2" />
-      <line x1={cx - 8} y1={cy} x2={cx + 8} y2={cy} stroke="#1c1c1f" strokeWidth="2.2" />
+      <circle cx={cx} cy={cy} r="20" fill="var(--color-anthracite)" />
+      <circle cx={cx} cy={cy} r="13" fill="var(--color-grey)" />
+      <circle cx={cx} cy={cy} r="8" fill="var(--color-line-grey)" />
+      <circle cx={cx} cy={cy} r="3" fill="var(--color-anthracite)" />
+      <line x1={cx} y1={cy - 8} x2={cx} y2={cy + 8} stroke="var(--color-anthracite)" strokeWidth="2.2" />
+      <line x1={cx - 8} y1={cy} x2={cx + 8} y2={cy} stroke="var(--color-anthracite)" strokeWidth="2.2" />
     </g>
   )
 }
@@ -70,8 +70,8 @@ function EssersDeliveryRigSvg() {
           <g>
             <rect x="24" y="46" width="408" height="136" rx="6" fill="var(--color-background)" />
             {/* Mini Red Sidebar */}
-            <rect x="24" y="46" width="70" height="136" rx="6" fill="#a50000" />
-            <rect x="86" y="46" width="8" height="136" fill="#a50000" />
+            <rect x="24" y="46" width="70" height="136" rx="6" fill="var(--color-red)" />
+            <rect x="86" y="46" width="8" height="136" fill="var(--color-red)" />
             <rect x="34" y="58" width="28" height="16" rx="3" fill="#ffffff" fillOpacity="0.9" />
             <rect x="34" y="86" width="50" height="10" rx="4" fill="#ffffff" fillOpacity="0.28" />
             <rect x="34" y="102" width="44" height="8" rx="4" fill="#ffffff" fillOpacity="0.18" />
@@ -102,8 +102,8 @@ function EssersDeliveryRigSvg() {
           </g>
 
           {/* Steel Trailer Chassis Underframe & Side Guard */}
-          <rect x="24" y="196" width="416" height="12" rx="3" fill="#1c1c1f" />
-          <rect x="150" y="200" width="230" height="6" rx="2" fill="#d4d4dc" fillOpacity="0.85" />
+          <rect x="24" y="196" width="416" height="12" rx="3" fill="var(--color-anthracite)" />
+          <rect x="150" y="200" width="230" height="6" rx="2" fill="var(--color-line-grey)" fillOpacity="0.85" />
         </g>
 
         {/* Rear Tandem Trailer Wheels */}
@@ -115,7 +115,7 @@ function EssersDeliveryRigSvg() {
       <g className="login-cab-group">
         <g className="truck-chassis">
           {/* Fifth-Wheel Coupling / Hitch */}
-          <rect x="436" y="182" width="36" height="16" rx="3" fill="#1c1c1f" />
+          <rect x="436" y="182" width="36" height="16" rx="3" fill="var(--color-anthracite)" />
           <rect x="444" y="175" width="22" height="9" rx="2" fill="var(--color-red)" />
 
           {/* Aerodynamic Roof Wind Deflector bridging up to trailer height */}
@@ -128,7 +128,7 @@ function EssersDeliveryRigSvg() {
           <path
             d="M466 62H568C580 62 590 69 596 80L618 124C622 132 624 140 624 149V198C624 203.5 619.5 208 614 208H466V62Z"
             fill="var(--color-surface)"
-            stroke="#1c1c1f"
+            stroke="var(--color-anthracite)"
             strokeWidth="3.5"
           />
 
@@ -139,24 +139,25 @@ function EssersDeliveryRigSvg() {
           {/* Windshield & Side Window */}
           <path
             d="M538 78H574C582 78 589 83 593 90L608 120H538V78Z"
-            fill="#1c1c1f"
+            fill="var(--color-anthracite)"
+            fillOpacity="0.88"
           />
           {/* Windshield glass reflection */}
           <path d="M554 83H566L554 115H544L554 83Z" fill="#ffffff" fillOpacity="0.18" />
           {/* Side cab window */}
-          <rect x="484" y="82" width="42" height="36" rx="4" fill="#1c1c1f" />
+          <rect x="484" y="82" width="42" height="36" rx="4" fill="var(--color-anthracite)" fillOpacity="0.88" />
           {/* Side Mirror */}
-          <rect x="606" y="92" width="8" height="22" rx="3" fill="#1c1c1f" />
-          <line x1="598" y1="98" x2="606" y2="98" stroke="#1c1c1f" strokeWidth="3" />
+          <rect x="606" y="92" width="8" height="22" rx="3" fill="var(--color-anthracite)" />
+          <line x1="598" y1="98" x2="606" y2="98" stroke="var(--color-anthracite)" strokeWidth="3" />
 
           {/* Front Grille Slats */}
-          <rect x="594" y="132" width="24" height="3.5" rx="1.5" fill="#1c1c1f" />
-          <rect x="594" y="140" width="24" height="3.5" rx="1.5" fill="#1c1c1f" />
-          <rect x="594" y="148" width="24" height="3.5" rx="1.5" fill="#1c1c1f" />
+          <rect x="594" y="132" width="24" height="3.5" rx="1.5" fill="var(--color-anthracite)" />
+          <rect x="594" y="140" width="24" height="3.5" rx="1.5" fill="var(--color-anthracite)" />
+          <rect x="594" y="148" width="24" height="3.5" rx="1.5" fill="var(--color-anthracite)" />
 
           {/* Headlight & Front Bumper */}
-          <rect x="610" y="182" width="14" height="10" rx="3" fill="#fbbf24" stroke="#1c1c1f" strokeWidth="1.5" />
-          <rect x="606" y="196" width="24" height="12" rx="4" fill="#1c1c1f" />
+          <rect x="610" y="182" width="14" height="10" rx="3" fill="#fbbf24" stroke="var(--color-anthracite)" strokeWidth="1.5" />
+          <rect x="606" y="196" width="24" height="12" rx="4" fill="var(--color-anthracite)" />
         </g>
 
         {/* Tractor Rear Drive Wheel & Front Steer Wheel (exact same baseline cy=214) */}
@@ -208,7 +209,11 @@ export default function LoginTruckEntrance({ children }: Readonly<LoginTruckEntr
       >
         <div
           className="login-truck-tractor"
-          onAnimationEnd={() => setIsAnimating(false)}
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) {
+              setIsAnimating(false)
+            }
+          }}
         >
           <EssersDeliveryRigSvg />
         </div>

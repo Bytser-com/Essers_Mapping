@@ -60,7 +60,15 @@ describe('ProposalPage actions', () => {
   let anchorClick: MockInstance<() => void>
 
   beforeEach(() => {
-    useProposalStore.setState({ proposal: PROPOSAL, loading: false, error: null, fetchProposal: vi.fn() })
+    useProposalStore.setState({
+      proposal: PROPOSAL,
+      loading: false,
+      error: null,
+      approvingKeys: [],
+      approvalMessage: null,
+      approvalToast: null,
+      fetchProposal: vi.fn(),
+    })
     // jsdom has no object URLs and does not navigate on a link click
     createObjectURL = vi.fn<(blob: Blob) => string>(() => 'blob:test')
     revokeObjectURL = vi.fn<(url: string) => void>()

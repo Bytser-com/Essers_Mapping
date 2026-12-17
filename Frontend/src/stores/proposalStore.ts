@@ -17,6 +17,10 @@ export type ApprovalMessage = {
   message: string;
 };
 
+export function buildApprovalKey(company: string, version: string, proposalType = ""): string {
+  return `${company.trim().toLowerCase()}::${version.trim().toLowerCase()}::${proposalType.trim().toLowerCase()}`;
+}
+
 export function buildApprovalMessage(
   success: boolean,
   override: boolean,
@@ -49,6 +53,7 @@ type ProposalState = {
   clearApprovalMessage: () => void;
   approvalToast: ApprovalMessage | null;
   clearApprovalToast: () => void;
+  approvingKeys: string[];
   fetchProposal: (company: string, proposalType?: string) => Promise<void>;
   refreshProposal: (company: string, proposalType?: string) => Promise<void>;
   downloadProposal: (company: string, version: string) => Promise<ProposalFileDetailsDto | null>;
@@ -65,12 +70,13 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
   deleteSuccessMessage: null,
   approvalMessage: null,
   approvalToast: null,
+  approvingKeys: [],
 
   setDeleteSuccessMessage: (message) => set({ deleteSuccessMessage: message }),
   clearDeleteSuccessMessage: () => set({ deleteSuccessMessage: null }),
   setApprovalMessage: (message) => set({ approvalMessage: message }),
   clearApprovalMessage: () => set({ approvalMessage: null }),
-  clearApprovalToast: () => set({ approvalToast: null }),
+  clearApprovalToast: () => set({ approvalToast: null, approvalMessage: null }),
 
   fetchProposal: async (company, proposalType) => {
     // An error of an earlier action (e.g. a rejected approval) does not belong to the page being opened
@@ -129,25 +135,36 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
 
   approveProposal: async (company, version, description, override = false) => {
     const proposalType = get().proposal?.proposalType ?? "";
-    set({ actionError: null, approvalMessage: null, approvalToast: null });
+    const key = buildApprovalKey(company, version, proposalType);
+    if (get().approvingKeys.includes(key)) {
+      return false;
+    }
+    set((state) => ({
+      actionError: null,
+      approvalMessage: null,
+      approvalToast: null,
+      approvingKeys: [...state.approvingKeys, key],
+    }));
     try {
       await approveProposal(company, version, proposalType, description, override);
       const result = buildApprovalMessage(true, override);
-      set({
+      set((state) => ({
         proposal: null,
         approvalMessage: result,
         approvalToast: result,
-      });
+        approvingKeys: state.approvingKeys.filter((k) => k !== key),
+      }));
       void useHomeStore.getState().fetchProposals(true);
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : t("errors.unknown");
       const result = buildApprovalMessage(false, override, msg);
-      set({
+      set((state) => ({
         actionError: msg,
         approvalMessage: result,
         approvalToast: result,
-      });
+        approvingKeys: state.approvingKeys.filter((k) => k !== key),
+      }));
       void useHomeStore.getState().fetchProposals(true);
       return false;
     }

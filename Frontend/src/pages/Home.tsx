@@ -38,6 +38,7 @@ function Home() {
   const storeApprovalMessage = useProposalStore((state) => state.approvalMessage)
   const clearApprovalMessage = useProposalStore((state) => state.clearApprovalMessage)
   const clearApprovalToast = useProposalStore((state) => state.clearApprovalToast)
+  const approvingKeys = useProposalStore((state) => state.approvingKeys)
 
   const [routerDeleteMessage, setRouterDeleteMessage] = useState<string | null>(null)
   const [routerApprovalMessage, setRouterApprovalMessage] = useState<ApprovalMessage | null>(null)
@@ -100,6 +101,21 @@ function Home() {
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {approvingKeys.length > 0 && !approvalBanner && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="approval-in-progress-banner"
+          className="banner-enter flex items-center gap-3 rounded-lg border border-line-grey bg-white px-4 py-3"
+        >
+          <span aria-hidden="true" className="status-dot-live text-anthracite" />
+          <div className="flex flex-col gap-[2px]">
+            <p className="text-[13px] font-semibold">{t('approvalMessages.inProgressTitle')}</p>
+            <p className="text-[12px] text-[#6b6b73]">{t('approvalMessages.inProgressMessage')}</p>
+          </div>
         </div>
       )}
 
