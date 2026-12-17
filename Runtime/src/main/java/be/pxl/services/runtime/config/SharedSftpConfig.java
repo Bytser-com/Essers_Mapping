@@ -29,15 +29,15 @@ public class SharedSftpConfig {
             ResourceLoader resourceLoader
     ) {
         return SftpSessionFactorySupport.createDelegateFactory(
-                sftpProperties.host(),
-                sftpProperties.port(),
-                sftpProperties.user(),
-                sftpProperties.password(),
-                null,
-                null,
-                sftpProperties.knownHosts(),
-                sftpProperties.allowUnknownKeys(),
-                sftpProperties.timeoutMs(),
+                new SftpSessionFactorySupport.SftpEndpoint(
+                        sftpProperties.host(),
+                        sftpProperties.port(),
+                        sftpProperties.timeoutMs(),
+                        sftpProperties.knownHosts(),
+                        sftpProperties.allowUnknownKeys()),
+                SftpSessionFactorySupport.SftpCredentials.passwordOnly(
+                        sftpProperties.user(),
+                        sftpProperties.password()),
                 resourceLoader);
     }
 

@@ -21,6 +21,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
@@ -164,6 +165,17 @@ class RuntimeConversionPipelineIT {
         // 5. Verify order_valid.xml was converted with v3 package and delivered to dispatcher
         assertThat(dispatched).hasSize(1);
         ConvertedInterface converted = dispatched.get(0);
+        assertConvertedOrderXml(converted);
+
+        // 6. Verify SFTP state on sftp-runtime and metrics
+        assertThat(Files.exists(validOrderFile)).isFalse();
+        assertThat(Files.exists(brokenOrderFile)).isFalse();
+        assertThat(Files.exists(unknownClientFile)).isFalse();
+        assertThat(Files.isRegularFile(TimestampedFiles.processedFile(nouryonProcessedDir, "order_valid.xml"))).isTrue();
+        assertQuarantinedErrorsAndMetrics(runtimeServer.home(), nouryonErrorDir, unknownErrorDir, harness);
+    }
+
+    private static void assertConvertedOrderXml(ConvertedInterface converted) throws Exception {
         assertThat(converted.source().customer()).isEqualTo("nouryon");
         assertThat(converted.source().messageType()).isEqualTo("inbound");
         assertThat(converted.source().filename()).isEqualTo("order_valid.xml");
@@ -171,13 +183,18 @@ class RuntimeConversionPipelineIT {
 
         String convertedXmlText = new String(converted.convertedXml(), StandardCharsets.UTF_8);
         assertThat(convertedXmlText).startsWith("<?xml");
+        assertThat(convertedXmlText).doesNotContain("REGION").doesNotContain("CEONAME");
 
         Document outputDoc = parseOutputDom(converted.convertedXml());
         Element root = outputDoc.getDocumentElement();
         assertThat(root.getTagName()).isEqualTo("SHP_OBDLV_SAVE_REPLICA05");
         Element replica = singleChild(singleChild(root, "IDOC"), "E1SHP_OBDLV_SAVE_REPLICA");
 
-        // Verify addresses
+        assertConvertedAddressesAndPartners(replica);
+        assertConvertedHeaderAndItems(replica);
+    }
+
+    private static void assertConvertedAddressesAndPartners(Element replica) {
         List<Element> addresses = directChildren(replica, "E1BPADR1");
         assertThat(addresses).hasSize(2);
         assertThat(singleChildText(addresses.get(0), "CITY")).isEqualTo("Hasselt");
@@ -192,13 +209,13 @@ class RuntimeConversionPipelineIT {
         assertThat(singleChildText(addresses.get(1), "TEL1_NUMBER")).isEqualTo("+3289778899");
         assertThat(singleChildText(addresses.get(1), "ADDR_NO")).isEqualTo("ID-UNKNOWN_NOURYON");
 
-        // Verify matching partners
         List<Element> partners = directChildren(replica, "E1BPDLVPARTNER");
         assertThat(partners).hasSize(2);
         assertThat(singleChildText(partners.get(0), "PARTNER_NO")).isEqualTo("ID-NRY01_NOURYON");
         assertThat(singleChildText(partners.get(1), "PARTNER_NO")).isEqualTo("ID-UNKNOWN_NOURYON");
+    }
 
-        // Verify 1:N DELIV_NUMB + 0:1 constants
+    private static void assertConvertedHeaderAndItems(Element replica) {
         assertThat(singleChildText(singleChild(replica, "E1BPDLVHDUNITM"), "DELIV_NUMB")).isEqualTo("0080077777");
         assertThat(singleChildText(singleChild(replica, "E1BPDLVITEMRPO"), "DELIV_NUMB")).isEqualTo("0080077777");
         Element header = singleChild(replica, "E1BPOBDLVHDR");
@@ -206,7 +223,6 @@ class RuntimeConversionPipelineIT {
         assertThat(singleChildText(header, "EMPLOYEES")).isEqualTo("10");
         assertThat(singleChildText(header, "TEMPERATURE")).isEqualTo("7.5");
 
-        // Verify all 3 order lines
         List<Element> items = directChildren(replica, "E1BPOBDLVITEM");
         assertThat(items).hasSize(3);
         assertThat(singleChildText(items.get(0), "DLV_QTY_STOCK")).isEqualTo("35");
@@ -215,18 +231,16 @@ class RuntimeConversionPipelineIT {
         assertThat(singleChildText(items.get(1), "NET_WEIGHT_CALC")).isEqualTo("19.25");
         assertThat(singleChildText(items.get(2), "DLV_QTY_STOCK")).isEqualTo("6");
         assertThat(singleChildText(items.get(2), "NET_WEIGHT_CALC")).isEqualTo("1.25");
+    }
 
-        // Verify 1:0 fields omitted
-        assertThat(convertedXmlText).doesNotContain("REGION").doesNotContain("CEONAME");
-
-        // 6. Verify SFTP state on sftp-runtime
-        assertThat(Files.exists(validOrderFile)).isFalse();
-        assertThat(Files.exists(brokenOrderFile)).isFalse();
-        assertThat(Files.exists(unknownClientFile)).isFalse();
-        assertThat(Files.isRegularFile(TimestampedFiles.processedFile(nouryonProcessedDir, "order_valid.xml"))).isTrue();
-
-        assertDirectoryEmpty(runtimeServer.home().resolve("processing/nouryon/inbound"));
-        assertDirectoryEmpty(runtimeServer.home().resolve("processing/unknown_client/inbound"));
+    private static void assertQuarantinedErrorsAndMetrics(
+            Path runtimeHome,
+            Path nouryonErrorDir,
+            Path unknownErrorDir,
+            PipelineHarness harness
+    ) throws IOException {
+        assertDirectoryEmpty(runtimeHome.resolve("processing/nouryon/inbound"));
+        assertDirectoryEmpty(runtimeHome.resolve("processing/unknown_client/inbound"));
 
         String brokenNote = Files.readString(
                 TimestampedFiles.failedFile(nouryonErrorDir, "order_broken.xml.error.txt"), StandardCharsets.UTF_8);
@@ -240,7 +254,6 @@ class RuntimeConversionPipelineIT {
                 .contains("reason=Geen actief mapping package voor deze klant en dit type")
                 .contains("unknown_client");
 
-        // 7. Verify metrics
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.FILES_PROCESSED_METRIC).count()).isEqualTo(1.0);
         assertThat(harness.meterRegistry().counter(RuntimeMetrics.FILES_FAILED_METRIC).count()).isEqualTo(2.0);
         assertThat(harness.metrics().activeWorkers()).isZero();
@@ -661,7 +674,10 @@ class RuntimeConversionPipelineIT {
             if (condition.getAsBoolean()) {
                 return;
             }
-            TimeUnit.MILLISECONDS.sleep(50);
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+            if (Thread.interrupted()) {
+                throw new InterruptedException("Interrupted while waiting for pipeline condition");
+            }
         }
         assertThat(condition.getAsBoolean())
                 .as("Timed out after %s waiting for end-to-end conversion pipeline to complete", timeout)

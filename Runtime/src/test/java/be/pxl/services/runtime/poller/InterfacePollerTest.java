@@ -1,11 +1,8 @@
 package be.pxl.services.runtime.poller;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -369,9 +366,22 @@ class InterfacePollerTest {
 
         CountDownLatch wave1Started = new CountDownLatch(2);
         CountDownLatch releaseWave1 = new CountDownLatch(1);
+        CountDownLatch wave1Finished = new CountDownLatch(2);
         ExecutorService asyncExec = Executors.newFixedThreadPool(2);
+        ExecutorService trackingExec = mock(ExecutorService.class);
+        doAnswer(inv -> {
+            Runnable task = inv.getArgument(0, Runnable.class);
+            asyncExec.execute(() -> {
+                try {
+                    task.run();
+                } finally {
+                    wave1Finished.countDown();
+                }
+            });
+            return null;
+        }).when(trackingExec).execute(any());
         InterfacePoller asyncPoller = new InterfacePoller(
-                storage, processor, props, metrics, taskScheduler, asyncExec, clock);
+                storage, processor, props, metrics, taskScheduler, trackingExec, clock);
 
         when(storage.listReadyIncoming(any())).thenReturn(List.of(f1, f2, f3, f4));
         for (IncomingInterface f : List.of(f1, f2, f3, f4)) {
@@ -396,10 +406,7 @@ class InterfacePollerTest {
 
             // Release wave 1 so slots free up; wave 2 pops f3+f4 from buffer with ZERO extra SFTP scan!
             releaseWave1.countDown();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while (metrics.activeWorkers() > 0 && System.nanoTime() < deadline) {
-                Thread.sleep(10);
-            }
+            assertTrue(wave1Finished.await(5, TimeUnit.SECONDS));
             asyncPoller.drainOnce();
             asyncPoller.stop();
 

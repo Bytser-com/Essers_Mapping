@@ -14,37 +14,39 @@ final class SftpSessionFactorySupport {
     private SftpSessionFactorySupport() {
     }
 
+    record SftpEndpoint(String host, int port, int timeoutMs, String knownHosts, boolean allowUnknownKeys) {
+    }
+
+    record SftpCredentials(String user, String password, String privateKey, String privateKeyPassphrase) {
+        static SftpCredentials passwordOnly(String user, String password) {
+            return new SftpCredentials(user, password, null, null);
+        }
+    }
+
     static DefaultSftpSessionFactory createDelegateFactory(
-            String host,
-            int port,
-            String user,
-            String password,
-            String privateKey,
-            String privateKeyPassphrase,
-            String knownHosts,
-            boolean allowUnknownKeys,
-            int timeoutMs,
+            SftpEndpoint endpoint,
+            SftpCredentials credentials,
             ResourceLoader resourceLoader
     ) {
         // Dedicated SSH connection per pooled session avoids single-TCP pinning & SSH MaxSessions limits.
         DefaultSftpSessionFactory factory = new DefaultSftpSessionFactory(false);
-        factory.setHost(host);
-        factory.setPort(port);
-        factory.setUser(user);
-        factory.setTimeout(timeoutMs);
-        if (password != null && !password.isEmpty()) {
-            factory.setPassword(password);
+        factory.setHost(endpoint.host());
+        factory.setPort(endpoint.port());
+        factory.setUser(credentials.user());
+        factory.setTimeout(endpoint.timeoutMs());
+        if (credentials.password() != null && !credentials.password().isEmpty()) {
+            factory.setPassword(credentials.password());
         }
-        if (privateKey != null && !privateKey.isBlank()) {
-            factory.setPrivateKey(resourceLoader.getResource(privateKey));
-            if (privateKeyPassphrase != null && !privateKeyPassphrase.isEmpty()) {
-                factory.setPrivateKeyPassphrase(privateKeyPassphrase);
+        if (credentials.privateKey() != null && !credentials.privateKey().isBlank()) {
+            factory.setPrivateKey(resourceLoader.getResource(credentials.privateKey()));
+            if (credentials.privateKeyPassphrase() != null && !credentials.privateKeyPassphrase().isEmpty()) {
+                factory.setPrivateKeyPassphrase(credentials.privateKeyPassphrase());
             }
         }
-        if (knownHosts != null && !knownHosts.isBlank()) {
-            factory.setKnownHostsResource(resourceLoader.getResource(knownHosts));
+        if (endpoint.knownHosts() != null && !endpoint.knownHosts().isBlank()) {
+            factory.setKnownHostsResource(resourceLoader.getResource(endpoint.knownHosts()));
         }
-        factory.setAllowUnknownKeys(allowUnknownKeys);
+        factory.setAllowUnknownKeys(endpoint.allowUnknownKeys());
         return factory;
     }
 

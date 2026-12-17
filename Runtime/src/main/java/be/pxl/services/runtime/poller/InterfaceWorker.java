@@ -75,9 +75,11 @@ final class InterfaceWorker {
             ClaimReadResult result = storage.tryClaimAndRead(candidate);
             return result != null ? result : ClaimReadResult.alreadyClaimed();
         } catch (Exception ex) {
-            LOGGER.warn("event=interface_claim_failed customer={} type={} file={} reason=\"{}\"",
-                    candidate.customer(), candidate.messageType(), candidate.filename(),
-                    FailureReasons.sanitizeLogValue(ex.getMessage()));
+            if (LOGGER.isWarnEnabled()) {
+                LOGGER.warn("event=interface_claim_failed customer={} type={} file={} reason=\"{}\"",
+                        candidate.customer(), candidate.messageType(), candidate.filename(),
+                        FailureReasons.sanitizeLogValue(ex.getMessage()));
+            }
             return ClaimReadResult.alreadyClaimed();
         }
     }
@@ -86,8 +88,10 @@ final class InterfaceWorker {
         try {
             processor.process(claimed, xmlContent);
             metrics.recordProcessed();
-            LOGGER.info("event=interface_processed customer={} type={} file={} durationMs={} destination=processed",
-                    claimed.customer(), claimed.messageType(), claimed.filename(), elapsedMillis(startNanos));
+            if (LOGGER.isInfoEnabled()) {
+                LOGGER.info("event=interface_processed customer={} type={} file={} durationMs={} destination=processed",
+                        claimed.customer(), claimed.messageType(), claimed.filename(), elapsedMillis(startNanos));
+            }
         } catch (SharedStorageException | RuntimeStorageException storageEx) {
             // Transient SFTP failure: leave in processing/ for stale-claim recovery instead of error/.
             handleTransientStorageFailure(claimed, "process", storageEx, startNanos);
@@ -103,10 +107,12 @@ final class InterfaceWorker {
             long startNanos
     ) {
         metrics.recordStorageError();
-        LOGGER.warn("event=interface_deferred customer={} type={} file={} stage={} code=TRANSIENT_STORAGE_ERROR "
-                        + "durationMs={} destination=processing reason=\"{}\"",
-                claimed.customer(), claimed.messageType(), claimed.filename(), stage,
-                elapsedMillis(startNanos), FailureReasons.sanitizeLogValue(storageEx.getMessage()));
+        if (LOGGER.isWarnEnabled()) {
+            LOGGER.warn("event=interface_deferred customer={} type={} file={} stage={} code=TRANSIENT_STORAGE_ERROR "
+                            + "durationMs={} destination=processing reason=\"{}\"",
+                    claimed.customer(), claimed.messageType(), claimed.filename(), stage,
+                    elapsedMillis(startNanos), FailureReasons.sanitizeLogValue(storageEx.getMessage()));
+        }
         LOGGER.debug("Stack trace for transient storage error on {}", claimed.claimedPath(), storageEx);
     }
 
@@ -134,9 +140,11 @@ final class InterfaceWorker {
         try {
             storage.moveToError(claimed, reason);
         } catch (Exception storageEx) {
-            LOGGER.error("event=interface_move_to_error_failed customer={} type={} file={} reason=\"{}\"",
-                    claimed.customer(), claimed.messageType(), claimed.filename(),
-                    FailureReasons.sanitizeLogValue(storageEx.getMessage()));
+            if (LOGGER.isErrorEnabled()) {
+                LOGGER.error("event=interface_move_to_error_failed customer={} type={} file={} reason=\"{}\"",
+                        claimed.customer(), claimed.messageType(), claimed.filename(),
+                        FailureReasons.sanitizeLogValue(storageEx.getMessage()));
+            }
             LOGGER.debug("Stack trace for moveToError failure on {}", claimed.claimedPath(), storageEx);
         }
     }

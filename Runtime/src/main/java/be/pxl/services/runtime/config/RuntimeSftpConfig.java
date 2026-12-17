@@ -44,15 +44,17 @@ public class RuntimeSftpConfig {
             ResourceLoader resourceLoader
     ) {
         return SftpSessionFactorySupport.createDelegateFactory(
-                sftpProperties.host(),
-                sftpProperties.port(),
-                sftpProperties.user(),
-                sftpProperties.password(),
-                sftpProperties.privateKey(),
-                sftpProperties.privateKeyPassphrase(),
-                sftpProperties.knownHosts(),
-                sftpProperties.allowUnknownKeys(),
-                sftpProperties.connectTimeoutMs(),
+                new SftpSessionFactorySupport.SftpEndpoint(
+                        sftpProperties.host(),
+                        sftpProperties.port(),
+                        sftpProperties.connectTimeoutMs(),
+                        sftpProperties.knownHosts(),
+                        sftpProperties.allowUnknownKeys()),
+                new SftpSessionFactorySupport.SftpCredentials(
+                        sftpProperties.user(),
+                        sftpProperties.password(),
+                        sftpProperties.privateKey(),
+                        sftpProperties.privateKeyPassphrase()),
                 resourceLoader);
     }
 

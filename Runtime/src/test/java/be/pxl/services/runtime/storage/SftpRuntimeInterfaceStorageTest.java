@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -246,7 +247,7 @@ class SftpRuntimeInterfaceStorageTest {
 
         assertTrue(name.matches("interface_2026-11-27_13-00-00_[0-9a-f]{6}\\.xml"), name);
         assertEquals(name, SftpInterfacePathSupport.deliveryName("interface.xml", FIXED_NOW, first.clone()));
-        assertFalse(name.equals(SftpInterfacePathSupport.deliveryName("interface.xml", FIXED_NOW, second)));
+        assertNotEquals(name, SftpInterfacePathSupport.deliveryName("interface.xml", FIXED_NOW, second));
     }
 
     @Test
@@ -696,7 +697,7 @@ class SftpRuntimeInterfaceStorageTest {
         assertArrayEquals(expected, ready.payload());
         assertTrue(ready.claimed().claimedPath().startsWith("/processing/nouryon/outbound/order_1.xml."));
         verify(template, times(1)).execute(any());
-        verify(session).rename(eq(candidate.remotePath()), eq(ready.claimed().claimedPath()));
+        verify(session).rename(candidate.remotePath(), ready.claimed().claimedPath());
         verify(session).read(eq(ready.claimed().claimedPath()), any(OutputStream.class));
     }
 
@@ -750,7 +751,7 @@ class SftpRuntimeInterfaceStorageTest {
 
         ClaimReadResult.Ready ready = assertInstanceOf(ClaimReadResult.Ready.class, result);
         assertArrayEquals(expected, ready.payload());
-        verify(session, times(1)).rename(eq(candidate.remotePath()), eq(ready.claimed().claimedPath()));
+        verify(session, times(1)).rename(candidate.remotePath(), ready.claimed().claimedPath());
         verify(session, times(2)).read(eq(ready.claimed().claimedPath()), any(OutputStream.class));
         verify(session, times(1)).dirty();
     }

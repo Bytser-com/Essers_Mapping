@@ -190,9 +190,11 @@ public class InterfacePoller implements SmartLifecycle {
         } catch (Exception ex) {
             metrics.recordPollError();
             // The cause says what really failed on SFTP (the message only says which scan failed)
-            LOGGER.warn("event=poll_cycle_failed reason=\"{}\" cause=\"{}\"",
-                    FailureReasons.sanitizeLogValue(ex.getMessage()),
-                    FailureReasons.sanitizeLogValue(deepestCause(ex)));
+            if (LOGGER.isWarnEnabled()) {
+                LOGGER.warn("event=poll_cycle_failed reason=\"{}\" cause=\"{}\"",
+                        FailureReasons.sanitizeLogValue(ex.getMessage()),
+                        FailureReasons.sanitizeLogValue(deepestCause(ex)));
+            }
             nextDelay = computeIdleDelayMs();
         }
 
@@ -220,7 +222,9 @@ public class InterfacePoller implements SmartLifecycle {
             recoverStaleOnce();
         } catch (Exception ex) {
             metrics.recordPollError();
-            LOGGER.warn("event=stale_recovery_failed reason=\"{}\"", FailureReasons.sanitizeLogValue(ex.getMessage()));
+            if (LOGGER.isWarnEnabled()) {
+                LOGGER.warn("event=stale_recovery_failed reason=\"{}\"", FailureReasons.sanitizeLogValue(ex.getMessage()));
+            }
         }
         scheduleNextRecovery(properties.staleRecoveryIntervalMs() + nextJitterMs());
     }
@@ -288,9 +292,11 @@ public class InterfacePoller implements SmartLifecycle {
             return true;
         } catch (RuntimeException ex) {
             workerSlots.release();
-            LOGGER.error("event=interface_dispatch_failed customer={} type={} file={} reason=\"{}\"",
-                    candidate.customer(), candidate.messageType(), candidate.filename(),
-                    FailureReasons.sanitizeLogValue(ex.getMessage()));
+            if (LOGGER.isErrorEnabled()) {
+                LOGGER.error("event=interface_dispatch_failed customer={} type={} file={} reason=\"{}\"",
+                        candidate.customer(), candidate.messageType(), candidate.filename(),
+                        FailureReasons.sanitizeLogValue(ex.getMessage()));
+            }
             return false;
         }
     }

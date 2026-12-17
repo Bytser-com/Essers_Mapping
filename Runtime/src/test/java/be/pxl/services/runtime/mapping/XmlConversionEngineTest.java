@@ -125,22 +125,25 @@ class XmlConversionEngineTest {
 
         List<Element> addresses = elements(targetDoc, "SHP", "IDOC", "E1SHP", "E1BPADR1");
         assertThat(addresses).hasSize(2);
-        assertThat(childText(addresses.get(0), "CITY")).isEqualTo("Hasselt");
-        assertThat(childText(addresses.get(0), "COUNTRY")).isEqualTo("BE");
-        assertThat(childText(addresses.get(1), "CITY")).isEqualTo("Genk");
-        assertThat(childText(addresses.get(1), "COUNTRY")).isEqualTo("BE");
+        assertAddress(addresses.get(0), "Hasselt", "BE");
+        assertAddress(addresses.get(1), "Genk", "BE");
 
         List<Element> items = elements(targetDoc, "SHP", "IDOC", "E1SHP", "E1BPOBDLVITEM");
         assertThat(items).hasSize(3);
-        assertThat(childText(items.get(0), "DELIV_NUMB")).isEqualTo("DEL-99");
-        assertThat(childText(items.get(0), "QTY")).isEqualTo("10");
-        assertThat(childText(items.get(0), "FACTOR")).isEqualTo("2");
-        assertThat(childText(items.get(1), "DELIV_NUMB")).isEqualTo("DEL-99");
-        assertThat(childText(items.get(1), "QTY")).isEqualTo("20");
-        assertThat(childText(items.get(1), "FACTOR")).isEqualTo("3");
-        assertThat(childText(items.get(2), "DELIV_NUMB")).isEqualTo("DEL-99");
-        assertThat(childText(items.get(2), "QTY")).isEqualTo("30");
-        assertThat(childText(items.get(2), "FACTOR")).isEqualTo("4");
+        assertItem(items.get(0), "DEL-99", "10", "2");
+        assertItem(items.get(1), "DEL-99", "20", "3");
+        assertItem(items.get(2), "DEL-99", "30", "4");
+    }
+
+    private void assertAddress(Element address, String expectedCity, String expectedCountry) {
+        assertThat(childText(address, "CITY")).isEqualTo(expectedCity);
+        assertThat(childText(address, "COUNTRY")).isEqualTo(expectedCountry);
+    }
+
+    private void assertItem(Element item, String expectedDeliv, String expectedQty, String expectedFactor) {
+        assertThat(childText(item, "DELIV_NUMB")).isEqualTo(expectedDeliv);
+        assertThat(childText(item, "QTY")).isEqualTo(expectedQty);
+        assertThat(childText(item, "FACTOR")).isEqualTo(expectedFactor);
     }
 
     @Test
@@ -379,19 +382,21 @@ class XmlConversionEngineTest {
                 fieldRule("/SHP/CITY", "/DELVRY03/CITY1")
         ));
 
+        byte[] emptyPayload = new byte[0];
+        byte[] malformedXml = utf8("<DELVRY03><CITY1>Unclosed</DELVRY03>");
         assertThatThrownBy(() -> engine.convert(null, definition))
                 .isInstanceOf(InvalidXmlException.class);
-        assertThatThrownBy(() -> engine.convert(new byte[0], definition))
+        assertThatThrownBy(() -> engine.convert(emptyPayload, definition))
                 .isInstanceOf(InvalidXmlException.class);
-        assertThatThrownBy(() -> engine.convert(utf8("<DELVRY03><CITY1>Unclosed</DELVRY03>"), definition))
+        assertThatThrownBy(() -> engine.convert(malformedXml, definition))
                 .isInstanceOf(InvalidXmlException.class);
 
-        String xxePayload = """
+        byte[] xxeXml = utf8("""
                 <?xml version="1.0" encoding="UTF-8"?>
                 <!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
                 <DELVRY03><CITY1>&xxe;</CITY1></DELVRY03>
-                """;
-        assertThatThrownBy(() -> engine.convert(utf8(xxePayload), definition))
+                """);
+        assertThatThrownBy(() -> engine.convert(xxeXml, definition))
                 .isInstanceOf(InvalidXmlException.class);
     }
 

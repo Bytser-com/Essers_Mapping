@@ -47,61 +47,60 @@ class MappingPackageParserTest {
         assertEquals(XmlPath.parse("/DELVRY03/IDOC/E1EDL20/E1ADRM1/CITY1"), cityExpr.path());
 
         // Rules 1..3: 0:1 constants (string, int, float)
-        MappingExpression.ConstantExpression countryConst = assertInstanceOf(
-                MappingExpression.ConstantExpression.class, definition.rules().get(1).expression());
-        assertEquals("BE", countryConst.value());
-        assertEquals(DataType.STRING, countryConst.dataType());
-
-        MappingExpression.ConstantExpression employeesConst = assertInstanceOf(
-                MappingExpression.ConstantExpression.class, definition.rules().get(2).expression());
-        assertEquals("10", employeesConst.value());
-        assertEquals(DataType.INTEGER, employeesConst.dataType());
-
-        MappingExpression.ConstantExpression tempConst = assertInstanceOf(
-                MappingExpression.ConstantExpression.class, definition.rules().get(3).expression());
-        assertEquals("7.5", tempConst.value());
-        assertEquals(DataType.FLOAT, tempConst.dataType());
+        assertConstantRule(definition.rules().get(1), "BE", DataType.STRING);
+        assertConstantRule(definition.rules().get(2), "10", DataType.INTEGER);
+        assertConstantRule(definition.rules().get(3), "7.5", DataType.FLOAT);
 
         // Rules 4..6: 1:N expanded into 3 rules sharing VBELN field expression
-        List<String> expectedOneToManyTargets = List.of(
+        assertOneToManyRules(definition.rules().subList(4, 7), List.of(
                 "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPDLVHDUNITM/DELIV_NUMB",
                 "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPDLVITEMRPO/DELIV_NUMB",
                 "/SHP_OBDLV_SAVE_REPLICA05/IDOC/E1SHP_OBDLV_SAVE_REPLICA/E1BPOBDLVHDR/DELIV_NUMB"
-        );
-        for (int i = 0; i < expectedOneToManyTargets.size(); i++) {
-            MappingRule rule = definition.rules().get(4 + i);
+        ));
+
+        // Rules 7..12: CONCAT, COND, FORM, and COMPOSITE rules
+        assertComplexV3Rules(definition.rules());
+    }
+
+    private static void assertConstantRule(MappingRule rule, String expectedValue, DataType expectedType) {
+        MappingExpression.ConstantExpression expr =
+                assertInstanceOf(MappingExpression.ConstantExpression.class, rule.expression());
+        assertEquals(expectedValue, expr.value());
+        assertEquals(expectedType, expr.dataType());
+    }
+
+    private static void assertOneToManyRules(List<MappingRule> rules, List<String> expectedTargets) {
+        for (int i = 0; i < expectedTargets.size(); i++) {
+            MappingRule rule = rules.get(i);
             assertEquals("1:N", rule.mappingType());
-            assertEquals(expectedOneToManyTargets.get(i), rule.targetPath().normalized());
+            assertEquals(expectedTargets.get(i), rule.targetPath().normalized());
             assertInstanceOf(MappingExpression.FieldExpression.class, rule.expression());
         }
+    }
 
-        // Rule 7: CONCAT with 4 ordered parts
+    private static void assertComplexV3Rules(List<MappingRule> rules) {
         MappingExpression.ConcatExpression streetConcat = assertInstanceOf(
-                MappingExpression.ConcatExpression.class, definition.rules().get(7).expression());
+                MappingExpression.ConcatExpression.class, rules.get(7).expression());
         assertEquals(4, streetConcat.parts().size());
         assertEquals(" ", streetConcat.parts().get(0).separator());
         assertEquals(",", streetConcat.parts().get(1).separator());
 
-        // Rule 8: COND fallback with 3 candidates
         MappingExpression.FallbackExpression telFallback = assertInstanceOf(
-                MappingExpression.FallbackExpression.class, definition.rules().get(8).expression());
+                MappingExpression.FallbackExpression.class, rules.get(8).expression());
         assertEquals(3, telFallback.candidates().size());
 
-        // Rule 9: FORM integer formula with 3 variables
         MappingExpression.FormulaExpression qtyFormula = assertInstanceOf(
-                MappingExpression.FormulaExpression.class, definition.rules().get(9).expression());
+                MappingExpression.FormulaExpression.class, rules.get(9).expression());
         assertEquals("DozenAanwezig - DozenWeg + DozenBinnen", qtyFormula.formula());
         assertEquals(DataType.INTEGER, qtyFormula.dataType());
         assertEquals(3, qtyFormula.variables().size());
 
-        // Rules 10..11: COMPOSITE concat+fallback expanded to 2 target paths
-        assertEquals("COMPOSITE", definition.rules().get(10).mappingType());
-        assertEquals("COMPOSITE", definition.rules().get(11).mappingType());
-        assertInstanceOf(MappingExpression.ConcatExpression.class, definition.rules().get(10).expression());
+        assertEquals("COMPOSITE", rules.get(10).mappingType());
+        assertEquals("COMPOSITE", rules.get(11).mappingType());
+        assertInstanceOf(MappingExpression.ConcatExpression.class, rules.get(10).expression());
 
-        // Rule 12: COMPOSITE formula with nested fallback variable
         MappingExpression.FormulaExpression weightFormula = assertInstanceOf(
-                MappingExpression.FormulaExpression.class, definition.rules().get(12).expression());
+                MappingExpression.FormulaExpression.class, rules.get(12).expression());
         assertEquals(DataType.FLOAT, weightFormula.dataType());
         assertInstanceOf(MappingExpression.FallbackExpression.class, weightFormula.variables().get("Weight"));
     }
@@ -322,18 +321,18 @@ class MappingPackageParserTest {
     @DisplayName("Rejects malformed root structure, target conflicts, invalid paths, and bad data types")
     void rejectsMalformedPackageAndRuleFields() {
         assertThrows(InvalidMappingPackageException.class, () -> parser.parse(null));
-        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(readJson("[]")));
-        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(readJson("{}")));
-        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(readJson("""
+        assertInvalidPackageJson("[]");
+        assertInvalidPackageJson("{}");
+        assertInvalidPackageJson("""
                 { "mappings": "not-an-array" }
-                """)));
-        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(readJson("""
+                """);
+        assertInvalidPackageJson("""
                 { "schema_version": 3, "mappings": [] }
-                """)));
-        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(readJson("""
+                """);
+        assertInvalidPackageJson("""
                 { "mappings": [ "not-an-object" ] }
-                """)));
-        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(readJson("""
+                """);
+        assertInvalidPackageJson("""
                 {
                   "mappings": [
                     {
@@ -343,8 +342,8 @@ class MappingPackageParserTest {
                     }
                   ]
                 }
-                """)));
-        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(readJson("""
+                """);
+        assertInvalidPackageJson("""
                 {
                   "mappings": [
                     {
@@ -353,8 +352,8 @@ class MappingPackageParserTest {
                     }
                   ]
                 }
-                """)));
-        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(readJson("""
+                """);
+        assertInvalidPackageJson("""
                 {
                   "mappings": [
                     {
@@ -364,21 +363,26 @@ class MappingPackageParserTest {
                     }
                   ]
                 }
-                """)));
-        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(readJson("""
+                """);
+        assertInvalidPackageJson("""
                 {
                   "mappings": [
                     { "target_path": 123 }
                   ]
                 }
-                """)));
-        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(readJson("""
+                """);
+        assertInvalidPackageJson("""
                 {
                   "mappings": [
                     { "target_path": "/TGT/A", "source_path": 456 }
                   ]
                 }
-                """)));
+                """);
+    }
+
+    private void assertInvalidPackageJson(String json) {
+        JsonNode root = readJson(json);
+        assertThrows(InvalidMappingPackageException.class, () -> parser.parse(root));
     }
 
     @Test

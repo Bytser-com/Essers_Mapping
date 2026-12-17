@@ -5,6 +5,8 @@ package be.pxl.services.runtime.domain;
  */
 final class DomainValidation {
 
+    static final String CLAIMED_REQUIRED = "claimed must not be null";
+
     private DomainValidation() {
     }
 

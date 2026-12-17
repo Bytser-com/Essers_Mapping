@@ -185,6 +185,17 @@ final class SftpDirectoryOperations {
         // Stage folders are nested (<stage>/<customer>/<type>), so create missing parents first
         String parentDir = parentOf(dirPath);
         boolean usedParentCache = parentDir != null && ensureDirectoryExists(session, parentDir);
+        mkdirWithParentRecovery(session, dirPath, parentDir, usedParentCache);
+        rememberVerifiedDirectory(dirPath, now);
+        return false;
+    }
+
+    private void mkdirWithParentRecovery(
+            Session<SftpClient.DirEntry> session,
+            String dirPath,
+            String parentDir,
+            boolean usedParentCache
+    ) throws IOException {
         try {
             session.mkdir(dirPath);
         } catch (IOException ex) {
@@ -192,19 +203,21 @@ final class SftpDirectoryOperations {
                 // Another pod may have removed an empty parent folder (e.g. /processing/<customer>) while cached
                 evictDirectoryAndAncestors(parentDir);
                 ensureDirectoryExists(session, parentDir);
-                try {
-                    session.mkdir(dirPath);
-                } catch (IOException retryEx) {
-                    if (!session.exists(dirPath)) {
-                        throw retryEx;
-                    }
-                }
+                mkdirIdempotently(session, dirPath);
             } else if (!session.exists(dirPath)) {
                 throw ex;
             }
         }
-        rememberVerifiedDirectory(dirPath, now);
-        return false;
+    }
+
+    private static void mkdirIdempotently(Session<SftpClient.DirEntry> session, String dirPath) throws IOException {
+        try {
+            session.mkdir(dirPath);
+        } catch (IOException retryEx) {
+            if (!session.exists(dirPath)) {
+                throw retryEx;
+            }
+        }
     }
 
     void writeIntoEnsuredDirectory(

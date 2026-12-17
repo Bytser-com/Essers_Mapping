@@ -37,8 +37,6 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import tools.jackson.databind.ObjectMapper;
 
 import be.pxl.services.runtime.config.RuntimePollerProperties;
-import be.pxl.services.runtime.config.RuntimeSftpProperties;
-import be.pxl.services.runtime.config.SharedSftpProperties;
 import be.pxl.services.runtime.mapping.MappingPackageParser;
 import be.pxl.services.runtime.mapping.XmlConversionEngine;
 import be.pxl.services.runtime.metrics.RuntimeMetrics;
@@ -53,7 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * End-to-end integration test proving that {@link InterfacePoller}, {@link SftpRuntimeInterfaceStorage},
- * {@link MappingPackageInterfaceProcessor}, and {@link SftpMappingPackageStorage} collaborate cleanly
+ * {@link MappingInterfaceProcessor}, and {@link SftpMappingPackageStorage} collaborate cleanly
  * across real embedded SFTP servers, including package caching across a batch and error quarantine
  * when a customer has no active mapping package.
  */
