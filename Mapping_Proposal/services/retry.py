@@ -7,8 +7,8 @@ import shutil
 from pathlib import Path
 
 from scripts.config import incoming_dir
-from services.incoming_watcher import FAILED_DIR, PROCESSING_SUFFIX, PROPOSAL_REF, RETRY_STATE
-from services.proposals import AiStatus, ProposalRef, ProposalStatus, ProposalStore
+from services.incoming_watcher import FAILED_DIR, PROPOSAL_REF, RETRY_STATE, RETRY_SUFFIX, upload_base_name
+from services.proposals import AiStatus, ProposalRef, ProposalStatus, ProposalStore, customer_folder_name
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,8 @@ def retry_failed_proposals(
     retried: list[dict] = []
     seen_refs: set[str] = set()
 
-    customer_filter = customer.strip().lower() if customer else None
+    # The overview sends the folder name; metadata keeps the original display name.
+    customer_filter = customer_folder_name(customer) if customer and customer.strip() else None
     type_filter = proposal_type.strip().lower() if proposal_type else None
 
     # 1. Check incoming / failed directory for aborted/failed upload folders
@@ -51,7 +52,7 @@ def retry_failed_proposals(
 
             # Check if this matches filters if any
             if ref:
-                if customer_filter and ref.customer.lower() != customer_filter:
+                if customer_filter and customer_folder_name(ref.customer) != customer_filter:
                     continue
                 if version is not None and ref.version != version:
                     continue
@@ -63,7 +64,7 @@ def retry_failed_proposals(
             (folder / RETRY_STATE).unlink(missing_ok=True)
 
             # Move folder back to incoming
-            target_name = folder.name.removesuffix(PROCESSING_SUFFIX)
+            target_name = upload_base_name(folder.name)
             target = incoming / target_name
             counter = 1
             while target.exists():
@@ -92,9 +93,10 @@ def retry_failed_proposals(
                 'status': 're-queued',
             })
 
-    # 2. Check incoming directory for *.processing folders with expired/exhausted retry state
+    # 2. Uploads waiting for a retry (*.retry): make them due now. Folders that a worker is handling
+    #    (*.processing) are left alone; when their worker stopped, another worker takes them over.
     if incoming.is_dir():
-        for folder in sorted(incoming.glob('*' + PROCESSING_SUFFIX)):
+        for folder in sorted(incoming.glob('*' + RETRY_SUFFIX)):
             if not folder.is_dir():
                 continue
 
@@ -113,7 +115,7 @@ def retry_failed_proposals(
                     pass
 
             if ref:
-                if customer_filter and ref.customer.lower() != customer_filter:
+                if customer_filter and customer_folder_name(ref.customer) != customer_filter:
                     continue
                 if version is not None and ref.version != version:
                     continue
@@ -151,7 +153,7 @@ def retry_failed_proposals(
         if prop.id in seen_refs:
             continue
         if prop.ai_status is AiStatus.FAILED or (prop.status is ProposalStatus.AI_GENERATING and prop.ai_status != AiStatus.RUNNING):
-            if customer_filter and prop.customer.lower() != customer_filter:
+            if customer_filter and customer_folder_name(prop.customer) != customer_filter:
                 continue
             if version is not None and prop.version != version:
                 continue

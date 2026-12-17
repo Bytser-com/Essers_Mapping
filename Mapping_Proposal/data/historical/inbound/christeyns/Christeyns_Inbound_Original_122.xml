@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<Root>
+	<MessageType>Inbound Delivery</MessageType>
+	<DocHeader>
+		<InboundNumber>PO2605122_05</InboundNumber>
+		<DeliveryType>LF</DeliveryType>
+		<DocumentNumber>PO2605122_05</DocumentNumber>
+		<DeliveryDate>24/07/2027</DeliveryDate>
+	</DocHeader>
+	<DocLine>
+		<OrderLine>1</OrderLine>
+		<Product>MF934147</Product>
+		<Quantity>156</Quantity>
+		<UOM>PAL</UOM>
+		<Status>0</Status>
+		<PalletID />
+		<Batch>B270712201</Batch>
+		<ExpiryDate />
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>4</Pallets>
+	</DocLine>
+	<DocLine>
+		<OrderLine>2</OrderLine>
+		<Product>BK402958</Product>
+		<Quantity>207</Quantity>
+		<UOM>CAN</UOM>
+		<Status>0</Status>
+		<PalletID />
+		<Batch>B270712202</Batch>
+		<ExpiryDate>20/08/2028</ExpiryDate>
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>1</Pallets>
+	</DocLine>
+</Root>

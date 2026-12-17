@@ -1,0 +1,70 @@
+# ==============================================================================
+# KEYCLOAK REALM CONFIGURATION (IMPORTED ON FIRST BOOT VIA `--import-realm`)
+# - Defines the `essers-mapping` realm, `analyst` / `viewer` roles, token &
+#   session lifetimes, and the public PKCE SPA client `essers-frontend`.
+# - Contains NO user passwords or secrets (zero readable credentials in Git).
+# - Environment overlays patch `redirectUris`, `webOrigins`, and
+#   `post.logout.redirect.uris` to match their HTTPS hostnames.
+# ==============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm-config
+  labels:
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/component: realm-config
+    essers.io/zone: auth
+data:
+  essers-mapping-realm.json: |
+    {
+      "realm": "essers-mapping",
+      "displayName": "H.Essers Mapping Platform",
+      "enabled": true,
+      "sslRequired": "external",
+      "registrationAllowed": false,
+      "loginWithEmailAllowed": true,
+      "duplicateEmailsAllowed": false,
+      "resetPasswordAllowed": false,
+      "editUsernameAllowed": false,
+      "accessTokenLifespan": 600,
+      "ssoSessionIdleTimeout": 1800,
+      "ssoSessionMaxLifespan": 28800,
+      "roles": {
+        "realm": [
+          {
+            "name": "analyst",
+            "description": "Mapping analyst with access to the H.Essers Mapping Platform"
+          },
+          {
+            "name": "viewer",
+            "description": "Authenticated user without analyst permissions (used for 403 verification)"
+          }
+        ]
+      },
+      "clients": [
+        {
+          "clientId": "essers-frontend",
+          "name": "H.Essers Mapping Frontend",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": true,
+          "standardFlowEnabled": true,
+          "implicitFlowEnabled": false,
+          "directAccessGrantsEnabled": false,
+          "serviceAccountsEnabled": false,
+          "frontchannelLogout": true,
+          "rootUrl": "https://your-domain.example.com",
+          "baseUrl": "/",
+          "redirectUris": [
+            "https://your-domain.example.com/*"
+          ],
+          "webOrigins": [
+            "https://your-domain.example.com"
+          ],
+          "attributes": {
+            "pkce.code.challenge.method": "S256",
+            "post.logout.redirect.uris": "https://your-domain.example.com/*"
+          }
+        }
+      ]
+    }

@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<Root>
+	<MessageType>Inbound Delivery</MessageType>
+	<DocHeader>
+		<InboundNumber>PO2605138_03</InboundNumber>
+		<DeliveryType>EX</DeliveryType>
+		<DocumentNumber>PO2605138_03</DocumentNumber>
+		<DeliveryDate>27/08/2027</DeliveryDate>
+	</DocHeader>
+	<DocLine>
+		<OrderLine>1</OrderLine>
+		<Product>VP258289</Product>
+		<Quantity>233</Quantity>
+		<UOM>PCS</UOM>
+		<Status>0</Status>
+		<PalletID />
+		<Batch />
+		<ExpiryDate>13/01/2029</ExpiryDate>
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>1</Pallets>
+	</DocLine>
+	<DocLine>
+		<OrderLine>2</OrderLine>
+		<Product>BQ463244</Product>
+		<Quantity>40</Quantity>
+		<UOM>PAL</UOM>
+		<Status>1</Status>
+		<PalletID />
+		<Batch />
+		<ExpiryDate />
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>1</Pallets>
+	</DocLine>
+	<DocLine>
+		<OrderLine>3</OrderLine>
+		<Product>AE587066</Product>
+		<Quantity>228</Quantity>
+		<UOM>CAN</UOM>
+		<Status>0</Status>
+		<PalletID />
+		<Batch />
+		<ExpiryDate>10/01/2029</ExpiryDate>
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>2</Pallets>
+	</DocLine>
+</Root>

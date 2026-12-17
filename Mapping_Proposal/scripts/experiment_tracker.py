@@ -20,7 +20,7 @@ TOKEN_FIELDS = ('input_tokens', 'output_tokens', 'total_tokens')
 COUNTER_FIELDS = ('api_attempts', 'api_retries', 'api_errors')
 METRIC_FIELDS = (*TOKEN_FIELDS, *COUNTER_FIELDS, 'usage_reports')
 COLUMNS = [
-    'run_id', 'started_utc', 'finished_utc', 'status', 'model',
+    'run_id', 'started_utc', 'finished_utc', 'status', 'provider', 'model',
     'dataset_version', 'prompt_sha256', 'code_version',
     'history_pairs_per_company', 'historical_pairs_sent',
     'source_samples_requested', 'source_samples_sent',
@@ -109,11 +109,11 @@ class ExperimentTracker:
     def _batch_record(self, index: str | None = None) -> dict:
         key = index or self.current_batch
         if key is None:
-            raise RuntimeError('A batch index must be set before recording Gemini usage.')
+            raise RuntimeError('A batch index must be set before recording AI usage.')
         return self.ledger['by_batch'].setdefault(str(key), _zero_metrics())
 
     def event(self, event: dict) -> None:
-        """Record Gemini events immediately, so an interrupted batch is not lost."""
+        """Record AI events immediately, so an interrupted batch is not lost."""
         kind = event.get('type')
         if kind == 'attempt':
             changes = {'api_attempts': 1}

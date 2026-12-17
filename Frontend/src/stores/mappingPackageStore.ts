@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "../i18n";
 import {
   fetchPackages as fetchPackagesRequest,
   fetchPackageVersions as fetchPackageVersionsRequest,
@@ -20,6 +21,7 @@ type MappingPackageState = {
   versionDetail: PackageVersionDetail | null
   versionDetailLoading: boolean
   versionDetailError: string | null
+  activateError: string | null
   fetchVersionDetail: (company: string, packageType: string, version: string) => Promise<void>
   fetchPackages: (company?: string) => Promise<void>;
   fetchVersions: (company: string, packageType: string) => Promise<void>;
@@ -28,7 +30,7 @@ type MappingPackageState = {
     packageType: string,
     version: string,
     updatedBy?: string
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 };
 
 export const useMappingPackageStore = create<MappingPackageState>()((set, get) => ({
@@ -41,6 +43,7 @@ export const useMappingPackageStore = create<MappingPackageState>()((set, get) =
   versionDetail: null,
   versionDetailLoading: false,
   versionDetailError: null,
+  activateError: null,
 
   // Loads the latest package(s) of every customer, or of one customer when `company` is given
   fetchPackages: async (company) => {
@@ -52,7 +55,7 @@ export const useMappingPackageStore = create<MappingPackageState>()((set, get) =
       set({
         packages: null,
         loading: false,
-        error: err instanceof Error ? err.message : "Onbekende fout",
+        error: err instanceof Error ? err.message : t("errors.unknown"),
       });
     }
   },
@@ -67,37 +70,49 @@ export const useMappingPackageStore = create<MappingPackageState>()((set, get) =
       set({
         versions: null,
         versionsLoading: false,
-        versionsError: err instanceof Error ? err.message : "Onbekende fout",
+        versionsError: err instanceof Error ? err.message : t("errors.unknown"),
       });
     }
   },
 
   // Updates active package on backend and updates the in-memory packages list
+  // Updates the active package on the backend, then the packages list and the open version
   setActivePackage: async (company, packageType, version, updatedBy) => {
-    const updated = await setActivePackageRequest(company, packageType, version, updatedBy);
-    const current = get().packages;
-    if (current) {
-      const updatedList = current.map((pkg) => {
-        if (
-          pkg.company.toLowerCase() === company.toLowerCase() &&
-          (pkg.packageType || '').toLowerCase() === packageType.toLowerCase()
-        ) {
-          return updated;
-        }
-        return pkg;
-      });
-      set({ packages: updatedList });
+    set({ activateError: null })
+    try {
+      const updated = await setActivePackageRequest(company, packageType, version, updatedBy)
+      const current = get().packages
+      if (current) {
+        const updatedList = current.map((pkg) => {
+          if (
+            pkg.company.toLowerCase() === company.toLowerCase() &&
+            (pkg.packageType || '').toLowerCase() === packageType.toLowerCase()
+          ) {
+            return updated
+          }
+          return pkg
+        })
+        set({ packages: updatedList })
+      }
+      // Reload the open version, so it shows the new active status
+      if (get().versionDetail?.version === version) {
+        await get().fetchVersionDetail(company, packageType, version)
+      }
+      return true
+    } catch (err) {
+      set({ activateError: err instanceof Error ? err.message : t("errors.unknown") })
+      return false
     }
   },
 
   fetchVersionDetail: async (company, packageType, version) => {
     // Clear the previous version, so it is never shown under the title of another one
-    set({ versionDetail: null, versionDetailLoading: true, versionDetailError: null })
+    set({ versionDetail: null, versionDetailLoading: true, versionDetailError: null, activateError: null })
     try {
       const versionDetail = await fetchVersionChangesRequest(company, packageType, version)
       set({ versionDetail, versionDetailLoading: false, versionDetailError: null })
     } catch (err) {
-      set({ versionDetailLoading: false, versionDetailError: err instanceof Error ? err.message : 'Onbekende fout' })
+      set({ versionDetailLoading: false, versionDetailError: err instanceof Error ? err.message : t("errors.unknown") })
     }
   },
 }));

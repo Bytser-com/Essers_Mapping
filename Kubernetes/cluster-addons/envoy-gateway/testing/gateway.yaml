@@ -1,0 +1,128 @@
+# ==============================================================================
+# CENTRAL ENVOY GATEWAY — TESTING (192.168.100.101)
+# Terminates TLS on port 443 for all Testing public & LAN hostnames and
+# redirects HTTP (80) -> HTTPS (443) via `http-to-https-redirect`.
+# ==============================================================================
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: essers-gateway
+  namespace: envoy-gateway-system
+spec:
+  gatewayClassName: eg
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: essers-envoy-proxy-testing
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https-frontend
+      protocol: HTTPS
+      port: 443
+      hostname: testing-essers.shystack.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: essers-frontend-testing-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-testing
+    - name: https-runtime
+      protocol: HTTPS
+      port: 443
+      hostname: runtime-testing-essers.shystack.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: essers-runtime-testing-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-testing
+    - name: https-sftp-shared
+      protocol: HTTPS
+      port: 443
+      hostname: sftp-shared-testing-essers.shystack.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: essers-sftp-shared-testing-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-testing
+    - name: https-sftp-runtime
+      protocol: HTTPS
+      port: 443
+      hostname: sftp-runtime-testing-essers.shystack.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: essers-sftp-runtime-testing-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-testing
+    - name: https-grafana
+      protocol: HTTPS
+      port: 443
+      hostname: monitor-testing.shystack.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: grafana-testing-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+    - name: https-grafana-local
+      protocol: HTTPS
+      port: 443
+      hostname: grafana.testing.essers.local
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: grafana-local-testing-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+    - name: https-lan-fallback
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: essers-lan-fallback-testing-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-testing

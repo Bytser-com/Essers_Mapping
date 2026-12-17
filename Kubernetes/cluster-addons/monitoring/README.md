@@ -12,7 +12,7 @@ Declarative, GitOps-managed observability stack for **Essers Mapping** across th
                                                   │
                                                   ▼
                                       ┌───────────────────────┐
-                                      │  NGINX Ingress (443)  │ (metrics :10254)
+                                      │  Envoy Gateway (443)  │ (metrics :19001)
                                       └───────────┬───────────┘
                                                   │
                                                   ▼
@@ -36,7 +36,7 @@ Declarative, GitOps-managed observability stack for **Essers Mapping** across th
 ┌────────────────────────┐     ┌───────────────────────────┐     ┌──────────────────────────────────┐
 │ Kubelet/cAdvisor :10250│     │ Node Exporter + Alloy VMs │     │ Essers App Metrics (/metrics)    │
 │ kube-state-metrics     │     │ (Host CPU/RAM/Disk/Logs)  │     │ mapping-proposal & converter     │
-│ CoreDNS & API Server   │     │ ingress-nginx :10254      │     │ (Proposals, AI runs, SFTP, queue)│
+│ CoreDNS & API Server   │     │ Envoy Gateway :19001      │     │ (Proposals, AI runs, SFTP, queue)│
 └────────────────────────┘     └───────────────────────────┘     └──────────────────────────────────┘
 ```
 
@@ -55,7 +55,7 @@ Prometheus scrapes the following targets with `cluster="testing"` or `cluster="p
 
 * **Kubernetes & Pods:** `kubelet` (`/metrics` & `/metrics/cadvisor`), `kube-state-metrics`, `kube-apiserver`, `coredns`.
 * **Host / MiniPC VMs:** `node-exporter` pushed via Grafana Alloy (`remote_write`) with `cluster` and `environment` labels.
-* **Ingress:** `ingress-nginx` controller metrics (`port 10254`, enabled via `controller.metrics.enabled: true`).
+* **Edge Gateway:** Envoy Gateway data-plane proxy metrics (`port 19001`, `/stats/prometheus` via `PodMonitor`).
 * **Essers Application Metrics:** `mapping-proposal` (`:8000/metrics`), `mapping-converter` (`:8000/metrics`), `runtime-backend` (`:8080/actuator/prometheus`, 15s interval for KEDA backlog autoscaling), `version-control-backend` (`:8080/actuator/prometheus`), and SFTPGo telemetryd on `sftp-runtime` / `sftp-shared` (`:10000/metrics`).
 * **Self-monitoring:** `prometheus`, `alertmanager`.
 
@@ -66,7 +66,7 @@ The kubelet endpoints keep the chart's `metrics_path` label as well.
 
 > **Intentionally disabled targets (to keep `/targets` 100% UP):**
 > * `kubeEtcd`, `kubeControllerManager`, `kubeScheduler`, `kubeProxy`: kubeadm binds these control-plane daemons to `127.0.0.1` by default, so scraping them remotely causes permanent `DOWN` targets.
-> * `frontend`: NGINX static SPA proxy monitored via cAdvisor, `kube-state-metrics`, `ingress-nginx` metrics, and Loki container logs.
+> * `frontend`: NGINX static SPA proxy monitored via cAdvisor, `kube-state-metrics`, Envoy Gateway metrics, and Loki container logs.
 
 ---
 
@@ -114,8 +114,8 @@ Every pod CPU, RAM, throttling, network, disk, restart, and log panel filters on
 | **Prometheus CPU (req / limit)** | `150m` / `750m` | `250m` / `1000m` |
 | **Prometheus RAM (req / limit)** | `512Mi` / `1280Mi` | `768Mi` / `1536Mi` |
 | **Grafana PVC (Longhorn)** | `5Gi` (`ReadWriteOnce`) | `5Gi` (`ReadWriteOnce`) |
-| **Grafana CPU (req / limit)** | `50m` / `300m` | `100m` / `400m` |
-| **Grafana RAM (req / limit)** | `128Mi` / `384Mi` | `192Mi` / `512Mi` |
+| **Grafana CPU (req / limit)** | `100m` / `1000m` | `100m` / `1000m` |
+| **Grafana RAM (req / limit)** | `256Mi` / `768Mi` | `256Mi` / `768Mi` |
 | **Grafana Sidecar CPU / RAM** | `10m / 100m`, `32Mi / 128Mi` | `10m / 100m`, `32Mi / 128Mi` |
 | **Alertmanager Retention / PVC** | `120h` (5d) / `2Gi` | `168h` (7d) / `2Gi` |
 | **Alertmanager CPU (req / limit)** | `25m` / `100m` | `25m` / `100m` |

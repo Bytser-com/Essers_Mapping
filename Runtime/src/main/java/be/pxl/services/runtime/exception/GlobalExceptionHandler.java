@@ -37,6 +37,13 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.BAD_REQUEST, "Missing Required Parameter", ex.getMessage());
     }
 
+    @ExceptionHandler(InvalidMappingPackageException.class)
+    public ProblemDetail handleInvalidMappingPackage(InvalidMappingPackageException ex) {
+        LOGGER.warn("event=invalid_mapping_package reason={}", ex.getMessage());
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "Invalid Mapping Package",
+                "The active mapping package is not valid JSON.");
+    }
+
     // The SFTP storage cannot be reached or read. The details (with SFTP paths) only go to the log.
     @ExceptionHandler(SharedStorageException.class)
     public ProblemDetail handleSharedStorage(SharedStorageException ex) {

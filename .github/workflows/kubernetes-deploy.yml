@@ -11,7 +11,7 @@ on:
         type: string
         default: apply
       skip_addons:
-        description: "Skip cluster addons (MetalLB & Longhorn) installation/reconciliation"
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, envoy-gateway, monitoring, KEDA, metrics-server, Argo CD)"
         type: boolean
         default: false
 
@@ -23,7 +23,7 @@ on:
         options: [apply, validate, restart]
         default: validate
       skip_addons:
-        description: "Skip cluster addons (MetalLB & Longhorn) installation/reconciliation"
+        description: "Skip cluster addons reconciliation (MetalLB, Longhorn, cert-manager, envoy-gateway, monitoring, KEDA, metrics-server, Argo CD)"
         type: boolean
         default: false
 
@@ -45,6 +45,12 @@ env:
   OVERLAY: "${{ (github.base_ref || github.ref_name) == 'main' && 'production' || 'testing' }}"
   NAMESPACE: "essers-mapping-${{ (github.base_ref || github.ref_name) == 'main' && 'production' || 'testing' }}"
   METALLB_VERSION: "v0.14.9"
+  LONGHORN_CHART_VERSION: "1.13.0"
+  ENVOY_GATEWAY_CHART_VERSION: "v1.10.1"
+  PROMETHEUS_STACK_CHART_VERSION: "96.0.0"
+  KEDA_CHART_VERSION: "2.21.1"
+  METRICS_SERVER_CHART_VERSION: "3.14.0"
+  ARGOCD_CHART_VERSION: "10.20.8"
 
 jobs:
   kubernetes:
@@ -86,6 +92,12 @@ jobs:
       # --- Gemini API Secret ---
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
+      # --- Keycloak OIDC & PostgreSQL Secrets ---
+      KEYCLOAK_DB_PASSWORD: ${{ secrets.KEYCLOAK_DB_PASSWORD }}
+      KEYCLOAK_ADMIN_PASSWORD: ${{ secrets.KEYCLOAK_ADMIN_PASSWORD }}
+      GITHUB_SSO_CLIENT_ID: ${{ vars.SSO_GITHUB_CLIENT_ID || secrets.SSO_GITHUB_CLIENT_ID }}
+      GITHUB_SSO_CLIENT_SECRET: ${{ secrets.SSO_GITHUB_CLIENT_SECRET }}
+
       # --- TLS & DNS-01 Challenge Configuration ---
       ACME_EMAIL: ${{ vars.ACME_EMAIL || 'admin@example.com' }}
       DOMAIN_NAME: ${{ vars.DOMAIN_NAME || 'your-domain.example.com' }}
@@ -102,6 +114,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
 
       - name: Check Kubernetes manifests exist
         id: manifests
@@ -162,8 +176,36 @@ jobs:
               grep -q "kind: Deployment" "$RUNNER_TEMP/rendered-${env_dir}.yaml"
               grep -q "kind: Service" "$RUNNER_TEMP/rendered-${env_dir}.yaml"
               grep -q "kind: NetworkPolicy" "$RUNNER_TEMP/rendered-${env_dir}.yaml"
+              if grep -q "CHANGE_ME_" "$RUNNER_TEMP/rendered-${env_dir}.yaml"; then
+                echo "::error::Overlay ${env_dir} still contains placeholder secrets; secrets must stay outside Kustomize for Argo CD."
+                exit 1
+              fi
             fi
           done
+
+          if [ -f "cluster-addons/argocd/project.yaml" ]; then
+            echo "Validating Argo CD manifests exist..."
+            test -f "cluster-addons/argocd/values.yaml"
+            test -f "cluster-addons/argocd/applications/testing.yaml"
+            test -f "cluster-addons/argocd/applications/production.yaml"
+          fi
+
+          if [ -d "cluster-addons/envoy-gateway" ]; then
+            for env_dir in testing production; do
+              if [ -f "cluster-addons/envoy-gateway/${env_dir}/kustomization.yaml" ]; then
+                echo "Validating Kustomize build for cluster addon: envoy-gateway (${env_dir})..."
+                kubectl kustomize "cluster-addons/envoy-gateway/${env_dir}" > "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+                grep -q "kind: Gateway" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+                grep -q "kind: EnvoyProxy" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+                grep -q "kind: NetworkPolicy" "$RUNNER_TEMP/rendered-envoy-gateway-${env_dir}.yaml"
+              fi
+              if [ -f "cluster-addons/monitoring/gateway/httproute-${env_dir}.yaml" ]; then
+                echo "Validating Grafana Envoy Gateway manifests (${env_dir})..."
+                grep -q "kind: HTTPRoute" "cluster-addons/monitoring/gateway/httproute-${env_dir}.yaml"
+                grep -q "kind: BackendTrafficPolicy" "cluster-addons/monitoring/gateway/httproute-${env_dir}.yaml"
+              fi
+            done
+          fi
 
           if [ -d "cluster-addons/cloudflared" ]; then
             echo "Validating Kustomize build for cluster addon: cloudflared..."
@@ -264,20 +306,70 @@ jobs:
             perl -pi -e '$p = $ENV{SFTP_RUNTIME_PASSWORD}; s/CHANGE_ME_RUNTIME_PASSWORD/$p/g' "$SECRETS_FILE"
           fi
 
+          if [ -n "${KEYCLOAK_DB_PASSWORD:-}" ]; then
+            perl -pi -e '$p = $ENV{KEYCLOAK_DB_PASSWORD}; s/CHANGE_ME_KEYCLOAK_DB_PASSWORD/$p/g' "$SECRETS_FILE"
+          fi
+          if [ -n "${KEYCLOAK_ADMIN_PASSWORD:-}" ]; then
+            perl -pi -e '$p = $ENV{KEYCLOAK_ADMIN_PASSWORD}; s/CHANGE_ME_KEYCLOAK_ADMIN_PASSWORD/$p/g' "$SECRETS_FILE"
+          fi
+          if [ -n "${GITHUB_SSO_CLIENT_ID:-}" ]; then
+            perl -pi -e '$p = $ENV{GITHUB_SSO_CLIENT_ID}; s/CHANGE_ME_GITHUB_SSO_CLIENT_ID/$p/g' "$SECRETS_FILE"
+          fi
+          if [ -n "${GITHUB_SSO_CLIENT_SECRET:-}" ]; then
+            perl -pi -e '$p = $ENV{GITHUB_SSO_CLIENT_SECRET}; s/CHANGE_ME_GITHUB_SSO_CLIENT_SECRET/$p/g' "$SECRETS_FILE"
+          fi
+
           # Inject ACME / Let's Encrypt email into ClusterIssuers
           ISSUERS_FILE="cluster-addons/cert-manager/cluster-issuers.yaml"
           if [ -f "$ISSUERS_FILE" ] && [ -n "${ACME_EMAIL:-}" ]; then
             perl -pi -e '$e = $ENV{ACME_EMAIL}; s/your-email\@example\.com/$e/g' "$ISSUERS_FILE"
           fi
 
-          # Inject public Domain Name into Ingress manifests
-          INGRESS_FILE="base/preparation/ingress.yaml"
-          if [ -f "$INGRESS_FILE" ] && [ -n "${DOMAIN_NAME:-}" ]; then
-            perl -pi -e '$d = $ENV{DOMAIN_NAME}; s/your-domain\.example\.com/$d/g' "$INGRESS_FILE"
+      - name: Determine whether cluster addons need reconciliation
+        id: addons
+        if: steps.manifests.outputs.exists == 'true' && env.MODE == 'apply'
+        shell: bash
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "${SKIP_ADDONS}" = "true" ]; then
+            echo "Skipping cluster addons (skip_addons=true)."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
-      - name: Reconcile cluster addons (MetalLB, Longhorn, cert-manager, ingress-nginx, monitoring, cloudflared)
-        if: steps.manifests.outputs.exists == 'true' && env.MODE == 'apply' && env.SKIP_ADDONS != 'true'
+          if [ "${GITHUB_EVENT_NAME}" != "push" ]; then
+            echo "Manual deployment: reconciling cluster addons."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! kubectl get deployment argocd-server -n argocd >/dev/null 2>&1; then
+            echo "Argo CD not installed yet on cluster: reconciling cluster addons."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "${EVENT_BEFORE}" ] || [ "${EVENT_BEFORE}" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
+            echo "Previous commit unavailable: reconciling cluster addons."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "$(git diff --name-only "${EVENT_BEFORE}" "${GITHUB_SHA}" -- \
+            ':(top)Kubernetes/cluster-addons' \
+            ':(top)Kubernetes/overlays/*/metallb-ippool.yaml' \
+            ':(top).github/workflows/kubernetes-deploy.yml')" ]; then
+            echo "Cluster-addon config or chart versions changed: reconciling cluster addons."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No cluster-addon config or chart version changes detected: skipping addon reconciliation (run workflow_dispatch with skip_addons=false to force)."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Reconcile cluster addons (MetalLB, Longhorn, cert-manager, envoy-gateway, monitoring, cloudflared, KEDA, metrics-server, Argo CD)
+        if: steps.manifests.outputs.exists == 'true' && env.MODE == 'apply' && steps.addons.outputs.run == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -308,10 +400,12 @@ jobs:
 
           # 2. Longhorn Distributed Block/RWX Storage
           if [ -f "cluster-addons/longhorn/values-single-worker.yaml" ]; then
-            echo "Reconciling Longhorn storage engine via Helm..."
+            echo "Reconciling Longhorn (${LONGHORN_CHART_VERSION}) via Helm..."
             helm repo add longhorn https://charts.longhorn.io --force-update
-            helm repo update
+            helm repo update longhorn
+            echo "Running helm upgrade --install longhorn (${LONGHORN_CHART_VERSION})..."
             helm upgrade --install longhorn longhorn/longhorn \
+              --version "${LONGHORN_CHART_VERSION}" \
               --namespace longhorn-system \
               --create-namespace \
               -f "cluster-addons/longhorn/values-single-worker.yaml" \
@@ -353,18 +447,47 @@ jobs:
             fi
           fi
 
-          # 4. Ingress NGINX Controller (Binds dedicated LoadBalancer IP .101 or .201)
-          INGRESS_VALUES="cluster-addons/ingress-nginx/values-${OVERLAY}.yaml"
-          if [ -f "$INGRESS_VALUES" ]; then
-            echo "Reconciling ingress-nginx for ${OVERLAY}..."
-            helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx --force-update
-            helm repo update
-            helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
-              --namespace ingress-nginx \
+          # 4. Envoy Gateway (Binds dedicated MetalLB LoadBalancer IP .101 or .201)
+          ENVOY_VALUES="cluster-addons/envoy-gateway/values-${OVERLAY}.yaml"
+          if [ -f "$ENVOY_VALUES" ]; then
+            if kubectl get svc -n ingress-nginx -o jsonpath='{.items[?(@.spec.type=="LoadBalancer")].metadata.name}' 2>/dev/null | grep -q .; then
+              echo "::error::Legacy ingress-nginx LoadBalancer Service still exists in namespace 'ingress-nginx' and may hold the MetalLB IP (.101/.201). Uninstall ingress-nginx before deploying Envoy Gateway."
+              exit 1
+            fi
+            echo "Reconciling Envoy Gateway (${ENVOY_GATEWAY_CHART_VERSION}) for ${OVERLAY}..."
+            EXPECTED_CLUSTER_DOMAIN="essers-k8s-${OVERLAY}.lan"
+            if kubectl get secret envoy-gateway -n envoy-gateway-system >/dev/null 2>&1; then
+              if ! kubectl get secret envoy-gateway -n envoy-gateway-system -o jsonpath='{.data.tls\.crt}' \
+                | base64 -d | openssl x509 -noout -text 2>/dev/null | grep -q "${EXPECTED_CLUSTER_DOMAIN}"; then
+                echo "Rotating stale Envoy Gateway certgen secrets to match cluster domain ${EXPECTED_CLUSTER_DOMAIN}..."
+                kubectl delete secret envoy-gateway envoy envoy-rate-limit -n envoy-gateway-system --ignore-not-found
+              fi
+            fi
+            helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
+              --version "${ENVOY_GATEWAY_CHART_VERSION}" \
+              --namespace envoy-gateway-system \
               --create-namespace \
-              -f "$INGRESS_VALUES" \
+              -f "$ENVOY_VALUES" \
               --wait \
               --timeout 5m
+
+            if [ -f "cluster-addons/envoy-gateway/${OVERLAY}/kustomization.yaml" ]; then
+              echo "Applying Envoy Gateway GatewayClass, EnvoyProxy, Certificates, Gateway & Policies for ${OVERLAY}..."
+              kubectl apply -k "cluster-addons/envoy-gateway/${OVERLAY}"
+              if ! kubectl wait --for=condition=Programmed gateway/essers-gateway -n envoy-gateway-system --timeout=300s; then
+                echo "::error::Gateway essers-gateway did not reach Programmed=True within 300s. Capturing Envoy Gateway diagnostics..."
+                kubectl describe gateway/essers-gateway -n envoy-gateway-system || true
+                kubectl get gatewayclass,envoyproxy,pods,svc,certificate -n envoy-gateway-system -o wide || true
+                kubectl get events -n envoy-gateway-system --sort-by=.lastTimestamp | tail -n 30 || true
+                kubectl logs deployment/envoy-gateway -n envoy-gateway-system --tail=100 || true
+                kubectl logs -l app.kubernetes.io/component=proxy -n envoy-gateway-system -c envoy --tail=100 || true
+                exit 1
+              fi
+              echo "Checking Envoy Gateway certificates and listener status..."
+              kubectl wait --for=condition=Ready certificate --all -n envoy-gateway-system --timeout=180s || \
+                echo "::warning::Some Envoy Gateway TLS certificates are still issuing (DNS-01 propagation); check 'kubectl get certificate -n envoy-gateway-system'."
+              kubectl get gateway,certificate -n envoy-gateway-system
+            fi
           fi
 
           # 5. Cloudflare Tunnel (cloudflared) for Secure Public Access (No Port Forwarding)
@@ -405,11 +528,14 @@ jobs:
             fi
 
             helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
-            helm repo update
+            helm repo update prometheus-community
+            echo "Running helm upgrade --install kube-prometheus-stack (${PROMETHEUS_STACK_CHART_VERSION})..."
             helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+              --version "${PROMETHEUS_STACK_CHART_VERSION}" \
               --namespace monitoring \
               --create-namespace \
-              -f "$MONITORING_VALUES"
+              -f "$MONITORING_VALUES" \
+              --timeout 10m
 
             if [ -f "cluster-addons/monitoring/network-policies.yaml" ]; then
               echo "Applying monitoring Calico Zero-Trust NetworkPolicies..."
@@ -417,8 +543,13 @@ jobs:
             fi
 
             if [ -d "cluster-addons/monitoring/service-monitors" ]; then
-              echo "Applying monitoring ServiceMonitors..."
+              echo "Applying monitoring ServiceMonitors & PodMonitors..."
               kubectl apply -f "cluster-addons/monitoring/service-monitors/"
+            fi
+
+            if [ -f "cluster-addons/monitoring/gateway/httproute-${OVERLAY}.yaml" ]; then
+              echo "Applying Grafana Envoy Gateway HTTPRoute & TrafficPolicy for ${OVERLAY}..."
+              kubectl apply -f "cluster-addons/monitoring/gateway/httproute-${OVERLAY}.yaml"
             fi
 
             if [ -d "cluster-addons/monitoring/alerts" ]; then
@@ -454,10 +585,12 @@ jobs:
 
           # 7. KEDA (Kubernetes Event-Driven Autoscaling) for Backlog-Driven Runtime Scaling
           if [ -f "cluster-addons/keda/values.yaml" ]; then
-            echo "Reconciling KEDA autoscaler via Helm..."
+            echo "Reconciling KEDA (${KEDA_CHART_VERSION}) via Helm..."
             helm repo add kedacore https://kedacore.github.io/charts --force-update
-            helm repo update
+            helm repo update kedacore
+            echo "Running helm upgrade --install keda (${KEDA_CHART_VERSION})..."
             helm upgrade --install keda kedacore/keda \
+              --version "${KEDA_CHART_VERSION}" \
               --namespace keda \
               --create-namespace \
               -f "cluster-addons/keda/values.yaml" \
@@ -465,21 +598,35 @@ jobs:
               --timeout 5m
           fi
 
-      - name: Render manifests while preserving service CD releases
-        if: steps.manifests.outputs.exists == 'true' && (env.MODE == 'apply' || env.MODE == 'restart')
-        shell: bash
-        run: |
-          set -euo pipefail
-          kubectl kustomize "overlays/${OVERLAY}" > "$RUNNER_TEMP/rendered-overlay.yaml"
-          kubectl create --dry-run=client --validate=false \
-            -f "$RUNNER_TEMP/rendered-overlay.yaml" -o json > "$RUNNER_TEMP/rendered-overlay.json"
-          kubectl get deployments -n "$NAMESPACE" -o json --ignore-not-found > "$RUNNER_TEMP/live-deployments.json"
-          if [ ! -s "$RUNNER_TEMP/live-deployments.json" ]; then
-            printf '{"items":[]}' > "$RUNNER_TEMP/live-deployments.json"
+          # 8. Kubernetes Metrics Server (enables HPA CPU/memory targets via metrics.k8s.io)
+          if [ -f "cluster-addons/metrics-server/values.yaml" ]; then
+            echo "Reconciling metrics-server (${METRICS_SERVER_CHART_VERSION}) via Helm..."
+            helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/ --force-update
+            helm repo update metrics-server
+            echo "Running helm upgrade --install metrics-server (${METRICS_SERVER_CHART_VERSION})..."
+            helm upgrade --install metrics-server metrics-server/metrics-server \
+              --version "${METRICS_SERVER_CHART_VERSION}" \
+              --namespace kube-system \
+              -f "cluster-addons/metrics-server/values.yaml" \
+              --wait \
+              --timeout 5m
           fi
-          python3 "$GITHUB_WORKSPACE/Scripts/preserve-cd-images.py" \
-            --live "$RUNNER_TEMP/live-deployments.json" \
-            < "$RUNNER_TEMP/rendered-overlay.json" > "$RUNNER_TEMP/rendered-deploy.json"
+
+          # 9. Argo CD (GitOps controller for application workloads)
+          if [ -f "cluster-addons/argocd/values.yaml" ]; then
+            echo "Reconciling Argo CD (${ARGOCD_CHART_VERSION}) via Helm..."
+            helm repo add argo https://argoproj.github.io/argo-helm --force-update
+            helm repo update argo
+            echo "Running helm upgrade --install argocd (${ARGOCD_CHART_VERSION})..."
+            helm upgrade --install argocd argo/argo-cd \
+              --version "${ARGOCD_CHART_VERSION}" \
+              --namespace argocd \
+              --create-namespace \
+              -f "cluster-addons/argocd/values.yaml" \
+              --wait \
+              --timeout 5m
+            kubectl apply -f "cluster-addons/argocd/project.yaml"
+          fi
 
       - name: Deploy Kubernetes overlay (${{ env.OVERLAY }})
         id: deploy
@@ -490,6 +637,17 @@ jobs:
 
           APPLY_LOG="$RUNNER_TEMP/k8s-apply.log"
           rm -f "$APPLY_LOG"
+
+          # Ensure target namespace and cluster secrets exist outside Argo CD
+          kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+          if [ -f "base/common/secrets.yaml" ]; then
+            if grep -q "CHANGE_ME_" "base/common/secrets.yaml"; then
+              echo "::error::base/common/secrets.yaml still contains CHANGE_ME_ placeholders; refusing to overwrite cluster secrets."
+              exit 1
+            fi
+            echo "Applying cluster secrets to ${NAMESPACE}..."
+            kubectl apply -n "$NAMESPACE" -f "base/common/secrets.yaml" 2>&1 | tee "$APPLY_LOG"
+          fi
 
           # Migrate legacy standalone runtime-backend-hpa so KEDA ScaledObject can take ownership
           if kubectl get hpa runtime-backend-hpa -n "$NAMESPACE" >/dev/null 2>&1; then
@@ -503,26 +661,41 @@ jobs:
             fi
           fi
 
-          echo "Applying Kustomize overlay: overlays/${OVERLAY} (Namespace: ${NAMESPACE})..."
-          kubectl apply -f "$RUNNER_TEMP/rendered-deploy.json" 2>&1 | tee "$APPLY_LOG"
+          # Hand off application deployment to Argo CD
+          ARGOCD_APP="essers-mapping-${OVERLAY}"
+          echo "Syncing ${ARGOCD_APP} via Argo CD..."
+          kubectl apply -f "cluster-addons/argocd/project.yaml" 2>&1 | tee -a "$APPLY_LOG"
+          kubectl apply -f "cluster-addons/argocd/applications/${OVERLAY}.yaml" 2>&1 | tee -a "$APPLY_LOG"
+          kubectl -n argocd annotate application "$ARGOCD_APP" argocd.argoproj.io/refresh=hard --overwrite
 
-          # Restart deployments when requested or on Testing (:latest mutable image tags with Always pull policy)
-          if [ "$MODE" = "restart" ] || [ "$OVERLAY" = "testing" ]; then
-            echo "Triggering rolling restart of deployments in ${NAMESPACE}..."
-            kubectl rollout restart deployment -n "$NAMESPACE" 2>&1 | tee -a "$APPLY_LOG"
+          # Wait for Argo CD to reach Synced and Healthy
+          READY=false
+          for attempt in $(seq 1 60); do
+            SYNC_STATUS=$(kubectl -n argocd get application "$ARGOCD_APP" -o jsonpath='{.status.sync.status}' 2>/dev/null || true)
+            HEALTH_STATUS=$(kubectl -n argocd get application "$ARGOCD_APP" -o jsonpath='{.status.health.status}' 2>/dev/null || true)
+            echo "Argo CD ${ARGOCD_APP} (${attempt}/60): sync=${SYNC_STATUS:-Pending}, health=${HEALTH_STATUS:-Pending}"
+            if [ "$SYNC_STATUS" = "Synced" ] && [ "$HEALTH_STATUS" = "Healthy" ]; then
+              READY=true
+              break
+            fi
+            sleep 5
+          done
+
+          if [ "$READY" != "true" ]; then
+            HEALTH_MSG=$(kubectl -n argocd get application "$ARGOCD_APP" -o jsonpath='{.status.health.message}' 2>/dev/null | tr '\r\n' ' ' | xargs || true)
+            echo "::error::Argo CD application ${ARGOCD_APP} did not become Synced and Healthy in time. ${HEALTH_MSG}"
+            kubectl -n argocd describe application "$ARGOCD_APP" || true
+            exit 1
           fi
 
-          # Verify rollout status for all deployments in the target namespace
-          echo "Waiting for deployments in ${NAMESPACE} to become ready..."
-          for deploy in $(kubectl get deployments -n "$NAMESPACE" -o jsonpath='{.items[*].metadata.name}'); do
-            echo "Waiting for rollout of deployment/${deploy}..."
-            if ! kubectl rollout status "deployment/${deploy}" -n "$NAMESPACE" --timeout=300s 2>&1 | tee -a "$APPLY_LOG"; then
-              echo "::error::Rollout failed or timed out for deployment/${deploy} in ${NAMESPACE}. Triggering automatic rollback..."
-              kubectl rollout undo "deployment/${deploy}" -n "$NAMESPACE" 2>&1 | tee -a "$APPLY_LOG"
-              kubectl rollout status "deployment/${deploy}" -n "$NAMESPACE" --timeout=180s 2>&1 | tee -a "$APPLY_LOG" || true
-              exit 1
-            fi
-          done
+          # Optional manual restart when explicitly requested
+          if [ "$MODE" = "restart" ]; then
+            echo "Triggering rolling restart of deployments in ${NAMESPACE}..."
+            kubectl rollout restart deployment -n "$NAMESPACE" 2>&1 | tee -a "$APPLY_LOG"
+            for deploy in $(kubectl get deployments -n "$NAMESPACE" -o jsonpath='{.items[*].metadata.name}'); do
+              kubectl rollout status "deployment/${deploy}" -n "$NAMESPACE" --timeout=300s 2>&1 | tee -a "$APPLY_LOG"
+            done
+          fi
 
           # Display assigned LoadBalancer IPs and workload status
           kubectl get svc,pods,pvc,hpa,netpol -n "$NAMESPACE" -o wide
@@ -589,7 +762,7 @@ jobs:
         shell: bash
         run: |
           # Restore manifests template so injected credentials never remain in the working tree
-          git checkout -- base/common/secrets.yaml base/preparation/ingress.yaml cluster-addons/cert-manager/cluster-issuers.yaml 2>/dev/null || true
+          git checkout -- base/common/secrets.yaml cluster-addons/cert-manager/cluster-issuers.yaml 2>/dev/null || true
 
           # Shred and remove isolated kubeconfig & temporary SSH key material
           if [ -d "$RUNNER_TEMP/k8s" ]; then

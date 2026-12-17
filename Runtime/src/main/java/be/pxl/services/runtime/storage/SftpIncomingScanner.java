@@ -34,14 +34,14 @@ final class SftpIncomingScanner {
             .thenComparing(IncomingInterface::remotePath);
 
     private final SftpDirectoryOperations directoryOps;
-    private final String clientsRoot;
+    private final String rootDir;
     private final int maxScanEntries;
     private final AtomicInteger customerCursor = new AtomicInteger(0);
     private final AtomicInteger observedBacklogCount = new AtomicInteger(0);
 
-    SftpIncomingScanner(SftpDirectoryOperations directoryOps, String clientsRoot, int maxScanEntries) {
+    SftpIncomingScanner(SftpDirectoryOperations directoryOps, String rootDir, int maxScanEntries) {
         this.directoryOps = directoryOps;
-        this.clientsRoot = clientsRoot;
+        this.rootDir = rootDir;
         this.maxScanEntries = maxScanEntries;
     }
 
@@ -50,7 +50,7 @@ final class SftpIncomingScanner {
     }
 
     List<IncomingInterface> scanIncoming(Session<SftpClient.DirEntry> session, Instant cutoff) throws IOException {
-        Optional<List<String>> customersOpt = directoryOps.listRootCustomers(session);
+        Optional<List<String>> customersOpt = directoryOps.listStageCustomers(session, INCOMING_DIR);
         if (customersOpt.isEmpty() || customersOpt.get().isEmpty()) {
             observedBacklogCount.set(0);
             return List.of();
@@ -80,7 +80,7 @@ final class SftpIncomingScanner {
             int maxForCustomer,
             ScanState state
     ) {
-        String customerDir = joinPath(clientsRoot, customer);
+        String customerDir = joinPath(joinPath(rootDir, INCOMING_DIR), customer);
         int targetSize = state.readyCount() + maxForCustomer;
         try {
             List<String> messageTypes = directoryOps.listSafeSubdirectories(session, customerDir);
@@ -96,9 +96,8 @@ final class SftpIncomingScanner {
                 }
                 int remaining = Math.max(0, targetSize - state.readyCount());
                 int typeLimit = Math.min(remaining, perTypeBudget);
-                String baseDir = joinPath(customerDir, messageType);
                 IncomingLocation location = new IncomingLocation(
-                        customer, messageType, baseDir, joinPath(baseDir, INCOMING_DIR));
+                        customer, messageType, joinPath(customerDir, messageType));
                 collectIncomingFilesSafely(session, location, typeLimit, state);
             }
         } catch (IOException ex) {
@@ -174,13 +173,12 @@ final class SftpIncomingScanner {
                     location.customer(),
                     location.messageType(),
                     filename,
-                    location.baseDir(),
                     joinPath(location.incomingDir(), filename),
                     modifiedAt));
         }
     }
 
-    private record IncomingLocation(String customer, String messageType, String baseDir, String incomingDir) {
+    private record IncomingLocation(String customer, String messageType, String incomingDir) {
     }
 
     private static final class ScanState {

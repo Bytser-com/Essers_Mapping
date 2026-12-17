@@ -1,9 +1,11 @@
 package be.essers.services.versioncontrol.controller;
 
+import be.essers.services.versioncontrol.domain.dto.ActiveHistoryEntry;
 import be.essers.services.versioncontrol.domain.dto.MappingPackageOverviewDto;
 import be.essers.services.versioncontrol.domain.dto.PackageVersionDetailDto;
 import be.essers.services.versioncontrol.domain.dto.PackageVersionDto;
 import be.essers.services.versioncontrol.domain.dto.SetActivePackageRequest;
+import be.essers.services.versioncontrol.security.AuthenticatedUserExtractor;
 import be.essers.services.versioncontrol.service.PackageStorageService;
 
 import org.springframework.http.ResponseEntity;
@@ -12,7 +14,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping({"/packages", "/Packages"})
+@RequestMapping("/packages")
 public class PackageController {
 
     private static final int MAX_LENGTH = 20;
@@ -46,6 +48,16 @@ public class PackageController {
         return ResponseEntity.ok(packageStorageService.listVersions(company, packageType));
     }
 
+    @GetMapping("/active/history")
+    public ResponseEntity<List<ActiveHistoryEntry>> getActivationHistory(
+            @RequestParam String company,
+            @RequestParam String packageType
+    ) {
+        validateParam(COMPANY, company);
+        validateParam(PACKAGE_TYPE, packageType);
+        return ResponseEntity.ok(packageStorageService.listActivationHistory(company, packageType));
+    }
+
     @GetMapping("/versions/changes")
     public ResponseEntity<PackageVersionDetailDto> getVersionChanges(
             @RequestParam String company,
@@ -69,7 +81,9 @@ public class PackageController {
         String effectiveCompany = request != null && request.company() != null ? request.company() : company;
         String effectiveType = request != null && request.packageType() != null ? request.packageType() : packageType;
         String effectiveVersion = request != null && request.version() != null ? request.version() : version;
-        String effectiveUser = request != null && request.user() != null ? request.user() : user;
+        String jwtUser = AuthenticatedUserExtractor.extractCurrentDisplayName();
+        String fallbackUser = request != null && request.user() != null ? request.user() : user;
+        String effectiveUser = jwtUser != null ? jwtUser : fallbackUser;
 
         validateParam(COMPANY, effectiveCompany);
         validateParam(PACKAGE_TYPE, effectiveType);

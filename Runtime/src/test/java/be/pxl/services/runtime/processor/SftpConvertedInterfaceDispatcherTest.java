@@ -60,7 +60,7 @@ class SftpConvertedInterfaceDispatcherTest {
         ConvertedInterface converted = new ConvertedInterface(claimed, "v3", convertedXml);
 
         when(storage.deliverConvertedToProcessed(claimed, convertedXml))
-                .thenReturn("/Clients/nouryon/inbound/processed/order_1.xml");
+                .thenReturn("/processed/nouryon/inbound/order_1.xml");
 
         dispatcher.dispatch(converted);
 
@@ -87,8 +87,7 @@ class SftpConvertedInterfaceDispatcherTest {
                 "nouryon",
                 "inbound",
                 "order_1.xml",
-                "/Clients/nouryon/inbound",
-                "/Clients/nouryon/inbound/processing/order_1.xml.1700000000000.abcdef.processing"
+                "/processing/nouryon/inbound/order_1.xml.1700000000000.abcdef.processing"
         );
     }
 }

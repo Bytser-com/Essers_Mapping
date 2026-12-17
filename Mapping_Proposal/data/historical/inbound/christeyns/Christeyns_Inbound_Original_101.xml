@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<Root>
+	<MessageType>Inbound Delivery</MessageType>
+	<DocHeader>
+		<InboundNumber>PO2605101_02</InboundNumber>
+		<DeliveryType>EL</DeliveryType>
+		<DocumentNumber>PO2605101_02</DocumentNumber>
+		<DeliveryDate>12/06/2027</DeliveryDate>
+	</DocHeader>
+	<DocLine>
+		<OrderLine>1</OrderLine>
+		<Product>BD064650</Product>
+		<Quantity>25</Quantity>
+		<UOM>DRUM</UOM>
+		<Status>0</Status>
+		<PalletID />
+		<Batch />
+		<ExpiryDate />
+		<Content />
+		<Count />
+		<ProductionDate />
+		<EANCode />
+		<SalesOrder />
+		<Pallets>4</Pallets>
+	</DocLine>
+</Root>

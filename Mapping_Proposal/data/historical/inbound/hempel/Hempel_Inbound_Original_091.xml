@@ -1,0 +1,92 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000091</AccountNumber>
+    <JournalID>051703</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Arthur Claes | Claes Industries</AccountName>
+    <OrderAccount>ORD000091</OrderAccount>
+    <InvoiceAccount>INV000091</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Arthur Claes</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Schoolstraat 17, Gebouw N</AccountStreet>
+    <AccountZip>54769</AccountZip>
+    <AccountCity>Turijn</AccountCity>
+    <AccountCountry>IT</AccountCountry>
+    <DeliveryDate>2027-02-21T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2027-02-21T13:47:00</PublishedByAX>
+    <JournalDescription>Inbound 051703 - 2 lines</JournalDescription>
+    <PurchaserName>Arthur Claes</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>RW173809</ItemID>
+    <TransDate>2027-02-21T00:00:00</TransDate>
+    <Qty>207.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>836347</InventTransRefId>
+    <InventTransId>34497624</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-02-25T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#461838303FB5CB0D</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>92946367</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0910017742</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Automatisch Meetset V2</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-11-03T00:00:00</ProdDate>
+    <BatchExpiryDate>2030-07-25T00:00:00</BatchExpiryDate>
+  </Line>
+  <Line>
+    <ItemID>SP039959</ItemID>
+    <TransDate>2027-02-21T00:00:00</TransDate>
+    <Qty>461.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>831550</InventTransRefId>
+    <InventTransId>11058079</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>2.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-02-25T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#9CABDE1C88B4808C</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>74800545</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0910023204</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Industrieel Sensor Mini</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2027-02-09T00:00:00</ProdDate>
+    <BatchExpiryDate>2028-06-13T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>

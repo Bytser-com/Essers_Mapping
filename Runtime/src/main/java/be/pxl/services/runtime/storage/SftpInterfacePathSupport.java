@@ -3,7 +3,12 @@ package be.pxl.services.runtime.storage;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -20,6 +25,9 @@ import be.pxl.services.runtime.domain.ClaimedInterface;
  */
 final class SftpInterfacePathSupport {
 
+    private static final DateTimeFormatter LOCAL_TIME =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss").withZone(ZoneId.of("Europe/Brussels"));
+
     static final String INCOMING_DIR = "incoming";
     static final String PROCESSING_DIR = "processing";
     static final String PROCESSED_DIR = "processed";
@@ -27,7 +35,8 @@ final class SftpInterfacePathSupport {
     static final String PROCESSING_SUFFIX = ".processing";
     static final String CONVERTED_TEMP_SUFFIX = ".converted.tmp";
     static final String ERROR_NOTE_SUFFIX = ".error.txt";
-    private static final String XML_EXTENSION = ".xml";
+    private static final String TEMP_UPLOAD_SUFFIX = ".tmp";
+    private static final String PARTIAL_UPLOAD_SUFFIX = ".part";
     private static final long MIN_CLAIM_EPOCH_MILLIS = 1_000_000_000_000L; // 2001-09-09 UTC (13 digits)
 
     private SftpInterfacePathSupport() {
@@ -42,6 +51,15 @@ final class SftpInterfacePathSupport {
             trimmed = trimmed.substring(0, trimmed.length() - 1);
         }
         return trimmed;
+    }
+
+    /**
+     * Folder of one stage for one customer and message type: {@code <root>/<stage>/<customer>/<messageType>},
+     * for example {@code /incoming/nouryon/inbound}. Each stage has its own top-level folder so SFTP
+     * permissions can be set per stage (customers write to incoming/, consumers read processed/).
+     */
+    static String stageDir(String root, String stage, String customer, String messageType) {
+        return joinPath(joinPath(joinPath(root, stage), customer), messageType);
     }
 
     static String joinPath(String parent, String child) {
@@ -70,8 +88,35 @@ final class SftpInterfacePathSupport {
         return filename + "." + timestamp.toEpochMilli() + "." + shortToken() + CONVERTED_TEMP_SUFFIX;
     }
 
-    static String buildCollisionFreeName(String filename, long epochMillis, String token) {
-        String suffix = "_" + epochMillis + "_" + token;
+    /**
+     * {@code "order_1.xml"} at 15:51:03 becomes {@code "order_1_2026-12-10_15-51-03.xml"}: Belgian time,
+     * because people read these names, and no {@code ':'} so the file can also be downloaded to Windows.
+     */
+    static String withLocalTime(String filename, Instant at) {
+        return withSuffix(filename, "_" + LOCAL_TIME.format(at));
+    }
+
+    /**
+     * Name in processed/ that only depends on the upload: {@code "interface.xml"} uploaded at 16:07:03
+     * becomes {@code "interface_2026-12-10_16-07-03_3f9a2c.xml"}, with the first 6 hex characters of the
+     * SHA-256 of the content. Processing the same upload again gives the same name, so it can be recognised
+     * as already delivered; another upload with the same name gets another time or hash.
+     */
+    static String deliveryName(String filename, Instant uploadedAt, byte[] content) {
+        return withSuffix(filename, "_" + LOCAL_TIME.format(uploadedAt) + "_" + shortHash(content));
+    }
+
+    static String shortHash(byte[] content) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(content);
+            return HexFormat.of().formatHex(digest, 0, 3);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is not available", ex);
+        }
+    }
+
+    /** {@code "order_1.xml"} with {@code "_2"} becomes {@code "order_1_2.xml"}; the extension stays last. */
+    static String withSuffix(String filename, String suffix) {
         int dotIndex = filename.lastIndexOf('.');
         return dotIndex > 0
                 ? filename.substring(0, dotIndex) + suffix + filename.substring(dotIndex)
@@ -138,15 +183,29 @@ final class SftpInterfacePathSupport {
                 + "reason=" + safeReason + "\n";
     }
 
+    /**
+     * Any safe regular file in {@code incoming/} (regardless of extension) is eligible once older
+     * than {@code cutoff}, except temporary/staging files ({@code .tmp}, {@code .part},
+     * {@code .processing}, {@code .converted.tmp}). Actual XML validation happens on magic bytes
+     * and file headers when the payload is read.
+     */
     static boolean isEligibleXmlFile(SftpClient.DirEntry entry, Instant cutoff) {
         if (!isRegularFile(entry)) {
             return false;
         }
         String filename = entry.getFilename();
-        if (!isSafeSegment(filename) || !filename.toLowerCase(Locale.ROOT).endsWith(XML_EXTENSION)) {
+        if (!isSafeSegment(filename) || isStagingOrTempFilename(filename)) {
             return false;
         }
         return extractModifyTime(entry).map(modified -> !modified.isAfter(cutoff)).orElse(false);
+    }
+
+    private static boolean isStagingOrTempFilename(String filename) {
+        String lower = filename.toLowerCase(Locale.ROOT);
+        return lower.endsWith(TEMP_UPLOAD_SUFFIX)
+                || lower.endsWith(PARTIAL_UPLOAD_SUFFIX)
+                || lower.endsWith(PROCESSING_SUFFIX)
+                || lower.endsWith(CONVERTED_TEMP_SUFFIX);
     }
 
     static boolean isStaleProcessingFile(SftpClient.DirEntry entry, Instant staleCutoff) {

@@ -32,6 +32,7 @@ import be.pxl.services.runtime.config.SharedSftpConfig;
 import be.pxl.services.runtime.config.SharedSftpProperties;
 import be.pxl.services.runtime.domain.ActiveMappingPackage;
 import be.pxl.services.runtime.domain.ActivePackageInfo;
+import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
 import be.pxl.services.runtime.exception.SharedStorageException;
 
@@ -181,6 +182,9 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
                 if (cause instanceof MappingPackageNotFoundException notFound) {
                     throw notFound;
                 }
+                if (cause instanceof InvalidMappingPackageException invalidPackage) {
+                    throw invalidPackage;
+                }
                 if (cause instanceof SharedStorageException storageError) {
                     throw storageError;
                 }
@@ -249,7 +253,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
             Optional<byte[]> directBytes = readFileIfExists(session, directPath, MAX_PACKAGE_BYTES);
             if (directBytes.isPresent()) {
                 return toActivePackage(customerFolder, type, version, null,
-                        parseMappingPackage(directPath, directBytes.get()));
+                        parseMappingPackage(directBytes.get()));
             }
             String packagePath = findPackageFile(session, versionPath, type);
             if (packagePath != null) {
@@ -279,7 +283,7 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
         if (content.isEmpty()) {
             return null;
         }
-        return toActivePackage(customerFolder, type, version, activeInfo, parseMappingPackage(directPath, content.get()));
+        return toActivePackage(customerFolder, type, version, activeInfo, parseMappingPackage(content.get()));
     }
 
     private ActiveMappingPackage toActivePackage(String customer, String type, String version,
@@ -349,18 +353,18 @@ public class SftpMappingPackageStorage implements MappingPackageStorage {
 
     private JsonNode readMappingPackage(Session<SftpClient.DirEntry> session, String packagePath) throws IOException {
         byte[] content = readFile(session, packagePath, MAX_PACKAGE_BYTES);
-        return parseMappingPackage(packagePath, content);
+        return parseMappingPackage(content);
     }
 
-    private JsonNode parseMappingPackage(String packagePath, byte[] content) {
+    private JsonNode parseMappingPackage(byte[] content) {
         JsonNode node;
         try {
             node = objectMapper.readTree(content);
         } catch (Exception ex) {
-            throw new SharedStorageException(packagePath + " is not valid JSON", ex);
+            throw new InvalidMappingPackageException("MPackage.json is not valid JSON", ex);
         }
         if (node == null || !node.isObject()) {
-            throw new SharedStorageException(packagePath + " is not a JSON object");
+            throw new InvalidMappingPackageException("MPackage.json is not a JSON object");
         }
         return node;
     }

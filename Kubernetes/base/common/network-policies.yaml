@@ -17,7 +17,7 @@ spec:
     - Ingress
 ---
 # 2. FRONTEND (NGINX on Internal Port 8080):
-#    - Ingress: Reachable ONLY from the NGINX Ingress Controller (`ingress-nginx` namespace)
+#    - Ingress: Reachable ONLY from Envoy Gateway (`envoy-gateway-system` namespace)
 #      after edge HTTP (80) -> HTTPS (443) redirect & TLS termination.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -34,7 +34,11 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: ingress-nginx
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
       ports:
         - protocol: TCP
           port: 8080
@@ -226,6 +230,15 @@ spec:
           port: 2022
         - protocol: TCP
           port: 8080
+    # Allow talking to Keycloak in the Auth zone (OIDC discovery & JWKS)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+              essers.io/zone: auth
+      ports:
+        - protocol: TCP
+          port: 8080
     # Allow outbound HTTPS to external APIs (Google Gemini AI API for mapping-proposal)
     - ports:
         - protocol: TCP
@@ -297,4 +310,152 @@ spec:
         - protocol: TCP
           port: 8080
         - protocol: TCP
+          port: 9000
+        - protocol: TCP
           port: 10000
+---
+# 10. KEYCLOAK INGRESS (Auth Zone):
+#     - Reachable from Envoy Gateway (external HTTPS /auth browser login & logout)
+#     - Reachable internally from Preparation backends (OIDC discovery & JWKS)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-keycloak
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+      essers.io/zone: auth
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - podSelector:
+            matchLabels:
+              essers.io/zone: preparation
+              app.kubernetes.io/tier: backend
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak-github-idp-sync
+              essers.io/zone: auth
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# 11. KEYCLOAK POSTGRESQL INGRESS (Auth Zone):
+#     - Strictly isolated: reachable EXCLUSIVELY from Keycloak pods on port 5432.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-to-postgres
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak-postgres
+      essers.io/zone: auth
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+              essers.io/zone: auth
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# 12. KEYCLOAK EGRESS RESTRICTION (Zero-Trust):
+#     - Keycloak can talk ONLY to CoreDNS (53), keycloak-postgres (5432),
+#       and outbound HTTPS (443) for GitHub OAuth token exchange & user profile lookup.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restrict-keycloak-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+      essers.io/zone: auth
+  policyTypes:
+    - Egress
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak-postgres
+              essers.io/zone: auth
+      ports:
+        - protocol: TCP
+          port: 5432
+    - ports:
+        - protocol: TCP
+          port: 443
+---
+# 12b. KEYCLOAK GITHUB IDP SYNC JOB EGRESS:
+#      - Sync job can talk ONLY to CoreDNS (53) and keycloak (8080).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restrict-keycloak-github-idp-sync-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak-github-idp-sync
+      essers.io/zone: auth
+  policyTypes:
+    - Egress
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+              essers.io/zone: auth
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# 13. KEYCLOAK POSTGRESQL EGRESS RESTRICTION (Zero-Trust):
+#     - PostgreSQL has no outbound network access except CoreDNS (53).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restrict-keycloak-postgres-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak-postgres
+      essers.io/zone: auth
+  policyTypes:
+    - Egress
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

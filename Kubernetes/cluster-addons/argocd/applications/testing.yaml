@@ -1,0 +1,35 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: essers-mapping-testing
+  namespace: argocd
+spec:
+  project: essers-mapping
+  source:
+    repoURL: https://github.com/Bytser-com/Essers_Mapping.git
+    targetRevision: Testing
+    path: Kubernetes/overlays/testing
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: essers-mapping-testing
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+      - ServerSideApply=true
+  # Keep image digests rolled out by service-cd.yml and replica counts scaled by HPA/KEDA.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas
+        - /metadata/annotations/essers.io~1image-managed-by
+        - /metadata/annotations/essers.io~1source-sha
+        - /metadata/annotations/essers.io~1image-source-sha
+        - /spec/template/metadata/annotations/essers.io~1gemini-deploy-run
+        - /spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt
+      jqPathExpressions:
+        - .spec.template.spec.containers[].image

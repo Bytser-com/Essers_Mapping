@@ -5,10 +5,6 @@ import org.apache.sshd.sftp.client.SftpClient;
 
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeParseException;
 import java.util.List;
 
 /**
@@ -28,7 +24,7 @@ record PackageFolder(String typeName, List<SftpClient.DirEntry> entries, Mapping
         if (metadata == null) {
             return METADATA_FILENAME + " is missing, not valid JSON or has no \"meta\" block";
         }
-        if (parseCreationTime(metadata.dateCreated()) == null) {
+        if (IsoTimes.parse(metadata.dateCreated()) == null) {
             return "creation time is missing or not an ISO 8601 timestamp";
         }
         return null;
@@ -59,23 +55,6 @@ record PackageFolder(String typeName, List<SftpClient.DirEntry> entries, Mapping
     String packageType() {
         boolean hasType = metadata != null && metadata.packageType() != null && !metadata.packageType().isBlank();
         return (hasType ? metadata.packageType().trim() : typeName).toLowerCase();
-    }
-
-    /** ISO 8601 time, e.g. 2026-10-22T14:05:00+02:00; a time without timezone is taken as UTC. */
-    static Instant parseCreationTime(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        String text = value.trim();
-        try {
-            return OffsetDateTime.parse(text).toInstant();
-        } catch (DateTimeParseException withoutZone) {
-            try {
-                return LocalDateTime.parse(text).toInstant(ZoneOffset.UTC);
-            } catch (DateTimeParseException notIso) {
-                return null;
-            }
-        }
     }
 
     private String latestFileTime() {

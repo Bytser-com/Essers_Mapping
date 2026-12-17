@@ -1,0 +1,23 @@
+# ==============================================================================
+# CLIENT TRAFFIC POLICY (SHARED)
+# Preserves client IP headers (`X-Forwarded-For`), enforces TLS >= 1.2, and
+# avoids premature downstream idle disconnects on uploads/long requests.
+# ==============================================================================
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: essers-client-traffic-policy
+  namespace: envoy-gateway-system
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: essers-gateway
+  clientIPDetection:
+    xForwardedFor:
+      numTrustedHops: 1
+  tls:
+    minVersion: "1.2"
+  timeout:
+    http:
+      requestReceivedTimeout: 300s

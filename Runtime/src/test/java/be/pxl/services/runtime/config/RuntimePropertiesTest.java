@@ -45,7 +45,7 @@ class RuntimePropertiesTest {
         RuntimeSftpProperties props = new RuntimeSftpProperties(
                 "sftp-runtime", 22, "runtimeuser", "super-secret-value",
                 "classpath:key.pem", "key-passphrase-value", "classpath:known_hosts",
-                "/Clients", false, 5_000L, 4_000, 10_000L
+                "/", false, 5_000L, 4_000, 10_000L
         );
 
         String rendered = props.toString();
@@ -104,7 +104,7 @@ class RuntimePropertiesTest {
         RuntimeSftpProperties sftpProps = new RuntimeSftpProperties(
                 "sftp-runtime", 22, "runtimeuser", "dummy-pw",
                 "classpath:application.properties", "", "classpath:application.properties",
-                "/Clients", false, 5_000L, 8_000, 1_048_576L
+                "/", false, 5_000L, 8_000, 1_048_576L
         );
         RuntimePollerProperties pollerProps = new RuntimePollerProperties(
                 true, 5_000L, 1_500L, 3_000L, 6, 300_000L, 60_000L, 20, "pod-a"

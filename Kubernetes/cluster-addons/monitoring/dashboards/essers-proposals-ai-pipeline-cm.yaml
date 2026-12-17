@@ -23,7 +23,7 @@ data:
           }
         ]
       },
-      "description": "End-to-end operational overview of Essers Mapping proposals, Gemini AI generation & review outcomes, SFTP storage health, Ingress traffic, and live AI pipeline logs.",
+      "description": "End-to-end operational overview of Essers Mapping proposals, Gemini AI generation & review outcomes, SFTP storage health, Envoy Gateway traffic, and live AI pipeline logs.",
       "editable": true,
       "fiscalYearStartMonth": 0,
       "graphTooltip": 1,
@@ -383,13 +383,13 @@ data:
           "collapsed": false,
           "gridPos": { "h": 1, "w": 24, "x": 0, "y": 20 },
           "id": 102,
-          "title": "EDGE INGRESS TRAFFIC & PROPOSAL SERVICE RESOURCES",
+          "title": "EDGE GATEWAY TRAFFIC & PROPOSAL SERVICE RESOURCES",
           "type": "row"
         },
         {
           "gridPos": { "h": 7, "w": 8, "x": 0, "y": 21 },
           "id": 21,
-          "title": "Ingress HTTP Requests by Status Code",
+          "title": "Envoy Gateway HTTP Requests by Status Class",
           "type": "timeseries",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "fieldConfig": {
@@ -400,8 +400,8 @@ data:
           },
           "targets": [
             {
-              "expr": "sum by (status) (rate(nginx_ingress_controller_requests[5m]))",
-              "legendFormat": "HTTP {{status}}",
+              "expr": "sum by (envoy_response_code_class) (rate(envoy_http_downstream_rq_xx{envoy_http_conn_manager_prefix!~\"admin|stats\"}[5m]))",
+              "legendFormat": "HTTP {{envoy_response_code_class}}xx",
               "refId": "A"
             }
           ]
@@ -409,23 +409,23 @@ data:
         {
           "gridPos": { "h": 7, "w": 8, "x": 8, "y": 21 },
           "id": 22,
-          "title": "Ingress Latency (p95 & p99)",
+          "title": "Envoy Gateway Latency (p95 & p99)",
           "type": "timeseries",
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "fieldConfig": {
             "defaults": {
               "custom": { "drawStyle": "line" },
-              "unit": "s"
+              "unit": "ms"
             }
           },
           "targets": [
             {
-              "expr": "histogram_quantile(0.95, sum(rate(nginx_ingress_controller_request_duration_seconds_bucket[5m])) by (le))",
+              "expr": "histogram_quantile(0.95, sum(rate(envoy_http_downstream_rq_time_bucket{envoy_http_conn_manager_prefix!~\"admin|stats\"}[5m])) by (le))",
               "legendFormat": "p95 Latency",
               "refId": "A"
             },
             {
-              "expr": "histogram_quantile(0.99, sum(rate(nginx_ingress_controller_request_duration_seconds_bucket[5m])) by (le))",
+              "expr": "histogram_quantile(0.99, sum(rate(envoy_http_downstream_rq_time_bucket{envoy_http_conn_manager_prefix!~\"admin|stats\"}[5m])) by (le))",
               "legendFormat": "p99 Latency",
               "refId": "B"
             }

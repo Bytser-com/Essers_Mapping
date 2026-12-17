@@ -80,7 +80,7 @@ describe('InterfaceUpload', () => {
     await userEvent.click(uploadButton)
 
     // Assert
-    expect(screen.getByRole('alert')).toHaveTextContent('dit is geen XML-bestand')
+    expect(await screen.findByRole('alert')).toHaveTextContent('dit is geen XML-bestand')
     expect(upload).not.toHaveBeenCalled()
   })
 
@@ -96,7 +96,32 @@ describe('InterfaceUpload', () => {
     await userEvent.click(uploadButton)
 
     // Assert
-    expect(upload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1))
+  })
+
+  it('accepts a valid XML file without a .xml extension based on its header', async () => {
+    const upload = vi.fn().mockResolvedValue(true)
+    const { customer, fileInput, uploadButton } = renderUpload(upload)
+    await userEvent.type(customer, 'Brunos')
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'Inbound')
+    chooseFiles(fileInput, [new File(['<?xml version="1.0"?><Order/>'], 'order_payload.dat')])
+
+    await userEvent.click(uploadButton)
+
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1))
+  })
+
+  it('refuses a spoofed .xml file whose bytes are not XML', async () => {
+    const upload = vi.fn()
+    const { customer, fileInput, uploadButton } = renderUpload(upload)
+    await userEvent.type(customer, 'Brunos')
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'Inbound')
+    chooseFiles(fileInput, [new File(['%PDF-1.4 fake pdf'], 'spoofed.xml', { type: 'text/xml' })])
+
+    await userEvent.click(uploadButton)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('dit is geen XML-bestand')
+    expect(upload).not.toHaveBeenCalled()
   })
 
   it('sends the trimmed customer name and all files, then shows the success message', async () => {

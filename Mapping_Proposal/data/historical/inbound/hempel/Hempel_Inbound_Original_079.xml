@@ -1,0 +1,92 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000079</AccountNumber>
+    <JournalID>051691</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Yara Muller | Muller Industries</AccountName>
+    <OrderAccount>ORD000079</OrderAccount>
+    <InvoiceAccount>INV000079</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Yara Muller</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Kanaalweg 271, Afdeling 1</AccountStreet>
+    <AccountZip>75126</AccountZip>
+    <AccountCity>Verona</AccountCity>
+    <AccountCountry>IT</AccountCountry>
+    <DeliveryDate>2027-02-09T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2027-02-09T10:23:00</PublishedByAX>
+    <JournalDescription>Inbound 051691 - 2 lines</JournalDescription>
+    <PurchaserName>Yara Muller</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>FV755196</ItemID>
+    <TransDate>2027-02-09T00:00:00</TransDate>
+    <Qty>451.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>782800</InventTransRefId>
+    <InventTransId>50562100</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-02-17T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#22511783270CDFD3</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>53930832</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0790013447</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Compact Schakelaar Kit</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-10-17T00:00:00</ProdDate>
+    <BatchExpiryDate>2029-02-01T00:00:00</BatchExpiryDate>
+  </Line>
+  <Line>
+    <ItemID>TX796924</ItemID>
+    <TransDate>2027-02-09T00:00:00</TransDate>
+    <Qty>83.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>470034</InventTransRefId>
+    <InventTransId>58839326</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>2.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-02-17T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#145C181E353C9E8E</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>86185542</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0790027088</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Eco Adapter X2</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-11-01T00:00:00</ProdDate>
+    <BatchExpiryDate>2030-02-02T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>

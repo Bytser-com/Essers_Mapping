@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -97,9 +97,80 @@ describe('ProposalPage integration', () => {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ description: 'Eerste versie voor brunos' }),
+        body: JSON.stringify({ description: 'Eerste versie voor brunos', override: false }),
       }
     )
+  })
+
+  describe('override an AI rejection (IT2627T06-318)', () => {
+    const RETURNED = {
+      ...PROPOSAL,
+      status: 'Teruggestuurd',
+      statusCode: 'RETURNED',
+      aiReview: { decision: 'REJECTED', summary: 'Tegenstrijdige mappings gevonden', findings: ['INCOTERMS1 twee keer gemapt'] },
+    }
+
+    beforeEach(() => {
+      useProposalStore.setState({ approvalMessage: null, actionError: null })
+    })
+
+    function mockBackend(approveResponse) {
+      const fetchMock = vi.fn().mockImplementation((url, options) => {
+        if (options?.method === 'POST') {
+          return Promise.resolve(approveResponse)
+        }
+        return Promise.resolve({ ok: true, status: 200, json: async () => RETURNED })
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      return fetchMock
+    }
+
+    async function override() {
+      renderPage()
+      expect(await screen.findByText('brunos · v1 · inbound')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Meer opties voor goedkeuren' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Overschrijven' }))
+      await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Overschrijven' }))
+    }
+
+    it('POSTs { description, override: true } to /api/converter/approve', async () => {
+      // Arrange
+      const fetchMock = mockBackend({ ok: true, status: 200, json: async () => ({ status: 'ACCEPTED', overridden: true }) })
+
+      // Act
+      await override()
+
+      // Assert
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          expect.stringContaining('/api/converter/approve?company=brunos&version=v1&proposalType=inbound'),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ description: 'Eerste versie voor brunos', override: true }),
+          }
+        )
+      )
+      expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
+      expect(await screen.findByTestId('approval-success-banner')).toHaveTextContent('Voorstel goedgekeurd na overschrijving.')
+    })
+
+    it.each([
+      [409, 'Alleen een voorstel dat door de AI-controle is afgekeurd, kan overschreven worden'],
+      [502, "De AI-controle is geslaagd, maar de omzetting naar een mapping package is mislukt. Het voorstel staat terug op 'In review'."],
+    ])('shows the error message of a %i', async (status, detail) => {
+      // Arrange
+      mockBackend({ ok: false, status, json: async () => ({ detail }) })
+
+      // Act
+      await override()
+
+      // Assert
+      const banner = await screen.findByTestId('approval-error-banner')
+      expect(banner).toHaveAttribute('role', 'alert')
+      expect(banner).toHaveTextContent('Overschrijven mislukt.')
+      expect(banner).toHaveTextContent(detail)
+    })
   })
 
   it('deletes proposal and navigates home when confirming delete with matching company name', async () => {
@@ -125,7 +196,7 @@ describe('ProposalPage integration', () => {
 
     // Click delete button to open modal
     await userEvent.click(screen.getByRole('button', { name: 'Verwijderen' }))
-    expect(screen.getByText(/Are you sure you want to delete this/i)).toBeInTheDocument()
+    expect(screen.getByText(/Ben je zeker dat je dit wilt verwijderen/i)).toBeInTheDocument()
 
     // Type company name in input
     const input = screen.getByPlaceholderText('brunos')

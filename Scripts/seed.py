@@ -36,7 +36,7 @@ PROPOSAL_EXAMPLES = [
     ('voorbeeldbedrijf-a', 'Voorbeeldbedrijf A', 1, '2026-10-22T14:05:00+02:00', 'AI_GENERATING', 'RUNNING', 'inbound'),
     ('voorbeeldbedrijf-b', 'Voorbeeldbedrijf B', 2, '2026-10-21T10:30:00+02:00', 'READY_FOR_REVIEW', None, 'outbound'),
     ('voorbeeldbedrijf-c', 'Voorbeeldbedrijf C', 1, '2026-10-20T16:45:00+02:00', 'AI_CHECKING_REVIEW', 'RUNNING', 'inboud-accept'),
-    ('voorbeeldbedrijf-d', 'Voorbeeldbedrijf D', 3, '2026-10-19T09:15:00+02:00', 'RETURNED', 'FAILED', 'inbound'),
+    ('voorbeeldbedrijf-d', 'Voorbeeldbedrijf D', 3, '2026-10-19T09:15:00+02:00', 'RETURNED', None, 'inbound'),
     ('voorbeeldbedrijf-e', 'Voorbeeldbedrijf E', 1, '2026-10-18T11:00:00+02:00', 'READY_FOR_REVIEW', None, 'outbound'),
     ('voorbeeldbedrijf-f', 'Voorbeeldbedrijf F', 2, '2026-10-17T13:20:00+02:00', 'IN_REVIEW', None, 'inbound'),
     ('voorbeeldbedrijf-g', 'Voorbeeldbedrijf G (Foutief)', 1, '2026-10-16T15:00:00+02:00', 'IN_REVIEW', None, 'inbound'),
@@ -104,11 +104,31 @@ def _build_proposal_metadata(
         metadata['ai_review'] = {
             'decision': 'REJECTED',
             'summary': 'Het voorstel bevat tegenstrijdige mappings en ongeldige regels voor meerdere doelvelden.',
+            # Same shape as the Mapping Converter stores it: sentences in findings (older frontends),
+            # field, problem and solution per finding in issues
             'findings': [
-                "Doelveld '/Order/DeliveryDate' heeft tegenstrijdige bronpaden: '/Shipment/EstDate' en '/Shipment/ActualDate' zonder conditie.",
-                "Doelveld '/Order/Lines/Quantity' heeft regel DIRECT geselecteerd maar het bronpad ontbreekt op rij 4.",
-                "Doelveld '/Order/TotalAmount' heeft regel FIXED geselecteerd maar geen vaste waarde ingevuld op rij 7.",
+                "/Order/DeliveryDate: Rij 2 en 3 mappen '/Shipment/EstDate' en '/Shipment/ActualDate' zonder conditie op hetzelfde doelveld. Oplossing: Verwijder een van beide rijen of voeg een conditie toe die bepaalt welk bronpad geldt.",
+                '/Order/Lines/Quantity: Rij 4 heeft regel DIRECT, maar het bronpad ontbreekt. Oplossing: Vul in rij 4 het bronpad in, of zet de regel op NOT_MAPPED als het veld niet gemapt wordt.',
+                '/Order/TotalAmount: Rij 7 heeft regel FIXED, maar er is geen vaste waarde ingevuld. Oplossing: Vul in rij 7 de vaste waarde in, of kies een andere regel.',
             ],
+            'issues': [
+                {
+                    'field': '/Order/DeliveryDate',
+                    'problem': "Rij 2 en 3 mappen '/Shipment/EstDate' en '/Shipment/ActualDate' zonder conditie op hetzelfde doelveld.",
+                    'solution': 'Verwijder een van beide rijen of voeg een conditie toe die bepaalt welk bronpad geldt.',
+                },
+                {
+                    'field': '/Order/Lines/Quantity',
+                    'problem': 'Rij 4 heeft regel DIRECT, maar het bronpad ontbreekt.',
+                    'solution': 'Vul in rij 4 het bronpad in, of zet de regel op NOT_MAPPED als het veld niet gemapt wordt.',
+                },
+                {
+                    'field': '/Order/TotalAmount',
+                    'problem': 'Rij 7 heeft regel FIXED, maar er is geen vaste waarde ingevuld.',
+                    'solution': 'Vul in rij 7 de vaste waarde in, of kies een andere regel.',
+                },
+            ],
+            'finding_count': 3,
             'checked_mappings': 7,
         }
 

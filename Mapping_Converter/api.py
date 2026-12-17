@@ -6,8 +6,6 @@ on the shared SFTP server, as well as AI review of Excel mapping proposals.
 The endpoints live in routers/ (one file per resource):
 
     routers/approve.py   POST /approve              approve a reviewed proposal (story 185)
-    routers/convert.py   POST /convert              Excel proposal -> JSON mapping package (story 54)
-                         POST /convert-and-upload   ... and store it as MPackage.json
     routers/review.py    POST /review-excel         AI review of Excel proposal via SFTP
 
 Run locally from the Mapping_Converter folder:
@@ -22,11 +20,10 @@ from __future__ import annotations
 import logging
 import string
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
 
-from routers import approve, convert, metrics, review
+from routers import approve, metrics, review
 from scripts.config import cors_origins, is_swagger_enabled
 
 # Re-exported for backward compatibility and test patching:
@@ -79,15 +76,8 @@ def create_app() -> FastAPI:
         )
 
     application.include_router(approve.router)
-    application.include_router(convert.router)
     application.include_router(review.router)
     application.include_router(metrics.router)
-
-    if swagger_on:
-        @application.get("/swagger", include_in_schema=False)
-        def swagger_redirect(request: Request):
-            root_path = request.scope.get("root_path", "").rstrip("/")
-            return RedirectResponse(url=f"{root_path}/docs")
 
     @application.get("/health")
     def health() -> dict:

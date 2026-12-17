@@ -417,9 +417,14 @@ class SftpProposalStorageServiceTest {
         SftpClient.DirEntry excel = createEntry("test.xls", false);
         when(template.list("/Proposals/VanRoey/V3")).thenReturn(new SftpClient.DirEntry[]{excel});
 
+        byte[] xlsBytes = new byte[]{
+                (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0,
+                (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1,
+                0x00, 0x00
+        };
         doAnswer(invocation -> {
             InputStreamCallback callback = invocation.getArgument(1);
-            try (InputStream in = new ByteArrayInputStream("XLS_CONTENT".getBytes(StandardCharsets.UTF_8))) {
+            try (InputStream in = new ByteArrayInputStream(xlsBytes)) {
                 callback.doWithInputStream(in);
             }
             return true;
@@ -473,6 +478,13 @@ class SftpProposalStorageServiceTest {
 
         SftpClient.DirEntry txtFile = createEntry("notes.txt", false);
         when(template.list("/Proposals/VanRoey/v1")).thenReturn(new SftpClient.DirEntry[]{txtFile});
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream("plain text notes".getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq("/Proposals/VanRoey/v1/notes.txt"), any(InputStreamCallback.class));
 
         assertThrows(EntityNotFoundException.class, () -> service.getProposalFile("VanRoey", "v1"));
     }
@@ -839,6 +851,13 @@ class SftpProposalStorageServiceTest {
 
         SftpClient.DirEntry textEntry = createEntry("notes.txt", false);
         when(template.list("/Proposals/VanRoey/v1")).thenReturn(new SftpClient.DirEntry[]{textEntry});
+        doAnswer(invocation -> {
+            InputStreamCallback callback = invocation.getArgument(1);
+            try (InputStream in = new ByteArrayInputStream("plain text notes".getBytes(StandardCharsets.UTF_8))) {
+                callback.doWithInputStream(in);
+            }
+            return true;
+        }).when(template).get(eq("/Proposals/VanRoey/v1/notes.txt"), any(InputStreamCallback.class));
 
         assertThrows(EntityNotFoundException.class,
                 () -> service.getProposalFileData("VanRoey", "v1"));
@@ -960,7 +979,7 @@ class SftpProposalStorageServiceTest {
             return true;
         }).when(template).get(eq("/Proposals/vanroey/v3/proposal.json"), any(InputStreamCallback.class));
 
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);
@@ -1039,7 +1058,7 @@ class SftpProposalStorageServiceTest {
             return true;
         }).when(template).get(eq("/Proposals/vanroey/v3/proposal.json"), any(InputStreamCallback.class));
 
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);
@@ -1104,7 +1123,7 @@ class SftpProposalStorageServiceTest {
         SftpClient.DirEntry dotDir = createEntry(".", true);
         when(template.list("/Proposals/vanroey/v2")).thenReturn(new SftpClient.DirEntry[]{excelFile, metaFile, dotDir});
 
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);
@@ -1271,9 +1290,18 @@ class SftpProposalStorageServiceTest {
             return true;
         }).when(template).get(eq(inboundPath + "/proposal.json"), any(InputStreamCallback.class));
 
+        byte[] validXlsx;
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+            wb.createSheet("Mapping");
+            wb.write(baos);
+            validXlsx = baos.toByteArray();
+        } catch (java.io.IOException e) {
+            throw new RuntimeException(e);
+        }
         doAnswer(invocation -> {
             InputStreamCallback callback = invocation.getArgument(1);
-            try (InputStream in = new ByteArrayInputStream("EXCEL_BYTES".getBytes(StandardCharsets.UTF_8))) {
+            try (InputStream in = new ByteArrayInputStream(validXlsx)) {
                 callback.doWithInputStream(in);
             }
             return true;
@@ -1400,7 +1428,7 @@ class SftpProposalStorageServiceTest {
             return true;
         }).when(template).get(eq(inboundPath + "/proposal.json"), any(InputStreamCallback.class));
 
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);
@@ -1454,12 +1482,11 @@ class SftpProposalStorageServiceTest {
         SftpClient.DirEntry metaFile = createEntry("proposal.json", false);
         when(template.list(inboundPath)).thenReturn(new SftpClient.DirEntry[]{excelFile, metaFile});
 
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         // Remaining in v2 is empty after inbound removal
-        when(template.list("/Proposals/vanroey/v2")).thenReturn(new SftpClient.DirEntry[0]);
+        when(session.list("/Proposals/vanroey/v2")).thenReturn(new SftpClient.DirEntry[0]);
         // Remaining in company is empty after v2 removal
-        when(template.list("/Proposals/vanroey")).thenReturn(new SftpClient.DirEntry[0]);
-
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        when(session.list("/Proposals/vanroey")).thenReturn(new SftpClient.DirEntry[0]);
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);
@@ -1683,7 +1710,7 @@ class SftpProposalStorageServiceTest {
             return true;
         }).when(template).get(eq(inboundPath + "/proposal.json"), any(InputStreamCallback.class));
 
-        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock(Session.class);
+        Session<SftpClient.DirEntry> session = org.mockito.Mockito.mock();
         doAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> action = invocation.getArgument(0);
             return action.doInSession(session);

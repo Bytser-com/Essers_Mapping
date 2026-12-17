@@ -74,8 +74,7 @@ class MappingPackageInterfaceProcessorTest {
 
     private static ClaimedInterface sampleClaimed() {
         return new ClaimedInterface(
-                "nouryon", "outbound", "order1.xml", "/Clients/nouryon/outbound",
-                "/Clients/nouryon/outbound/processing/order1.xml.pod1.processing"
+                "nouryon", "outbound", "order1.xml", "/processing/nouryon/outbound/order1.xml.pod1.processing"
         );
     }
 }

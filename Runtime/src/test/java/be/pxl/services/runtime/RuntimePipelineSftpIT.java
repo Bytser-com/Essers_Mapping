@@ -26,10 +26,14 @@ import org.apache.sshd.server.SshServer;
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.server.SftpSubsystemFactory;
+import app.getxray.xray.junit.customjunitxml.annotations.XrayTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.integration.file.remote.SessionCallback;
 import org.springframework.integration.file.remote.session.CachingSessionFactory;
@@ -56,6 +60,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * when a customer has no active mapping package.
  */
 class RuntimePipelineSftpIT {
+
+    private static final int HIGH_VOLUME_REPETITIONS = 3;
 
     private static final String RUNTIME_USER = "runtime-it-user";
     private static final String SHARED_USER = "shared-it-user";
@@ -110,7 +116,7 @@ class RuntimePipelineSftpIT {
                 new SftpRemoteFileTemplate(runtimeFactory),
                 new be.pxl.services.runtime.config.RuntimeSftpProperties(
                         "127.0.0.1", runtimeSshServer.getPort(), RUNTIME_USER, runtimePass,
-                        null, null, null, "/Clients", true, 5_000L, 5_000, 1_048_576L),
+                        null, null, null, "/", true, 5_000L, 5_000, 1_048_576L),
                 clock
         );
         SftpMappingPackageStorage packageStorage = new SftpMappingPackageStorage(
@@ -203,7 +209,7 @@ class RuntimePipelineSftpIT {
                 """);
 
         // Seed sftp-runtime with 5 XMLs for nouryon/inbound + 1 XML for an unknown customer
-        Path nouryonIncoming = Files.createDirectories(runtimeHome.resolve("Clients/nouryon/inbound/incoming"));
+        Path nouryonIncoming = Files.createDirectories(runtimeHome.resolve("incoming/nouryon/inbound"));
         Instant oldTime = Instant.now().minus(Duration.ofSeconds(30));
         for (int i = 1; i <= 5; i++) {
             Path xml = nouryonIncoming.resolve("order_" + i + ".xml");
@@ -211,7 +217,7 @@ class RuntimePipelineSftpIT {
             Files.setLastModifiedTime(xml, FileTime.from(oldTime));
         }
 
-        Path unknownIncoming = Files.createDirectories(runtimeHome.resolve("Clients/unknown-client/inbound/incoming"));
+        Path unknownIncoming = Files.createDirectories(runtimeHome.resolve("incoming/unknown-client/inbound"));
         Path orphanXml = unknownIncoming.resolve("orphan.xml");
         Files.writeString(orphanXml, "<order id=\"99\"/>");
         Files.setLastModifiedTime(orphanXml, FileTime.from(oldTime));
@@ -230,20 +236,44 @@ class RuntimePipelineSftpIT {
         assertEquals(2, sharedSftpExecutions.get(),
                 "Expected 1 cached sftp-shared lookup for the 5 nouryon XMLs + 1 for unknown-client");
 
-        Path nouryonProcessed = runtimeHome.resolve("Clients/nouryon/inbound/processed");
+        Path nouryonProcessed = runtimeHome.resolve("processed/nouryon/inbound");
         try (var processedFiles = Files.list(nouryonProcessed)) {
             assertEquals(5L, processedFiles.count());
         }
 
-        Path unknownError = runtimeHome.resolve("Clients/unknown-client/inbound/error");
-        assertTrue(Files.exists(unknownError.resolve("orphan.xml")));
-        String errorNote = Files.readString(unknownError.resolve("orphan.xml.error.txt"), StandardCharsets.UTF_8);
+        Path unknownError = runtimeHome.resolve("error/unknown-client/inbound");
+        assertTrue(Files.exists(TimestampedFiles.failedFile(unknownError, "orphan.xml")));
+        String errorNote = Files.readString(
+                TimestampedFiles.failedFile(unknownError, "orphan.xml.error.txt"), StandardCharsets.UTF_8);
         assertTrue(errorNote.contains("reason=Geen actief mapping package voor deze klant en dit type"));
     }
 
+    /*
+     * Linux only: on Windows the embedded SFTP server serves a local NTFS folder, where a rename
+     * racing with a list or read of the same file can fail or be reported twice. Production
+     * runs SFTPGo on Linux with atomic POSIX renames; CI (ubuntu) and Docker run this test.
+     */
     @Test
+    @XrayTest(key = "IT2627T06-356")
+    @EnabledOnOs(value = OS.LINUX, disabledReason = "Needs atomic POSIX renames like SFTPGo on Linux; run in CI or Docker")
     @DisplayName("3 pods x 8 workers drain 120 XMLs across 3 customers on real SFTP with zero duplicates, cached packages and date partitioning")
     void multiPodHighVolumeRealSftpBurstProcessesEveryFileExactlyOnce() throws Exception {
+        drainHighVolumeBurstWithThreePods();
+    }
+
+    /**
+     * The same burst a few times in a row: race conditions between the pods only show up now and then,
+     * so a single green run proves little. Every repetition starts with fresh SFTP servers (setUp).
+     */
+    @RepeatedTest(value = HIGH_VOLUME_REPETITIONS, name = "{displayName} ({currentRepetition}/{totalRepetitions})")
+    @XrayTest(key = "IT2627T06-357")
+    @EnabledOnOs(value = OS.LINUX, disabledReason = "Needs atomic POSIX renames like SFTPGo on Linux; run in CI or Docker")
+    @DisplayName("Repeated 120-file burst over 3 pods shows no timing problems")
+    void repeatedHighVolumeBurstHasNoTimingProblems() throws Exception {
+        drainHighVolumeBurstWithThreePods();
+    }
+
+    private void drainHighVolumeBurstWithThreePods() throws Exception {
         List<String> customers = List.of("nouryon", "brunos", "brevalis");
         int filesPerCustomer = 40;
         int totalFiles = customers.size() * filesPerCustomer;
@@ -263,7 +293,7 @@ class RuntimePipelineSftpIT {
                     }
                     """.formatted(customer));
 
-            Path incomingDir = Files.createDirectories(runtimeHome.resolve("Clients/" + customer + "/inbound/incoming"));
+            Path incomingDir = Files.createDirectories(runtimeHome.resolve("incoming/" + customer + "/inbound"));
             for (int i = 1; i <= filesPerCustomer; i++) {
                 Path xml = incomingDir.resolve(String.format("order_%03d.xml", i));
                 Files.writeString(xml, "<order customer=\"" + customer + "\" id=\"" + i + "\"/>");
@@ -309,7 +339,7 @@ class RuntimePipelineSftpIT {
                         new SftpRemoteFileTemplate(podFactory),
                         new be.pxl.services.runtime.config.RuntimeSftpProperties(
                                 "127.0.0.1", runtimeSshServer.getPort(), RUNTIME_USER, "",
-                                null, null, null, "/Clients", true, 5_000L, 5_000, 1_048_576L,
+                                null, null, null, "/", true, 5_000L, 5_000, 1_048_576L,
                                 true, be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode.DATE_PARTITIONED),
                         new RuntimePollerProperties(true, 100L, 25L, 0L, 8, 300_000L, 60_000L, 10, "pod-" + p, 60, 16, 15_000L),
                         clock
@@ -372,12 +402,12 @@ class RuntimePipelineSftpIT {
         assertEquals(customers.size(), sharedSftpExecutions.get(),
                 "Expected exactly 1 cached sftp-shared lookup per customer across all 120 XMLs");
 
-        String today = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(clock.instant());
+        String uploadDate = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(oldTime);
         for (String customer : customers) {
-            Path dateProcessedDir = runtimeHome.resolve("Clients/" + customer + "/inbound/processed/" + today);
+            Path dateProcessedDir = runtimeHome.resolve("processed/" + customer + "/inbound/" + uploadDate);
             try (var files = Files.list(dateProcessedDir)) {
                 assertEquals(filesPerCustomer, files.count(),
-                        "All 40 processed files for " + customer + " must be archived in processed/" + today);
+                        "All 40 processed files for " + customer + " must be archived in processed/" + uploadDate);
             }
         }
     }

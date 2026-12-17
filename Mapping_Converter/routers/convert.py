@@ -1,13 +1,10 @@
-"""Convert endpoint: Excel mapping proposal -> JSON mapping package on SFTP.
+"""Convert an Excel mapping proposal to a JSON mapping package on SFTP.
 
-POST /convert               multipart 'file' + form fields: parses proposal and stores MPackage.json on shared SFTP
-                            (/convert-and-upload and /convert/save are kept as hidden aliases)
+Not exposed as an HTTP endpoint: a package may only be created through POST /approve
+(analyst approval + AI review). The code is kept so it can be reused or registered
+again later; the conversion used by /approve lives in services/packages.py.
 
-The parsing and storing live in services/excel_converter.py and services/packages.py; this
-route checks the upload and translates errors to HTTP:
-
-    400  not an Excel file, empty file, workbook cannot be read, or missing form fields
-    502  the shared SFTP storage is not reachable
+The parsing and storing live in services/excel_converter.py and services/packages.py.
 """
 from __future__ import annotations
 
@@ -16,7 +13,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
-from scripts.errors import StorageError
+from scripts.errors import MappingConversionError, StorageError
+from scripts.file_type import has_excel_magic, is_excel_bytes
 from scripts.models import MappingPackage, SavePackageResponse
 from services.excel_converter import parse_mapping_excel
 from services.metrics import metrics
@@ -45,11 +43,7 @@ UPLOAD_RESPONSES: dict[int | str, dict] = {
 def get_packages_storage() -> Storage:
     return packages_storage()
 
-
-@router.post('/convert', status_code=status.HTTP_201_CREATED, responses=UPLOAD_RESPONSES,
-             summary='Convert an Excel mapping proposal and store the JSON package on the shared storage')
-@router.post('/convert-and-upload', status_code=status.HTTP_201_CREATED, include_in_schema=False)
-@router.post('/convert/save', status_code=status.HTTP_201_CREATED, include_in_schema=False)
+# No @router.post: not reachable from outside (only POST /approve creates packages)
 async def convert_and_upload_proposal(
     file: Annotated[UploadFile, File()],
     storage: Annotated[Storage, Depends(get_packages_storage)],
@@ -97,16 +91,24 @@ def _require(value: str, message: str) -> None:
 
 
 def _parse_upload(filename: str | None, content: bytes) -> MappingPackage:
-    """Check the uploaded file and parse it; raises HTTPException 400 when it cannot be used."""
-    if not (filename or '').lower().endswith(ALLOWED_EXTENSIONS):
-        metrics.record_conversion('invalid')
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail='Invalid file format. Only Excel files (.xlsx, .xls) are accepted.')
+    """Check the uploaded file via magic bytes and parse it; raises HTTPException 400 when unusable."""
     if not content:
         metrics.record_conversion('invalid')
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Uploaded file is empty.')
+    if not has_excel_magic(content):
+        metrics.record_conversion('invalid')
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail='Invalid file format. Only Excel files (.xlsx, .xls) are accepted.')
+    if not is_excel_bytes(content):
+        metrics.record_conversion('invalid')
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail='Failed to parse Excel workbook: invalid or corrupted .xlsx file')
     try:
         return parse_mapping_excel(content)
+    except MappingConversionError as error:
+        metrics.record_conversion('invalid')
+        logger.warning('Invalid mapping rules in uploaded Excel workbook: %s', error)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
     except Exception as error:  # openpyxl raises many different errors for unreadable files
         metrics.record_conversion('invalid')
         logger.exception('Parsing an uploaded Excel workbook failed')

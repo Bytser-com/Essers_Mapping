@@ -34,6 +34,18 @@ describe('proposalStore', () => {
         expect(getProposal).toHaveBeenCalledWith('brunos')
     })
 
+    it('forgets the error of an earlier action when a proposal is opened (bug IT2627T06-339)', async () => {
+        // Arrange: a rejected approval left its message behind
+        useProposalStore.setState({ actionError: 'Het voorstel is afgekeurd door de AI-controle: 4 problemen gevonden.' })
+        getProposal.mockResolvedValue(PROPOSAL)
+
+        // Act
+        await useProposalStore.getState().fetchProposal('brunos')
+
+        // Assert
+        expect(useProposalStore.getState().actionError).toBe(null)
+    })
+
     it('stores the error when fetching fails', async () => {
         // Arrange
         getProposal.mockRejectedValue(new Error('geen mapping gevonden'))
@@ -178,7 +190,7 @@ describe('proposalStore', () => {
             title: 'Voorstel goedgekeurd.',
             message: 'Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.',
         })
-        expect(approveProposal).toHaveBeenCalledWith('brunos', 'v1', 'inbound', 'Valid change')
+        expect(approveProposal).toHaveBeenCalledWith('brunos', 'v1', 'inbound', 'Valid change', false)
     })
 
     it('sets actionError and approvalMessage error when approveProposal fails', async () => {
@@ -197,6 +209,41 @@ describe('proposalStore', () => {
             type: 'error',
             title: 'Goedkeuren mislukt.',
             message: 'Approve failed',
+        })
+    })
+
+    it('IT2627T06-318 passes override true and shows the override message', async () => {
+        // Arrange
+        useProposalStore.setState({ proposal: PROPOSAL, approvalMessage: null })
+        approveProposal.mockResolvedValue(true)
+
+        // Act
+        const result = await useProposalStore.getState().approveProposal('brunos', 'v1', 'Bewust afgeweken', true)
+
+        // Assert
+        expect(result).toBe(true)
+        expect(approveProposal).toHaveBeenCalledWith('brunos', 'v1', 'inbound', 'Bewust afgeweken', true)
+        expect(useProposalStore.getState().approvalMessage).toEqual({
+            type: 'success',
+            title: 'Voorstel goedgekeurd na overschrijving.',
+            message: 'De AI-controle is overschreven en het voorstel is geconverteerd naar een Mapping Package.',
+        })
+    })
+
+    it('IT2627T06-318 shows "Overschrijven mislukt." when the override fails', async () => {
+        // Arrange
+        useProposalStore.setState({ proposal: PROPOSAL, approvalMessage: null })
+        approveProposal.mockRejectedValue(new Error('Omzetting mislukt'))
+
+        // Act
+        const result = await useProposalStore.getState().approveProposal('brunos', 'v1', 'Ok', true)
+
+        // Assert
+        expect(result).toBe(false)
+        expect(useProposalStore.getState().approvalMessage).toEqual({
+            type: 'error',
+            title: 'Overschrijven mislukt.',
+            message: 'Omzetting mislukt',
         })
     })
 

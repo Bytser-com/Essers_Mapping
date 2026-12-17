@@ -9,6 +9,11 @@
 // Tests linked to a Test issue in Jira (Xray) have its key, so the results can be imported.
 
 import { expect, test, type Page } from '@playwright/test'
+import { seedOidcSession } from './authHelpers'
+
+test.beforeEach(async ({ page }) => {
+  await seedOidcSession(page)
+})
 
 // Links a test to its Test issue in Xray
 const xrayTest = (key: string) => ({ annotation: { type: 'test_key', description: key } })

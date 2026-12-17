@@ -6,10 +6,22 @@ export type Mapping = {
   opmerking: string | null;
 };
 
+/** One problem the AI review found: the target field, what is wrong and how to fix it (bug IT2627T06-339). */
+export type AiFinding = {
+  field?: string;
+  problem: string;
+  solution?: string;
+};
+
 export type AiReview = {
   decision?: string;
   summary?: string;
+  /** Every finding as a sentence (also kept in newer reviews, for older frontends). */
   findings?: string[];
+  /** Newer reviews: field, problem and solution per finding (bug IT2627T06-339). */
+  issues?: AiFinding[];
+  /** How many problems the AI found; can be more than the findings that were kept. */
+  finding_count?: number;
   checked_mappings?: number;
 };
 

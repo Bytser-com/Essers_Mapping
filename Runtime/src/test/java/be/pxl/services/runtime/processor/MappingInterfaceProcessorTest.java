@@ -222,7 +222,6 @@ class MappingInterfaceProcessorTest {
                 "nouryon",
                 "inbound",
                 "order-001.xml",
-                "/nouryon/inbound",
                 "/nouryon/inbound/processing/order-001.xml");
     }
 }

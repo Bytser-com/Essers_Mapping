@@ -1,6 +1,7 @@
 """Input and output data structures of the mapping pipeline."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,10 +16,24 @@ class MappingSettings:
     limit_targets: int = 10         # number of target fields to propose (0 = all)
     batch_size: int = 10            # target fields per Gemini request
     target_segment: str = ''        # optional target segment filter, e.g. E1BPOBDLVITEM
-    model: str = ''                 # optional override of GEMINI_MODEL
+    model: str = ''                 # optional override of configured AI model
+    provider: str = ''              # optional override of AI_PROVIDER
     source_dir: Path | None = None  # folder with the new customer's XML (default: data/source)
+    proposal_type: str = 'inbound'  # historical direction used for this proposal
+    # Asked before every AI batch; False when another worker took the upload over (several replicas)
+    still_owner: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def history_direction(self) -> str:
+        value = self.proposal_type.strip().lower()
+        if value == 'inbound' or value.startswith(('inbound-', 'inboud-')) or value == 'inboud':
+            return 'inbound'
+        if value == 'outbound' or value.startswith('outbound-'):
+            return 'outbound'
+        raise ValueError(f'Unsupported proposal type: {self.proposal_type!r}')
 
     def validate(self) -> None:
+        _ = self.history_direction
         # Same rule as the original main.py: counts may be 0 where that has a
         # meaning ("no history" / "all targets"), all other numbers must be >= 1.
         if (self.history_pairs < 0 or self.source_samples < 1 or self.max_source_chars < 1

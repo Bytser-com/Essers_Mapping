@@ -1,0 +1,59 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000024</AccountNumber>
+    <JournalID>051636</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Adam Willems | Willems Consulting</AccountName>
+    <OrderAccount>ORD000024</OrderAccount>
+    <InvoiceAccount>INV000024</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Adam Willems</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Marktplein 133</AccountStreet>
+    <AccountZip>16836</AccountZip>
+    <AccountCity>Valencia</AccountCity>
+    <AccountCountry>ES</AccountCountry>
+    <DeliveryDate>2026-12-16T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2026-12-16T14:48:00</PublishedByAX>
+    <JournalDescription>Inbound 051636 - 1 lines</JournalDescription>
+    <PurchaserName>Adam Willems</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>PT793500</ItemID>
+    <TransDate>2026-12-16T00:00:00</TransDate>
+    <Qty>334.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>075463</InventTransRefId>
+    <InventTransId>62930741</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2026-12-17T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#66B9B37407AD4E58</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>07571900</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0240012411</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Industrieel Connector Set</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-09-07T00:00:00</ProdDate>
+    <BatchExpiryDate>2029-11-09T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>

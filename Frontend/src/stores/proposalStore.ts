@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { t } from "../i18n";
+import { useHomeStore } from "./homeStore";
 import type { Proposal } from "../types/proposal";
 import {
   getProposal,
@@ -15,6 +17,29 @@ export type ApprovalMessage = {
   message: string;
 };
 
+export function buildApprovalKey(company: string, version: string, proposalType = ""): string {
+  return `${company.trim().toLowerCase()}::${version.trim().toLowerCase()}::${proposalType.trim().toLowerCase()}`;
+}
+
+export function buildApprovalMessage(
+  success: boolean,
+  override: boolean,
+  errorMsg?: string | null,
+): ApprovalMessage {
+  if (success) {
+    return {
+      type: "success",
+      title: override ? t("approvalMessages.overrideSuccessTitle") : t("approvalMessages.successTitle"),
+      message: override ? t("approvalMessages.overrideSuccessMessage") : t("approvalMessages.successMessage"),
+    };
+  }
+  return {
+    type: "error",
+    title: override ? t("approvalMessages.overrideErrorTitle") : t("approvalMessages.errorTitle"),
+    message: errorMsg || t("approvalMessages.defaultError"),
+  };
+}
+
 type ProposalState = {
   proposal: Proposal | null;
   loading: boolean;
@@ -26,11 +51,14 @@ type ProposalState = {
   approvalMessage: ApprovalMessage | null;
   setApprovalMessage: (message: ApprovalMessage | null) => void;
   clearApprovalMessage: () => void;
+  approvalToast: ApprovalMessage | null;
+  clearApprovalToast: () => void;
+  approvingKeys: string[];
   fetchProposal: (company: string, proposalType?: string) => Promise<void>;
   refreshProposal: (company: string, proposalType?: string) => Promise<void>;
   downloadProposal: (company: string, version: string) => Promise<ProposalFileDetailsDto | null>;
   uploadProposal: (company: string, version: string, file: File) => Promise<boolean>;
-  approveProposal: (company: string, version: string, description: string) => Promise<boolean>;
+  approveProposal: (company: string, version: string, description: string, override?: boolean) => Promise<boolean>;
   deleteProposal: (company: string, version: string, deleteCheck: string) => Promise<boolean>;
 };
 
@@ -41,21 +69,25 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
   actionError: null,
   deleteSuccessMessage: null,
   approvalMessage: null,
+  approvalToast: null,
+  approvingKeys: [],
 
   setDeleteSuccessMessage: (message) => set({ deleteSuccessMessage: message }),
   clearDeleteSuccessMessage: () => set({ deleteSuccessMessage: null }),
   setApprovalMessage: (message) => set({ approvalMessage: message }),
   clearApprovalMessage: () => set({ approvalMessage: null }),
+  clearApprovalToast: () => set({ approvalToast: null, approvalMessage: null }),
 
   fetchProposal: async (company, proposalType) => {
-    set({ loading: true, error: null });
+    // An error of an earlier action (e.g. a rejected approval) does not belong to the page being opened
+    set({ loading: true, error: null, actionError: null });
     try {
       const proposal = proposalType
         ? await getProposal(company, undefined, proposalType)
         : await getProposal(company);
       set({ proposal: proposal, loading: false });
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : "Onbekende fout", loading: false });
+      set({ error: err instanceof Error ? err.message : t("errors.unknown"), loading: false });
     }
   },
 
@@ -68,7 +100,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
         : await getProposal(company);
       set({ proposal });
     } catch (err) {
-      set({ proposal: null, error: err instanceof Error ? err.message : "Onbekende fout" });
+      set({ proposal: null, error: err instanceof Error ? err.message : t("errors.unknown") });
     }
   },
 
@@ -79,7 +111,7 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       return await getProposalFile(company, version, proposalType);
     } catch (err) {
       console.error("Failed to download proposal Excel file:", err);
-      set({ actionError: err instanceof Error ? err.message : "Onbekende fout" });
+      set({ actionError: err instanceof Error ? err.message : t("errors.unknown") });
       return null;
     }
   },
@@ -96,35 +128,44 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       }
       return true;
     } catch (err) {
-      set({ actionError: err instanceof Error ? err.message : "Onbekende fout" });
+      set({ actionError: err instanceof Error ? err.message : t("errors.unknown") });
       return false;
     }
   },
 
-  approveProposal: async (company, version, description) => {
-    set({ actionError: null });
+  approveProposal: async (company, version, description, override = false) => {
+    const proposalType = get().proposal?.proposalType ?? "";
+    const key = buildApprovalKey(company, version, proposalType);
+    if (get().approvingKeys.includes(key)) {
+      return false;
+    }
+    set((state) => ({
+      actionError: null,
+      approvalMessage: null,
+      approvalToast: null,
+      approvingKeys: [...state.approvingKeys, key],
+    }));
     try {
-      const proposalType = get().proposal?.proposalType ?? "";
-      await approveProposal(company, version, proposalType, description);
-      set({
+      await approveProposal(company, version, proposalType, description, override);
+      const result = buildApprovalMessage(true, override);
+      set((state) => ({
         proposal: null,
-        approvalMessage: {
-          type: "success",
-          title: "Voorstel goedgekeurd.",
-          message: "Het voorstel is goedgekeurd en geconverteerd naar een Mapping Package.",
-        },
-      });
+        approvalMessage: result,
+        approvalToast: result,
+        approvingKeys: state.approvingKeys.filter((k) => k !== key),
+      }));
+      void useHomeStore.getState().fetchProposals(true);
       return true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Onbekende fout";
-      set({
+      const msg = err instanceof Error ? err.message : t("errors.unknown");
+      const result = buildApprovalMessage(false, override, msg);
+      set((state) => ({
         actionError: msg,
-        approvalMessage: {
-          type: "error",
-          title: "Goedkeuren mislukt.",
-          message: msg,
-        },
-      });
+        approvalMessage: result,
+        approvalToast: result,
+        approvingKeys: state.approvingKeys.filter((k) => k !== key),
+      }));
+      void useHomeStore.getState().fetchProposals(true);
       return false;
     }
   },
@@ -136,11 +177,11 @@ export const useProposalStore = create<ProposalState>()((set, get) => ({
       await deleteProposal(company, version, proposalType, deleteCheck);
       set({
         proposal: null,
-        deleteSuccessMessage: `Voorstel voor ${company} (${version}) is succesvol verwijderd.`,
+        deleteSuccessMessage: t("approvalMessages.deleteSuccess", { company, version }),
       });
       return true;
     } catch (err) {
-      set({ actionError: err instanceof Error ? err.message : "Onbekende fout" });
+      set({ actionError: err instanceof Error ? err.message : t("errors.unknown") });
       return false;
     }
   },

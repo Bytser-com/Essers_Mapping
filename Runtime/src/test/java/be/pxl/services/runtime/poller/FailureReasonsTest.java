@@ -187,4 +187,46 @@ class FailureReasonsTest {
         assertTrue(detail.endsWith("..."));
         assertFalse(Character.isHighSurrogate(detail.charAt(detail.length() - 4)));
     }
+
+    @Test
+    @DisplayName("classify assigns stable codes and distinguishes expected business rejections from unexpected bugs")
+    void classifyAssignsCodesAndExpectedFlag() {
+        FailureReasons.FailureClassification xml = FailureReasons.classify(new InvalidXmlException("Premature EOF"));
+        assertEquals(FailureReasons.CODE_INVALID_XML, xml.code());
+        assertTrue(xml.expectedBusinessFailure());
+
+        FailureReasons.FailureClassification missing = FailureReasons.classify(new MappingPackageNotFoundException("none"));
+        assertEquals(FailureReasons.CODE_MAPPING_PACKAGE_NOT_FOUND, missing.code());
+        assertTrue(missing.expectedBusinessFailure());
+
+        FailureReasons.FailureClassification invalidPkg = FailureReasons.classify(new InvalidMappingPackageException("bad"));
+        assertEquals(FailureReasons.CODE_INVALID_MAPPING_PACKAGE, invalidPkg.code());
+        assertTrue(invalidPkg.expectedBusinessFailure());
+
+        FailureReasons.FailureClassification conv = FailureReasons.classify(new XmlConversionException("div/0"));
+        assertEquals(FailureReasons.CODE_XML_CONVERSION_ERROR, conv.code());
+        assertTrue(conv.expectedBusinessFailure());
+
+        FailureReasons.FailureClassification tooBig = FailureReasons.classify(new InterfacePayloadTooLargeException("25MB"));
+        assertEquals(FailureReasons.CODE_PAYLOAD_TOO_LARGE, tooBig.code());
+        assertTrue(tooBig.expectedBusinessFailure());
+
+        FailureReasons.FailureClassification bug = FailureReasons.classify(new NullPointerException("boom"));
+        assertEquals(FailureReasons.CODE_UNEXPECTED_ERROR, bug.code());
+        assertFalse(bug.expectedBusinessFailure());
+
+        FailureReasons.FailureClassification nullErr = FailureReasons.classify(null);
+        assertEquals(FailureReasons.CODE_UNEXPECTED_ERROR, nullErr.code());
+        assertFalse(nullErr.expectedBusinessFailure());
+    }
+
+    @Test
+    @DisplayName("sanitizeLogValue strips newlines and replaces double quotes so logfmt stays single-line")
+    void sanitizeLogValueKeepsSingleLineAndEscapesQuotes() {
+        String sanitized = FailureReasons.sanitizeLogValue("Invalid \"tag\"\nforged=true");
+
+        assertEquals("Invalid 'tag' forged=true", sanitized);
+        assertFalse(sanitized.contains("\""));
+        assertFalse(sanitized.contains("\n"));
+    }
 }

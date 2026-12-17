@@ -14,6 +14,7 @@ import org.springframework.integration.file.remote.SessionCallback;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
 
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
+import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
 import be.pxl.services.runtime.exception.SharedStorageException;
 
@@ -66,6 +67,7 @@ final class SftpSessionRetrySupport {
         for (Throwable current = error; current != null; current = current.getCause()) {
             if (current instanceof SftpException
                     || current instanceof InterfacePayloadTooLargeException
+                    || current instanceof InvalidMappingPackageException
                     || current instanceof MappingPackageNotFoundException
                     || current instanceof SharedStorageException) {
                 return false;

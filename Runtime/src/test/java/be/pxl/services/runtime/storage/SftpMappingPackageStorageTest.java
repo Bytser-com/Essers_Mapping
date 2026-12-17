@@ -29,6 +29,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import be.pxl.services.runtime.config.SharedSftpProperties;
 import be.pxl.services.runtime.domain.ActiveMappingPackage;
+import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
 import be.pxl.services.runtime.exception.SharedStorageException;
 
@@ -200,8 +201,8 @@ class SftpMappingPackageStorageTest {
     }
 
     @Test
-    @DisplayName("A broken MPackage.json gives SharedStorageException")
-    void getActivePackageWithBrokenPackageJsonThrowsStorageException() throws Exception {
+    @DisplayName("A broken or non-object MPackage.json throws InvalidMappingPackageException")
+    void getActivePackageWithBrokenPackageJsonThrowsInvalidMappingPackageException() throws Exception {
         folder(ROOT, "nouryon");
         folder(ROOT + "/nouryon", "v1");
         folder(ROOT + "/nouryon/v1", "inbound");
@@ -209,7 +210,14 @@ class SftpMappingPackageStorageTest {
         when(session.list(ROOT + "/nouryon/v1/inbound")).thenReturn(new SftpClient.DirEntry[] {fileEntry("MPackage.json")});
         file(ROOT + "/nouryon/v1/inbound/MPackage.json", "{ not json");
 
-        assertThrows(SharedStorageException.class, () -> storage.getActivePackage("nouryon", "inbound"));
+        InvalidMappingPackageException parseEx = assertThrows(
+                InvalidMappingPackageException.class, () -> storage.getActivePackage("nouryon", "inbound"));
+        assertEquals("MPackage.json is not valid JSON", parseEx.getMessage());
+
+        file(ROOT + "/nouryon/v1/inbound/MPackage.json", "[1, 2, 3]");
+        InvalidMappingPackageException arrayEx = assertThrows(
+                InvalidMappingPackageException.class, () -> storage.getActivePackage("nouryon", "inbound"));
+        assertEquals("MPackage.json is not a JSON object", arrayEx.getMessage());
     }
 
     @Test

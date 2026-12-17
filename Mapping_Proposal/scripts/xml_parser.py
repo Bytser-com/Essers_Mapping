@@ -11,6 +11,8 @@ from pathlib import Path
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
 
+from .file_type import is_xml_file
+
 
 def _local(tag: str) -> str:
     return tag.rsplit('}', 1)[-1].split(':')[-1]
@@ -66,19 +68,25 @@ def parse_xml_files(xml_files: list[Path]) -> list[dict]:
     ]
 
 
-PAIR_PATTERN = re.compile(r'^(?P<stem>.+)_(?P<role>original|converted)\.xml$', re.IGNORECASE)
+PAIR_PATTERN = re.compile(
+    r'^(?P<stem>.+?)_(?P<role>original|converted)(?:_(?P<number>\d+))?(?:\.[^.]+)?$',
+    re.IGNORECASE,
+)
 
 
 def _discover_company_pairs(company_dir: Path) -> list[dict]:
     """Discover and validate historical XML pairs for one company."""
     grouped = {}
 
-    for file in sorted(company_dir.rglob('*.xml')):
+    for file in sorted(p for p in company_dir.rglob('*') if not p.name.startswith('.') and is_xml_file(p)):
         match = PAIR_PATTERN.fullmatch(file.name)
         if not match:
             raise ValueError(f'Cannot classify historical XML filename: {file}')
 
         stem = match.group('stem')
+
+        if match.group('number'):
+            stem = f"{stem}_{match.group('number')}"
         role = match.group('role').lower()
         record = grouped.setdefault(stem.casefold(), {'stem': stem})
 

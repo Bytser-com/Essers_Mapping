@@ -1,0 +1,59 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000108</AccountNumber>
+    <JournalID>051720</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Adam Mertens | Mertens Industries</AccountName>
+    <OrderAccount>ORD000108</OrderAccount>
+    <InvoiceAccount>INV000108</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Adam Mertens</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Dorpsstraat 270, Bus 21</AccountStreet>
+    <AccountZip>49313</AccountZip>
+    <AccountCity>Eindhoven</AccountCity>
+    <AccountCountry>NL</AccountCountry>
+    <DeliveryDate>2027-03-10T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2027-03-10T08:36:00</PublishedByAX>
+    <JournalDescription>Inbound 051720 - 1 lines</JournalDescription>
+    <PurchaserName>Adam Mertens</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>KL754984</ItemID>
+    <TransDate>2027-03-10T00:00:00</TransDate>
+    <Qty>68.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>444867</InventTransRefId>
+    <InventTransId>39448372</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-03-15T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#C3A33C83430B62C8</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>45053351</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B1080018457</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Eco Ventiel X2</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2027-02-10T00:00:00</ProdDate>
+    <BatchExpiryDate>2030-06-30T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>

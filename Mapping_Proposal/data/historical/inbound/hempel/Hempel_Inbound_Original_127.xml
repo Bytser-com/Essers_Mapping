@@ -1,0 +1,92 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000127</AccountNumber>
+    <JournalID>051739</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Lucas De Smet | De Smet Systems</AccountName>
+    <OrderAccount>ORD000127</OrderAccount>
+    <InvoiceAccount>INV000127</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Lucas De Smet</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Molenweg 94, Unit 32</AccountStreet>
+    <AccountZip>19070</AccountZip>
+    <AccountCity>Luxemburg</AccountCity>
+    <AccountCountry>LU</AccountCountry>
+    <DeliveryDate>2027-03-29T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2027-03-29T13:59:00</PublishedByAX>
+    <JournalDescription>Inbound 051739 - 2 lines</JournalDescription>
+    <PurchaserName>Lucas De Smet</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>FG301382</ItemID>
+    <TransDate>2027-03-29T00:00:00</TransDate>
+    <Qty>3.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>925830</InventTransRefId>
+    <InventTransId>82135075</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-04-06T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#3CE975ADCCCD380A</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>39296950</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B1270019850</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Universeel Paneel Set</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-12-28T00:00:00</ProdDate>
+    <BatchExpiryDate>2030-02-08T00:00:00</BatchExpiryDate>
+  </Line>
+  <Line>
+    <ItemID>RM209745</ItemID>
+    <TransDate>2027-03-29T00:00:00</TransDate>
+    <Qty>465.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>586649</InventTransRefId>
+    <InventTransId>33378985</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>2.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2027-04-06T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#9EA1958919C986CA</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>48187473</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B1270026326</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Precisie Paneel Plus</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-12-04T00:00:00</ProdDate>
+    <BatchExpiryDate>2028-05-12T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>

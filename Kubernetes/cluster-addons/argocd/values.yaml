@@ -1,0 +1,62 @@
+# Helm values for Argo CD (chart: argo/argo-cd)
+# Kept lightweight for a single-worker cluster and internal-only (ClusterIP).
+global:
+  domain: argocd.local
+
+configs:
+  params:
+    # Terminate TLS only if an internal ingress is added later; port-forward uses HTTP.
+    server.insecure: true
+
+server:
+  replicas: 1
+  service:
+    type: ClusterIP
+  ingress:
+    enabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+controller:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+repoServer:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+redis:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 150m
+      memory: 128Mi
+
+# Unused components disabled to save RAM and keep the setup simple.
+dex:
+  enabled: false
+
+notifications:
+  enabled: false
+
+applicationSet:
+  enabled: false

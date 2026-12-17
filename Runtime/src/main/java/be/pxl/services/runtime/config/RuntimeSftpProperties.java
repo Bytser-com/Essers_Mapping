@@ -45,7 +45,7 @@ public record RuntimeSftpProperties(
     public static final int DEFAULT_PORT = 2223;
     public static final int MAX_PORT = 65_535;
     public static final String DEFAULT_USER = "runtimeuser";
-    public static final String DEFAULT_REMOTE_DIR = "/Clients";
+    public static final String DEFAULT_REMOTE_DIR = "/";
     public static final long DEFAULT_SESSION_WAIT_TIMEOUT_MS = 10_000L;
     public static final int DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
     public static final long DEFAULT_MAX_FILE_SIZE_BYTES = 26_214_400L; // 25 MiB

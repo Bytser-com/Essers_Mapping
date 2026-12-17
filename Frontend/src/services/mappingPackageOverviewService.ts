@@ -1,5 +1,6 @@
 // Mapping packages overview: data retrieved from Version_Control backend (GET /api/version-control/packages).
 
+import { authFetch } from './authFetch'
 import { VERSION_CONTROL_API } from './proposalOverviewService'
 
 // One package in the overview, same fields as MappingPackageOverviewDto in the backend.
@@ -21,6 +22,15 @@ export type PackageVersion = {
   createdAt: string | null
   createdBy: string | null
   description: string | null
+  activatedAt?: string | null
+  activatedBy?: string | null
+}
+
+export type ActiveHistoryEntry = {
+  version: string
+  previousVersion: string | null
+  activatedAt: string | null
+  activatedBy: string | null
 }
 
 export type MappingChange = {
@@ -45,7 +55,7 @@ export async function fetchPackages(
   signal?: AbortSignal,
 ): Promise<MappingPackageOverview[]> {
   const query = company ? `?${new URLSearchParams({ company }).toString()}` : ''
-  const response = await fetch(`${VERSION_CONTROL_API}/packages${query}`, { signal: signal ?? null })
+  const response = await authFetch(`${VERSION_CONTROL_API}/packages${query}`, { signal: signal ?? null })
   if (!response.ok) {
     throw new Error(`Loading mapping packages failed (HTTP ${response.status})`)
   }
@@ -60,7 +70,7 @@ export async function fetchPackageVersions(
   signal?: AbortSignal,
 ): Promise<PackageVersion[]> {
   const query = new URLSearchParams({ company, packageType }).toString()
-  const response = await fetch(`${VERSION_CONTROL_API}/packages/versions?${query}`, { signal: signal ?? null })
+  const response = await authFetch(`${VERSION_CONTROL_API}/packages/versions?${query}`, { signal: signal ?? null })
   if (!response.ok) {
     throw new Error(`Loading package versions failed (HTTP ${response.status})`)
   }
@@ -76,7 +86,7 @@ export async function setActivePackage(
   updatedBy?: string,
   signal?: AbortSignal,
 ): Promise<MappingPackageOverview> {
-  const response = await fetch(`${VERSION_CONTROL_API}/packages/active`, {
+  const response = await authFetch(`${VERSION_CONTROL_API}/packages/active`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -103,9 +113,32 @@ export async function fetchVersionChanges(
   signal?: AbortSignal,
 ): Promise<PackageVersionDetail> {
   const query = new URLSearchParams({ company, packageType, version }).toString()
-  const response = await fetch(`${VERSION_CONTROL_API}/packages/versions/changes?${query}`, { signal: signal ?? null })
+  const response = await authFetch(`${VERSION_CONTROL_API}/packages/versions/changes?${query}`, { signal: signal ?? null })
   if (!response.ok) {
     throw new Error(`Loading version changes failed (HTTP ${response.status})`)
   }
   return (await response.json()) as PackageVersionDetail
+}
+
+// Loads activation history on demand from active-history.json (newest first).
+export async function fetchActivationHistory(
+  company: string,
+  packageType: string,
+  signal?: AbortSignal,
+): Promise<ActiveHistoryEntry[]> {
+  const query = new URLSearchParams({ company, packageType }).toString()
+  const response = await authFetch(`${VERSION_CONTROL_API}/packages/active/history?${query}`, { signal: signal ?? null })
+  if (!response.ok) {
+    throw new Error(`Loading activation history failed (HTTP ${response.status})`)
+  }
+  const data = await response.json()
+  if (!Array.isArray(data)) {
+    return []
+  }
+  return data.map((item: Record<string, unknown>) => ({
+    version: String(item.version ?? ''),
+    previousVersion: (item.previous_version ?? item.previousVersion ?? null) as string | null,
+    activatedAt: (item.activated_at ?? item.activatedAt ?? null) as string | null,
+    activatedBy: (item.activated_by ?? item.activatedBy ?? null) as string | null,
+  }))
 }

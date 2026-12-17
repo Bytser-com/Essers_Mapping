@@ -1,0 +1,92 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000031</AccountNumber>
+    <JournalID>051643</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Lucas Vermeulen | Vermeulen Consulting</AccountName>
+    <OrderAccount>ORD000031</OrderAccount>
+    <InvoiceAccount>INV000031</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Lucas Vermeulen</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Veldweg 140</AccountStreet>
+    <AccountZip>25711</AccountZip>
+    <AccountCity>Lille</AccountCity>
+    <AccountCountry>FR</AccountCountry>
+    <DeliveryDate>2026-12-23T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2026-12-23T16:47:00</PublishedByAX>
+    <JournalDescription>Inbound 051643 - 2 lines</JournalDescription>
+    <PurchaserName>Lucas Vermeulen</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>OV001816</ItemID>
+    <TransDate>2026-12-23T00:00:00</TransDate>
+    <Qty>169.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>543814</InventTransRefId>
+    <InventTransId>32867158</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2026-12-31T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#5B0ED4662C2ABBE5</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>23001011</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0310013356</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Flexibel Houder Set</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-09-30T00:00:00</ProdDate>
+    <BatchExpiryDate>2030-06-24T00:00:00</BatchExpiryDate>
+  </Line>
+  <Line>
+    <ItemID>UF808158</ItemID>
+    <TransDate>2026-12-23T00:00:00</TransDate>
+    <Qty>217.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>450752</InventTransRefId>
+    <InventTransId>10616424</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>2.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2026-12-31T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#30216909BA3CC5CA</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>02301690</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0310029649</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Universeel Filter Kit</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-09-02T00:00:00</ProdDate>
+    <BatchExpiryDate>2028-05-13T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>

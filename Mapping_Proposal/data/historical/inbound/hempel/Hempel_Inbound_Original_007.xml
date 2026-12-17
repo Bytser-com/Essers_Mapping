@@ -1,0 +1,92 @@
+<ns0:InboundExpected xmlns:ns0="http://hempel.com/schemas/v10">
+  <Header>
+    <AccountNumber>ACC000007</AccountNumber>
+    <JournalID>051619</JournalID>
+    <TransType>22</TransType>
+    <AccountName>Mila De Smet | De Smet Logistics</AccountName>
+    <OrderAccount>ORD000007</OrderAccount>
+    <InvoiceAccount>INV000007</InvoiceAccount>
+    <CurrencyCode>EUR</CurrencyCode>
+    <Purchaser>Mila De Smet</Purchaser>
+    <DlvTerm>DAP</DlvTerm>
+    <DlvMode>ROAD</DlvMode>
+    <Status>0</Status>
+    <PurchSalesType>0</PurchSalesType>
+    <AccountStreet>Veldweg 101</AccountStreet>
+    <AccountZip>12177</AccountZip>
+    <AccountCity>Porto</AccountCity>
+    <AccountCountry>PT</AccountCountry>
+    <DeliveryDate>2026-11-29T00:00:00</DeliveryDate>
+    <WarehouseId>ES30</WarehouseId>
+    <CompanyId>E223</CompanyId>
+    <PublishedByAX>2026-11-29T09:59:00</PublishedByAX>
+    <JournalDescription>Inbound 051619 - 2 lines</JournalDescription>
+    <PurchaserName>Mila De Smet</PurchaserName>
+  </Header>
+  <Line>
+    <ItemID>VZ546734</ItemID>
+    <TransDate>2026-11-29T00:00:00</TransDate>
+    <Qty>252.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>224033</InventTransRefId>
+    <InventTransId>99527117</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>1.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2026-12-07T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#AB2A67E25A0E0119</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>75964831</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0070015094</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Digitaal Afdichting Set</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-10-07T00:00:00</ProdDate>
+    <BatchExpiryDate>2027-10-31T00:00:00</BatchExpiryDate>
+  </Line>
+  <Line>
+    <ItemID>LC592499</ItemID>
+    <TransDate>2026-11-29T00:00:00</TransDate>
+    <Qty>4.000000000000</Qty>
+    <InventTransType>22</InventTransType>
+    <InventTransRefId>055237</InventTransRefId>
+    <InventTransId>94646797</InventTransId>
+    <PalletTypeId></PalletTypeId>
+    <LineNum>2.000000000000</LineNum>
+    <ReturnDispositionCodeId></ReturnDispositionCodeId>
+    <ReturnItemNum></ReturnItemNum>
+    <ReceiptStatus>5</ReceiptStatus>
+    <PackingSlipID></PackingSlipID>
+    <DateExpected>2026-12-07T00:00:00</DateExpected>
+    <Direction>1</Direction>
+    <DimID>#1C14A9268950C3B4</DimID>
+    <InventDate></InventDate>
+    <InventtransIDTransfer>37364595</InventtransIDTransfer>
+    <InventRefTransID></InventRefTransID>
+    <SiteID>ESBCN</SiteID>
+    <WarehouseID>ES30</WarehouseID>
+    <LocationID>1</LocationID>
+    <BatchID>B0070022880</BatchID>
+    <PalletID></PalletID>
+    <SerialID></SerialID>
+    <ColorID></ColorID>
+    <InventUnitId>EA</InventUnitId>
+    <ItemName>Eco Meetset Max</ItemName>
+    <CompanyId>E223</CompanyId>
+    <MTTRelationRef></MTTRelationRef>
+    <ProdDate>2026-09-15T00:00:00</ProdDate>
+    <BatchExpiryDate>2030-03-07T00:00:00</BatchExpiryDate>
+  </Line>
+</ns0:InboundExpected>

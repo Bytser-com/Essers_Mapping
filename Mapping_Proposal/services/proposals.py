@@ -32,6 +32,7 @@ import json
 import logging
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -313,7 +314,8 @@ class ProposalStore:
 
     # -- Writing (used by the AI run, see services/proposal_runner.py) -----------------
 
-    def create_proposal(self, customer: str, proposal_type: str = 'inbound', created_by: str = 'Analist A') -> ProposalRef:
+    def create_proposal(self, customer: str, proposal_type: str = 'inbound', created_by: str = 'Analist A',
+                        reuse_guard: Callable[[str], bool] | None = None) -> ProposalRef:
         """Create the next version and proposal type folder for this customer with status 'AI is generating'.
 
         Versioning is tracked per (customer, proposal_type):
@@ -321,6 +323,10 @@ class ProposalStore:
           number is reused and overwritten in place (story IT2627T06-157).
         - Otherwise, it starts at max(existing proposals of this type, latest package of this type) + 1
           (story IT2627T06-188).
+
+        ``reuse_guard`` is asked before a failed version is reused, with a key for that failed attempt;
+        when it answers False (another upload already reuses it), a new version is created instead
+        (story IT2627T06-288, several replicas).
         """
         customer = customer.strip()
         if not customer:
@@ -338,7 +344,10 @@ class ProposalStore:
             # Reuse version number when the latest attempt for this customer + type failed
             if same_type:
                 latest_same_type = max(same_type, key=lambda p: p.version)
-                if latest_same_type.ai_status is AiStatus.FAILED:
+                reuse_key = (f'{customer_dir}/v{latest_same_type.version}/{type_dir}'
+                             f'@{latest_same_type.uploaded_at.isoformat()}')
+                if latest_same_type.ai_status is AiStatus.FAILED and (
+                        reuse_guard is None or reuse_guard(reuse_key)):
                     version = latest_same_type.version
                     folder = f'{customer_dir}/v{version}/{type_dir}'
                     s.make_dirs(folder)

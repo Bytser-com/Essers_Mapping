@@ -1,0 +1,4 @@
+# Lightweight metrics-server values for kubeadm clusters.
+# Enables HPA CPU/memory targets (`metrics.k8s.io`) across all namespaces.
+args:
+  - --kubelet-insecure-tls

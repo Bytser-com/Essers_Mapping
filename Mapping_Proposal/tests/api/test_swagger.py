@@ -15,9 +15,7 @@ def test_swagger_enabled_in_dev_and_testing(env, monkeypatch):
     assert res_docs.status_code == 200
     assert "swagger" in res_docs.text.lower() or "html" in res_docs.text.lower()
 
-    res_swagger = client.get("/swagger", follow_redirects=False)
-    assert res_swagger.status_code in {307, 308}
-    assert res_swagger.headers["location"] == "/docs"
+    assert client.get("/swagger").status_code == 404
 
     res_openapi = client.get("/openapi.json")
     assert res_openapi.status_code == 200
@@ -58,10 +56,6 @@ def test_swagger_honors_forwarded_prefix_behind_proxy(monkeypatch):
     assert res_docs.status_code == 200
     assert "/api/proposal/openapi.json" in res_docs.text
 
-    res_swagger = client.get("/swagger", headers=headers, follow_redirects=False)
-    assert res_swagger.status_code in {307, 308}
-    assert res_swagger.headers["location"] == "/api/proposal/docs"
-
     res_openapi = client.get("/openapi.json", headers=headers)
     assert res_openapi.status_code == 200
     spec = res_openapi.json()
@@ -76,6 +70,6 @@ def test_swagger_ignores_unsafe_forwarded_prefix(bad_prefix, monkeypatch):
     app = create_app()
     client = TestClient(app)
 
-    res_swagger = client.get("/swagger", headers={"X-Forwarded-Prefix": bad_prefix}, follow_redirects=False)
-    assert res_swagger.status_code in {307, 308}
-    assert res_swagger.headers["location"] == "/docs"
+    res_docs = client.get("/docs", headers={"X-Forwarded-Prefix": bad_prefix})
+    assert res_docs.status_code == 200
+    assert "'/openapi.json'" in res_docs.text or '"/openapi.json"' in res_docs.text

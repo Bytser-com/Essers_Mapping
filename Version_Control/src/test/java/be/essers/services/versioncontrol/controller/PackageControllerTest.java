@@ -79,19 +79,11 @@ class PackageControllerTest {
     }
 
     @Test
-    @DisplayName("GET /Packages (capitalized) maps correctly")
-    void getPackages_capitalizedPath_returnsList() throws Exception {
-        MappingPackageOverviewDto p1 = new MappingPackageOverviewDto(
-                "nouryon", "v2", "2026-11-12T10:00:00Z", "analist_a", "Nouryon", "inbound"
-        );
-
-        when(packageStorageService.listPackages(null)).thenReturn(List.of(p1));
-
+    @DisplayName("GET /Packages (capitalized) returns 404")
+    void getPackages_capitalizedPath_returnsNotFound() throws Exception {
         mockMvc.perform(get("/Packages")
                         .contentType(MediaType.APPLICATION_JSON))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].company").value("nouryon"))
-                .andExpect(jsonPath("$[0].packageType").value("inbound"));
+                .andExpect(status().isNotFound());
     }
 
     @Test

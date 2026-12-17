@@ -20,14 +20,14 @@
 
 ---
 
-### Ingress & LoadBalancer IP Allocations (MetalLB)
+### Edge Gateway & LoadBalancer IP Allocations (MetalLB)
 | Service | Environment | External / MetalLB IP | Ports | Hostname / URL |
 | :--- | :--- | :--- | :--- | :--- |
-| **NGINX Ingress** | Testing | `192.168.100.101` | `80`, `443` | `https://testing-essers.shystack.com` |
+| **Envoy Gateway** | Testing | `192.168.100.101` | `80`, `443` | `https://testing-essers.shystack.com` |
 | **Grafana Monitoring**| Testing | `192.168.100.101` | `443` | `https://monitor-testing.shystack.com` |
 | **`sftp-shared`** | Testing | `192.168.100.102` | `22` (SFTP), `8080` (Web) | `http://192.168.100.102:8080/web/client` |
 | **`sftp-runtime`**| Testing | `192.168.100.103` | `22` (SFTP), `8080` (Web) | `http://192.168.100.103:8080/web/client` |
-| **NGINX Ingress** | Production| `192.168.100.201` | `80`, `443` | `https://production-essers.shystack.com` |
+| **Envoy Gateway** | Production| `192.168.100.201` | `80`, `443` | `https://production-essers.shystack.com` |
 | **`sftp-shared`** | Production| `192.168.100.202` | `22` (SFTP), `8080` (Web) | `http://192.168.100.202:8080/web/client` |
 | **`sftp-runtime`**| Production| `192.168.100.203` | `22` (SFTP), `8080` (Web) | `http://192.168.100.203:8080/web/client` |
 
@@ -138,7 +138,7 @@ The infrastructure pipeline can rebuild the complete Kubernetes cluster and rede
   * Installs Node Exporter and Grafana Alloy telemetry on all VMs.
 * **Stage 3 (Kubernetes Deploy, ~7m)**:
   * Deploys Longhorn storage engine.
-  * Deploys Ingress NGINX controller and Cert-Manager.
+  * Deploys Envoy Gateway and Cert-Manager (see `Kubernetes/cluster-addons/envoy-gateway/README.md` for rollback to `ingress-nginx`).
   * Deploys Cloudflare edge tunnel (`cloudflared`).
   * Deploys Prometheus Operator, Grafana, and Loki.
   * Deploys applications: `mapping-proposal`, `mapping-converter`, `version-control-backend`, `frontend`, and SFTP storage.
@@ -159,7 +159,7 @@ The infrastructure pipeline can rebuild the complete Kubernetes cluster and rede
 
 ### Triggering Proposal Seeding in Testing
 If the shared SFTP volume was wiped or recreated, trigger sample proposal seeding:
-* **Via Public Ingress**:
+* **Via Public Gateway**:
   ```bash
   curl -X POST "https://testing-essers.shystack.com/api/proposal/seed?force=true"
   ```

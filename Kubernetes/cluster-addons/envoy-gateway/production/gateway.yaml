@@ -1,0 +1,113 @@
+# ==============================================================================
+# CENTRAL ENVOY GATEWAY — PRODUCTION (192.168.100.201)
+# Terminates TLS on port 443 for all Production public & LAN hostnames and
+# redirects HTTP (80) -> HTTPS (443) via `http-to-https-redirect`.
+# ==============================================================================
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: essers-gateway
+  namespace: envoy-gateway-system
+spec:
+  gatewayClassName: eg
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: essers-envoy-proxy-production
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https-frontend
+      protocol: HTTPS
+      port: 443
+      hostname: production-essers.shystack.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: essers-frontend-production-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-production
+    - name: https-runtime
+      protocol: HTTPS
+      port: 443
+      hostname: runtime-production-essers.shystack.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: essers-runtime-production-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-production
+    - name: https-sftp-runtime
+      protocol: HTTPS
+      port: 443
+      hostname: sftp-runtime-production-essers.shystack.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: essers-sftp-runtime-production-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-production
+    - name: https-grafana
+      protocol: HTTPS
+      port: 443
+      hostname: monitor-production.shystack.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: grafana-production-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+    - name: https-grafana-internal
+      protocol: HTTPS
+      port: 443
+      hostname: grafana.essers.example.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: grafana-internal-production-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+    - name: https-lan-fallback
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: essers-lan-fallback-production-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: essers-mapping-production

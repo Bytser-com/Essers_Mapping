@@ -21,11 +21,16 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -91,22 +96,11 @@ class ProposalControllerTest {
     }
 
     @Test
-    @DisplayName("GET /Proposals (capitalized) maps correctly")
-    void getProposals_capitalizedPath_returnsList() throws Exception {
-        CompanyProposalOverviewDto p1 = new CompanyProposalOverviewDto(
-                "VanRoey", "v3", "mappingproposal.xlsx",
-                "/Proposals/VanRoey/v3/inbound/mappingproposal.xlsx",
-                "2026-11-10T14:30:00Z", "Jane Doe", null,
-                "READY_FOR_REVIEW", null, null, "inbound"
-        );
-
-        when(proposalStorageService.listProposals(null)).thenReturn(List.of(p1));
-
+    @DisplayName("GET /Proposals (capitalized) returns 404")
+    void getProposals_capitalizedPath_returnsNotFound() throws Exception {
         mockMvc.perform(get("/Proposals")
                         .contentType(MediaType.APPLICATION_JSON))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].company").value("VanRoey"))
-                .andExpect(jsonPath("$[0].proposalType").value("inbound"));
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -267,7 +261,7 @@ class ProposalControllerTest {
 
         when(proposalStorageService.getProposalFileData("VanRoey", "v3", "inbound")).thenReturn(fileData);
 
-        mockMvc.perform(get("/Proposals/filedata")
+        mockMvc.perform(get("/proposals/filedata")
                         .param("company", "VanRoey")
                         .param("version", "v3")
                         .param("proposalType", "inbound")
@@ -329,7 +323,7 @@ class ProposalControllerTest {
         when(proposalStorageService.getProposalFileData("NonExisting", "v1", "inbound"))
                 .thenThrow(new EntityNotFoundException("Company directory 'NonExisting' does not exist"));
 
-        mockMvc.perform(get("/Proposals/filedata")
+        mockMvc.perform(get("/proposals/filedata")
                         .param("company", "NonExisting")
                         .param("version", "v1")
                         .param("proposalType", "inbound")
@@ -341,7 +335,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("GET /Proposals/filedata with missing company parameter returns 400")
     void getProposalFileData_missingCompany_returns400() throws Exception {
-        mockMvc.perform(get("/Proposals/filedata")
+        mockMvc.perform(get("/proposals/filedata")
                         .param("version", "v1")
                         .param("proposalType", "inbound")
                         .contentType(MediaType.APPLICATION_JSON))
@@ -351,7 +345,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("GET /Proposals/filedata with missing version parameter returns 400")
     void getProposalFileData_missingVersion_returns400() throws Exception {
-        mockMvc.perform(get("/Proposals/filedata")
+        mockMvc.perform(get("/proposals/filedata")
                         .param("company", "VanRoey")
                         .param("proposalType", "inbound")
                         .contentType(MediaType.APPLICATION_JSON))
@@ -361,7 +355,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("GET /Proposals/filedata with missing proposalType parameter returns 400")
     void getProposalFileData_missingProposalType_returns400() throws Exception {
-        mockMvc.perform(get("/Proposals/filedata")
+        mockMvc.perform(get("/proposals/filedata")
                         .param("company", "VanRoey")
                         .param("version", "v1")
                         .contentType(MediaType.APPLICATION_JSON))
@@ -372,7 +366,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("GET /Proposals/filedata with blank proposalType returns 400")
     void getProposalFileData_blankProposalType_returns400() throws Exception {
-        mockMvc.perform(get("/Proposals/filedata")
+        mockMvc.perform(get("/proposals/filedata")
                         .param("company", "VanRoey")
                         .param("version", "v1")
                         .param("proposalType", "  ")
@@ -387,7 +381,7 @@ class ProposalControllerTest {
         when(proposalStorageService.getProposalFileData("../etc", "v1", "inbound"))
                 .thenThrow(new IllegalArgumentException("Path segment contains illegal characters: ../etc"));
 
-        mockMvc.perform(get("/Proposals/filedata")
+        mockMvc.perform(get("/proposals/filedata")
                         .param("company", "../etc")
                         .param("version", "v1")
                         .param("proposalType", "inbound")
@@ -402,7 +396,7 @@ class ProposalControllerTest {
         when(proposalStorageService.getProposalFileData("VanRoey", "v3", "inbound"))
                 .thenThrow(new StorageException("Failed to read file from SFTP storage"));
 
-        mockMvc.perform(get("/Proposals/filedata")
+        mockMvc.perform(get("/proposals/filedata")
                         .param("company", "VanRoey")
                         .param("version", "v3")
                         .param("proposalType", "inbound")
@@ -411,10 +405,20 @@ class ProposalControllerTest {
                 .andExpect(jsonPath("$.title").value("SFTP Storage Error"));
     }
 
+    private static byte[] minimalXlsxBytes() throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(out)) {
+            zos.putNextEntry(new ZipEntry("xl/workbook.xml"));
+            zos.write("<workbook/>".getBytes());
+            zos.closeEntry();
+        }
+        return out.toByteArray();
+    }
+
     @Test
     @DisplayName("PUT /Proposals/file with multipart file overwrites proposal and returns details with proposalType")
     void overwriteProposalFile_multipart_success() throws Exception {
-        byte[] dummyContent = "dummy-excel".getBytes();
+        byte[] dummyContent = minimalXlsxBytes();
         MockMultipartFile multipartFile = new MockMultipartFile(
                 "file",
                 "mappingproposal.xlsx",
@@ -439,7 +443,7 @@ class ProposalControllerTest {
         when(proposalStorageService.overwriteProposalFile(eq("vanroey"), eq("v3"), eq("inbound"), any(byte[].class), eq("mappingproposal.xlsx")))
                 .thenReturn(details);
 
-        mockMvc.perform(MockMvcRequestBuilders.multipart("/Proposals/file")
+        mockMvc.perform(MockMvcRequestBuilders.multipart("/proposals/file")
                         .file(multipartFile)
                         .with(request -> {
                             request.setMethod("PUT");
@@ -458,7 +462,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("PUT /proposals/file (lowercase) with binary body overwrites proposal")
     void overwriteProposalFile_binary_success() throws Exception {
-        byte[] dummyContent = "binary-excel".getBytes();
+        byte[] dummyContent = minimalXlsxBytes();
 
         ProposalFileDetailsDto details = new ProposalFileDetailsDto(
                 "vanroey",
@@ -492,11 +496,11 @@ class ProposalControllerTest {
     @Test
     @DisplayName("PUT /Proposals/file returns 404 when company or version not found")
     void overwriteProposalFile_notFound_returns404() throws Exception {
-        byte[] dummyContent = "dummy-excel".getBytes();
+        byte[] dummyContent = minimalXlsxBytes();
         when(proposalStorageService.overwriteProposalFile(eq("NonExisting"), eq("v1"), eq("inbound"), any(byte[].class), eq(null)))
                 .thenThrow(new EntityNotFoundException("Company directory 'NonExisting' does not exist"));
 
-        mockMvc.perform(put("/Proposals/file")
+        mockMvc.perform(put("/proposals/file")
                         .param("company", "NonExisting")
                         .param("version", "v1")
                         .param("proposalType", "inbound")
@@ -509,7 +513,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("PUT /Proposals/file returns 400 when missing proposalType parameter")
     void overwriteProposalFile_missingProposalType_returns400() throws Exception {
-        mockMvc.perform(put("/Proposals/file")
+        mockMvc.perform(put("/proposals/file")
                         .param("company", "vanroey")
                         .param("version", "v3")
                         .contentType(MediaType.APPLICATION_OCTET_STREAM)
@@ -521,7 +525,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("PUT /Proposals/file returns 400 when missing query parameter")
     void overwriteProposalFile_missingParams_returns400() throws Exception {
-        mockMvc.perform(put("/Proposals/file")
+        mockMvc.perform(put("/proposals/file")
                         .param("company", "vanroey")
                         .param("proposalType", "inbound")
                         .contentType(MediaType.APPLICATION_OCTET_STREAM)
@@ -531,9 +535,142 @@ class ProposalControllerTest {
     }
 
     @Test
+    @DisplayName("TC-43-02: PUT /proposals/file with a PDF returns 415 with the Excel-only message")
+    void overwriteProposalFile_pdf_returns415() throws Exception {
+        mockMvc.perform(put("/proposals/file")
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound")
+                        .contentType(MediaType.APPLICATION_PDF)
+                        .content("%PDF-1.4".getBytes()))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.title").value("Unsupported File Type"))
+                .andExpect(jsonPath("$.detail").value("Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard"));
+
+        verify(proposalStorageService, never()).overwriteProposalFile(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file with legacy .xls Content-Type returns 415")
+    void overwriteProposalFile_legacyXlsContentType_returns415() throws Exception {
+        mockMvc.perform(put("/proposals/file")
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound")
+                        .contentType("application/vnd.ms-excel")
+                        .content(new byte[]{(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0}))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.title").value("Unsupported File Type"))
+                .andExpect(jsonPath("$.detail").value("Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard"));
+
+        verify(proposalStorageService, never()).overwriteProposalFile(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file with octet-stream PDF bytes returns 415")
+    void overwriteProposalFile_octetStreamPdfBytes_returns415() throws Exception {
+        mockMvc.perform(put("/proposals/file")
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound")
+                        .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                        .content("%PDF-1.4".getBytes()))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.title").value("Unsupported File Type"))
+                .andExpect(jsonPath("$.detail").value("Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard"));
+
+        verify(proposalStorageService, never()).overwriteProposalFile(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file multipart with valid XLSX bytes and non-.xlsx filename succeeds")
+    void overwriteProposalFile_multipartValidXlsxNonXlsxFilename_succeeds() throws Exception {
+        byte[] xlsxBytes = minimalXlsxBytes();
+        MockMultipartFile file = new MockMultipartFile(
+                "file",
+                "proposal_payload.bin",
+                MediaType.APPLICATION_OCTET_STREAM_VALUE,
+                xlsxBytes
+        );
+        ProposalFileDetailsDto details = new ProposalFileDetailsDto(
+                "vanroey", "v3", "proposal_payload.bin",
+                "/Proposals/vanroey/v3/inbound/proposal_payload.bin",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                xlsxBytes.length, "2026-11-10T12:00:00Z", "John Smith", "Initial proposal",
+                "UEs=", "inbound"
+        );
+        when(proposalStorageService.overwriteProposalFile(eq("vanroey"), eq("v3"), eq("inbound"), any(byte[].class), eq("proposal_payload.bin")))
+                .thenReturn(details);
+
+        mockMvc.perform(MockMvcRequestBuilders.multipart("/proposals/file")
+                        .file(file)
+                        .with(request -> {
+                            request.setMethod("PUT");
+                            return request;
+                        })
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filename").value("proposal_payload.bin"));
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file multipart with non-XLSX ZIP/truncated magic bytes returns 415")
+    void overwriteProposalFile_multipartPdfFilename_returns415() throws Exception {
+        MockMultipartFile pdfFile = new MockMultipartFile(
+                "file",
+                "document.pdf",
+                MediaType.APPLICATION_PDF_VALUE,
+                new byte[]{0x50, 0x4B, 0x03, 0x04}
+        );
+
+        mockMvc.perform(MockMvcRequestBuilders.multipart("/proposals/file")
+                        .file(pdfFile)
+                        .with(request -> {
+                            request.setMethod("PUT");
+                            return request;
+                        })
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.title").value("Unsupported File Type"))
+                .andExpect(jsonPath("$.detail").value("Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard"));
+
+        verify(proposalStorageService, never()).overwriteProposalFile(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("TC-43-02: PUT /proposals/file multipart with .xlsx filename but non-XLSX bytes returns 415")
+    void overwriteProposalFile_multipartRenamedPdf_returns415() throws Exception {
+        MockMultipartFile spoofedFile = new MockMultipartFile(
+                "file",
+                "fake.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "%PDF-1.4".getBytes()
+        );
+
+        mockMvc.perform(MockMvcRequestBuilders.multipart("/proposals/file")
+                        .file(spoofedFile)
+                        .with(request -> {
+                            request.setMethod("PUT");
+                            return request;
+                        })
+                        .param("company", "vanroey")
+                        .param("version", "v3")
+                        .param("proposalType", "inbound"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.title").value("Unsupported File Type"))
+                .andExpect(jsonPath("$.detail").value("Upload mislukt: alleen Excel-bestanden (.xlsx) worden aanvaard"));
+
+        verify(proposalStorageService, never()).overwriteProposalFile(any(), any(), any(), any(), any());
+    }
+
+    @Test
     @DisplayName("PUT /Proposals/file returns 400 when empty file uploaded")
     void overwriteProposalFile_emptyFile_returns400() throws Exception {
-        mockMvc.perform(put("/Proposals/file")
+        mockMvc.perform(put("/proposals/file")
                         .param("company", "vanroey")
                         .param("version", "v3")
                         .param("proposalType", "inbound")
@@ -546,7 +683,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("DELETE /Proposals with matching deleteCheck and proposalType returns 204 No Content")
     void deleteProposal_validRequest_returns204NoContent() throws Exception {
-        mockMvc.perform(delete("/Proposals")
+        mockMvc.perform(delete("/proposals")
                         .param("company", "vanroey")
                         .param("version", "v2")
                         .param("proposalType", "inbound")
@@ -574,7 +711,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("DELETE /Proposals returns 400 when proposalType parameter is missing")
     void deleteProposal_missingProposalType_returns400() throws Exception {
-        mockMvc.perform(delete("/Proposals")
+        mockMvc.perform(delete("/proposals")
                         .param("company", "vanroey")
                         .param("version", "v2")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -586,7 +723,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("DELETE /Proposals returns 400 when deleteCheck does not match company")
     void deleteProposal_mismatchedDeleteCheck_returns400() throws Exception {
-        mockMvc.perform(delete("/Proposals")
+        mockMvc.perform(delete("/proposals")
                         .param("company", "vanroey")
                         .param("version", "v2")
                         .param("proposalType", "inbound")
@@ -600,7 +737,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("DELETE /Proposals returns 400 when deleteCheck is blank")
     void deleteProposal_blankDeleteCheck_returns400() throws Exception {
-        mockMvc.perform(delete("/Proposals")
+        mockMvc.perform(delete("/proposals")
                         .param("company", "vanroey")
                         .param("version", "v2")
                         .param("proposalType", "inbound")
@@ -612,7 +749,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("DELETE /Proposals returns 400 when body is missing")
     void deleteProposal_missingBody_returns400() throws Exception {
-        mockMvc.perform(delete("/Proposals")
+        mockMvc.perform(delete("/proposals")
                         .param("company", "vanroey")
                         .param("version", "v2")
                         .param("proposalType", "inbound"))
@@ -623,7 +760,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("DELETE /Proposals returns 400 when company param is missing")
     void deleteProposal_missingCompany_returns400() throws Exception {
-        mockMvc.perform(delete("/Proposals")
+        mockMvc.perform(delete("/proposals")
                         .param("version", "v2")
                         .param("proposalType", "inbound")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -635,7 +772,7 @@ class ProposalControllerTest {
     @Test
     @DisplayName("DELETE /Proposals returns 400 when version param is missing")
     void deleteProposal_missingVersion_returns400() throws Exception {
-        mockMvc.perform(delete("/Proposals")
+        mockMvc.perform(delete("/proposals")
                         .param("company", "vanroey")
                         .param("proposalType", "inbound")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -650,7 +787,7 @@ class ProposalControllerTest {
         doThrow(new EntityNotFoundException("Company directory 'vanroey' does not exist"))
                 .when(proposalStorageService).deleteProposal("vanroey", "v2", "inbound");
 
-        mockMvc.perform(delete("/Proposals")
+        mockMvc.perform(delete("/proposals")
                         .param("company", "vanroey")
                         .param("version", "v2")
                         .param("proposalType", "inbound")

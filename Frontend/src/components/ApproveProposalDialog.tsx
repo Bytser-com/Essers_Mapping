@@ -1,55 +1,75 @@
 import { useState } from "react";
+import { useTranslation } from "../i18n";
 
 export const MAX_DESCRIPTION_LENGTH = 200;
 
 type ApproveProposalDialogProps = {
   customer: string;
   version: number;
+  // Approve despite the AI rejection (story IT2627T06-318)
+  override?: boolean;
   isSubmitting: boolean;
   onCancel: () => void;
   onConfirm: (description: string) => void;
 };
 
-/** Suggested description: only the first version gets a default text. */
-function defaultApprovalDescription(customer: string, version: number): string {
-  return version === 1 ? `Eerste versie voor ${customer}` : "";
+/** Text of the confirm button: an override only converts, a normal approval runs the AI review first. */
+function confirmLabel(
+  override: boolean,
+  isSubmitting: boolean,
+  t: ReturnType<typeof useTranslation>["t"],
+): string {
+  if (isSubmitting) {
+    return override ? t("approveDialog.submittingOverride") : t("approveDialog.submittingNormal");
+  }
+  return override ? t("approveDialog.confirmOverride") : t("approveDialog.confirmNormal");
 }
 
 export default function ApproveProposalDialog({
   customer,
   version,
+  override = false,
   isSubmitting,
   onCancel,
   onConfirm,
 }: Readonly<ApproveProposalDialogProps>) {
-  const [description, setDescription] = useState(() => defaultApprovalDescription(customer, version));
+  const { t } = useTranslation();
+  const [description, setDescription] = useState(() =>
+    version === 1 ? t("approveDialog.firstVersionDefault", { customer }) : "",
+  );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
+    <div className="dialog-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-anthracite/45">
       <dialog
         open
         aria-labelledby="approve-dialog-title"
-        className="static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white"
+        className="dialog-panel-enter static flex flex-col gap-4 w-120 max-w-[calc(100vw-32px)] m-0 p-7 rounded-large bg-white"
       >
-        <h2 id="approve-dialog-title" className="m-0 font-title text-xl font-bold">
-          Proposal goedkeuren?
+        <h2 id="approve-dialog-title" className={`m-0 font-title text-xl font-bold ${override ? "text-red" : ""}`}>
+          {override ? t("approveDialog.overrideTitle") : t("approveDialog.normalTitle")}
         </h2>
 
-        <p className="m-0 text-sm text-grey">
-          Na het goedkeuren controleert de AI het voorstel. Zolang die controle bezig is, kan het
-          voorstel niet opnieuw goedgekeurd worden. De omschrijving kan achteraf niet meer aangepast worden.
-        </p>
+        {override ? (
+          <div className="flex flex-col gap-1 rounded-small border border-red/40 bg-red-light px-3.5 py-2.5 text-[13px] text-anthracite">
+            <span className="font-semibold text-red">{t("approveDialog.overrideWarningTitle")}</span>
+            <span>{t("approveDialog.overrideWarningBody")}</span>
+          </div>
+        ) : (
+          <p className="m-0 text-sm text-grey">{t("approveDialog.normalBody")}</p>
+        )}
 
         <div className="flex flex-col gap-1.5">
           <label htmlFor="approve-description-input" className="text-xs font-semibold text-anthracite">
-            Omschrijving
+            {t("approveDialog.descriptionLabel")}
           </label>
           <textarea
             id="approve-description-input"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             maxLength={MAX_DESCRIPTION_LENGTH}
-            placeholder="Bv. Leverdatum mapt nu op DeliveryDate in plaats van OrderDate (optioneel)"
+            placeholder={
+              override ? t("approveDialog.overridePlaceholder") : t("approveDialog.normalPlaceholder")
+            }
             rows={3}
             disabled={isSubmitting}
             autoFocus
@@ -64,15 +84,15 @@ export default function ApproveProposalDialog({
 
         <div className="flex justify-end gap-2.5">
           <button type="button" className="btn" onClick={onCancel} disabled={isSubmitting}>
-            Annuleren
+            {t("common.cancel")}
           </button>
           <button
             type="button"
-            className="btn btn--primary flex items-center gap-2"
+            className={`btn flex items-center gap-2 ${override ? "btn--danger" : "btn--primary"}`}
             onClick={() => onConfirm(description.trim())}
             disabled={isSubmitting}
           >
-            {isSubmitting ? "AI-controle uitvoeren…" : "Bevestigen"}
+            {confirmLabel(override, isSubmitting, t)}
           </button>
         </div>
       </dialog>

@@ -17,9 +17,8 @@ import logging
 import string
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
 
 from routers import metrics as metrics_router
 from routers import upload
@@ -77,12 +76,6 @@ def create_app() -> FastAPI:
 
     application.include_router(upload.router)
     application.include_router(metrics_router.router)
-
-    if swagger_on:
-        @application.get('/swagger', include_in_schema=False)
-        def swagger_redirect(request: Request):
-            root_path = request.scope.get('root_path', '').rstrip('/')
-            return RedirectResponse(url=f'{root_path}/docs')
 
     @application.get('/health')
     def health() -> dict:

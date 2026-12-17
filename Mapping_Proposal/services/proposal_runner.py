@@ -27,7 +27,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from scripts.config import SOURCE_DIR
-from scripts.errors import GeminiError, InputDataError
+from scripts.errors import AIProviderError, InputDataError, UploadTakenOver
+from scripts.file_type import find_xml_files
 from scripts.models import MappingResult, MappingSettings
 
 from .metrics import metrics
@@ -49,14 +50,16 @@ def workbook_name(customer: str, version: int) -> str:
 
 RunMapping = Callable[[MappingSettings], MappingResult]
 
-def is_retryable_gemini_error(error: BaseException) -> bool:
-    """Only transient Gemini failures can keep an upload in RUNNING state."""
-    if not isinstance(error, GeminiError):
+def is_retryable_ai_error(error: BaseException) -> bool:
+    """Only transient provider failures can keep an upload in RUNNING state."""
+    if not isinstance(error, AIProviderError):
         return False
-    if error.code == 429:
-        # Unknown/daily quota errors are not safe to retry indefinitely.
-        return 'minute quota' in str(error).lower()
-    return error.code in (500, 502, 503, 504, 'timeout')
+    from scripts.ai.retry_policy import should_retry
+    return should_retry(error)
+
+
+# Keep the old helper name as a compatibility alias for existing callers.
+is_retryable_gemini_error = is_retryable_ai_error
 
 
 
@@ -67,10 +70,17 @@ def _default_run() -> RunMapping:
     return run_mapping
 
 
-def start_proposal(customer: str, store: ProposalStore, proposal_type: str = 'inbound') -> ProposalRef:
-    """Step 1: the new row appears in the overview: "AI maakt voorstel" / "Bezig"."""
+def start_proposal(customer: str, store: ProposalStore, proposal_type: str = 'inbound',
+                   reuse_guard: Callable[[str], bool] | None = None) -> ProposalRef:
+    """Step 1: the new row appears in the overview: "AI maakt voorstel" / "Bezig".
+
+    ``reuse_guard``: see ProposalStore.create_proposal (only one upload reuses a failed version).
+    """
     try:
-        ref = store.create_proposal(customer, proposal_type=proposal_type)
+        if reuse_guard is None:
+            ref = store.create_proposal(customer, proposal_type=proposal_type)
+        else:
+            ref = store.create_proposal(customer, proposal_type=proposal_type, reuse_guard=reuse_guard)
     except TypeError:
         ref = store.create_proposal(customer)
     logger.info(f'Proposal {ref.id} created for {ref.customer} ({ref.proposal_type}); AI status: running.')
@@ -88,21 +98,28 @@ def generate_proposal(
 ) -> MappingResult:
     """Step 2: let the AI analyse the XML in ``source_dir`` and store the Excel on SFTP.
 
-    For automatic uploads, transient Gemini failures keep the status RUNNING so
+    For automatic uploads, transient AI provider failures keep the status RUNNING so
     the watcher can resume the same checkpoints. Permanent errors still fail.
     """
     run = run or _default_run()
     started = time.monotonic()
     try:
-        if not any(Path(source_dir).glob('*.xml')):
+        if not find_xml_files(Path(source_dir)):
             raise InputDataError(f'No customer XML files in {source_dir}.')
-        result = run(replace(settings, source_dir=Path(source_dir)))
+        result = run(replace(settings, source_dir=Path(source_dir), proposal_type=ref.proposal_type))
+        still_owner = getattr(settings, 'still_owner', None)
+        if still_owner is not None and not still_owner():
+            # Several replicas: another worker took the upload over while the AI ran
+            raise UploadTakenOver('Another worker took the upload over; its result is not saved.')
         store.save_file(ref, result.workbook_path, workbook_name(ref.customer, ref.version))
     except BaseException as error:
         elapsed = time.monotonic() - started
-        if retry_temporary and is_retryable_gemini_error(error):
+        if isinstance(error, UploadTakenOver):
+            # The proposal belongs to the new owner now: leave its status alone
+            logger.warning('Proposal %s: %s', ref.id, error)
+        elif retry_temporary and is_retryable_ai_error(error):
             metrics.record_ai_run('retrying', elapsed)
-            logger.warning('Proposal %s: temporary Gemini failure; keeping it in progress.', ref.id)
+            logger.warning('Proposal %s: temporary AI provider failure; keeping it in progress.', ref.id)
         else:
             store.set_status(ref, ProposalStatus.AI_GENERATING, AiStatus.FAILED,
                              error=f'{type(error).__name__}: {error}'[:300])
@@ -131,7 +148,7 @@ def run_for_customer(
     ``store`` and ``run`` can be replaced in tests, so no real Gemini call or SFTP share is needed.
     """
     store = store or ProposalStore(proposal_storage())
-    if not any(Path(source_dir).glob('*.xml')):
+    if not find_xml_files(Path(source_dir)):
         raise InputDataError(f'No customer XML files in {source_dir}.')  # no row for an empty upload
     ref = start_proposal(customer, store, proposal_type=proposal_type)
     return ref, generate_proposal(ref, settings, source_dir, store, run)

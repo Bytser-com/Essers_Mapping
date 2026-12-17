@@ -7,6 +7,11 @@
 // active, the order) is tested with JUnit in Version_Control/src/test/.../SftpPackageStorageServiceTest.java.
 
 import { expect, test, type Page } from '@playwright/test'
+import { seedOidcSession } from './authHelpers'
+
+test.beforeEach(async ({ page }) => {
+  await seedOidcSession(page)
+})
 
 // Dates are shown in the browser's timezone: use the one of the analisten.
 test.use({ timezoneId: 'Europe/Brussels', locale: 'nl-BE' })

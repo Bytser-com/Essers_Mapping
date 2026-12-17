@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 
 import be.essers.services.versioncontrol.domain.dto.ProposalRowDto;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -12,6 +13,11 @@ import java.util.List;
 
 @Component
 public class ExcelProposalParser {
+
+    // Dutch column names: source field, target field and confidence
+    private static final String BRONVELD = "bronveld";
+    private static final String DOELVELD = "doelveld";
+    private static final String ZEKERHEID = "zekerheid";
 
     public List<ProposalRowDto> parseProposalRows(InputStream inputStream) {
         if (inputStream == null) {
@@ -24,7 +30,7 @@ public class ExcelProposalParser {
                 return Collections.emptyList();
             }
             return extractRows(sheet);
-        } catch (Exception e) {
+        } catch (IOException | RuntimeException e) {
             throw new IllegalArgumentException("Failed to parse proposal Excel file: " + e.getMessage(), e);
         }
     }
@@ -61,86 +67,101 @@ public class ExcelProposalParser {
             return Collections.emptyList();
         }
 
-        int sourceFieldCol = -1;
-        int sourceFullPathCol = -1;
-        int targetFieldCol = -1;
-        int targetPathCol = -1;
-        int scoreCol = -1;
-        int commentCol = -1;
-        int commentFallbackCol = -1;
-
+        Columns columns = new Columns();
         for (Cell cell : headerRow) {
             String val = getCellString(cell);
-            if (val == null) {
-                continue;
-            }
-            String norm = normalize(val);
-            int idx = cell.getColumnIndex();
-
-            if (norm.equals("sourcefield") || norm.equals("sourcefieldname")
-                    || norm.startsWith("bronveld") || norm.contains("bronveld")) {
-                sourceFieldCol = idx;
-            } else if (norm.contains("sourcefullpath") || norm.contains("sourcesegmentpath") || norm.contains("sourcepath")) {
-                sourceFullPathCol = idx;
-            } else if (sourceFieldCol == -1 && norm.equals("source")) {
-                sourceFieldCol = idx;
-            }
-
-            if (norm.equals("targetfield") || norm.equals("targetfieldname")
-                    || norm.startsWith("doelveld") || norm.contains("doelveld")) {
-                targetFieldCol = idx;
-            } else if (norm.contains("targetsegmentpath") || norm.contains("targetpath")) {
-                targetPathCol = idx;
-            } else if (targetFieldCol == -1 && norm.equals("target")) {
-                targetFieldCol = idx;
-            }
-
-            if (norm.equals("score") || norm.equals("confidence") || norm.equals("zekerheid")
-                    || (norm.startsWith("confidence") && !norm.contains("reason"))
-                    || norm.startsWith("zekerheid")) {
-                scoreCol = idx;
-            }
-
-            if (norm.equals("comment") || norm.equals("reviewercomment") || norm.contains("opmerking")) {
-                commentCol = idx;
-            } else if (norm.equals("confidencereason") || norm.equals("reason")) {
-                commentFallbackCol = idx;
-            } else if (commentFallbackCol == -1 && norm.equals("evidencesummary")) {
-                commentFallbackCol = idx;
+            if (val != null) {
+                columns.add(normalize(val), cell.getColumnIndex());
             }
         }
 
         List<ProposalRowDto> result = new ArrayList<>();
-        int lastRowNum = sheet.getLastRowNum();
-        for (int r = headerRowIndex + 1; r <= lastRowNum; r++) {
+        for (int r = headerRowIndex + 1; r <= sheet.getLastRowNum(); r++) {
             Row row = sheet.getRow(r);
-            if (row == null || isRowEmpty(row)) {
-                continue;
+            ProposalRowDto proposalRow = row == null || isRowEmpty(row) ? null : readRow(row, columns);
+            if (proposalRow != null) {
+                result.add(proposalRow);
             }
+        }
+        return result;
+    }
 
-            String sourceField = sourceFieldCol >= 0 ? getCellString(row.getCell(sourceFieldCol)) : null;
-            if (sourceField == null && sourceFullPathCol >= 0) {
-                sourceField = getCellString(row.getCell(sourceFullPathCol));
-            }
+    // One mapping row, or null when none of its columns has a value
+    private ProposalRowDto readRow(Row row, Columns columns) {
+        String sourceField = firstText(row, columns.sourceField, columns.sourceFullPath);
+        String targetField = firstText(row, columns.targetField, columns.targetPath);
+        Number score = columns.score >= 0 ? getCellNumber(row.getCell(columns.score)) : null;
+        String comment = firstText(row, columns.comment, columns.commentFallback);
 
-            String targetField = targetFieldCol >= 0 ? getCellString(row.getCell(targetFieldCol)) : null;
-            if (targetField == null && targetPathCol >= 0) {
-                targetField = getCellString(row.getCell(targetPathCol));
-            }
+        if (sourceField == null && targetField == null && score == null && comment == null) {
+            return null;
+        }
+        return new ProposalRowDto(sourceField, targetField, score, comment);
+    }
 
-            Number score = scoreCol >= 0 ? getCellNumber(row.getCell(scoreCol)) : null;
+    // Text of the column, or of the fallback column when it is empty; -1 means the column is not there
+    private String firstText(Row row, int column, int fallbackColumn) {
+        String value = column >= 0 ? getCellString(row.getCell(column)) : null;
+        if (value == null && fallbackColumn >= 0) {
+            value = getCellString(row.getCell(fallbackColumn));
+        }
+        return value;
+    }
 
-            String comment = commentCol >= 0 ? getCellString(row.getCell(commentCol)) : null;
-            if (comment == null && commentFallbackCol >= 0) {
-                comment = getCellString(row.getCell(commentFallbackCol));
-            }
+    /** Column index of each field in the header row; -1 when the column is not there. */
+    private static final class Columns {
+        private int sourceField = -1;
+        private int sourceFullPath = -1;
+        private int targetField = -1;
+        private int targetPath = -1;
+        private int score = -1;
+        private int comment = -1;
+        private int commentFallback = -1;
 
-            if (sourceField != null || targetField != null || score != null || comment != null) {
-                result.add(new ProposalRowDto(sourceField, targetField, score, comment));
+        // A header can count for more than one kind of column, so every kind is checked
+        void add(String header, int index) {
+            addSource(header, index);
+            addTarget(header, index);
+            addScore(header, index);
+            addComment(header, index);
+        }
+
+        private void addSource(String header, int index) {
+            if (header.equals("sourcefield") || header.equals("sourcefieldname") || header.contains(BRONVELD)) {
+                sourceField = index;
+            } else if (header.contains("sourcefullpath") || header.contains("sourcesegmentpath") || header.contains("sourcepath")) {
+                sourceFullPath = index;
+            } else if (sourceField == -1 && header.equals("source")) {
+                sourceField = index;
             }
         }
 
-        return result;
+        private void addTarget(String header, int index) {
+            if (header.equals("targetfield") || header.equals("targetfieldname") || header.contains(DOELVELD)) {
+                targetField = index;
+            } else if (header.contains("targetsegmentpath") || header.contains("targetpath")) {
+                targetPath = index;
+            } else if (targetField == -1 && header.equals("target")) {
+                targetField = index;
+            }
+        }
+
+        private void addScore(String header, int index) {
+            if (header.equals("score") || header.startsWith(ZEKERHEID)
+                    || (header.startsWith("confidence") && !header.contains("reason"))) {
+                score = index;
+            }
+        }
+
+        private void addComment(String header, int index) {
+            if (header.equals("comment") || header.equals("reviewercomment") || header.contains("opmerking")) {
+                comment = index;
+            } else if (header.equals("confidencereason") || header.equals("reason")) {
+                commentFallback = index;
+            } else if (commentFallback == -1 && header.equals("evidencesummary")) {
+                commentFallback = index;
+            }
+        }
     }
 
     private int findHeaderRowIndex(Sheet sheet) {
@@ -157,8 +178,8 @@ public class ExcelProposalParser {
                 }
                 String norm = normalize(val);
                 if (norm.contains("sourcefield") || norm.contains("targetfield")
-                        || norm.equals("mappingid") || norm.contains("bronveld")
-                        || norm.contains("doelveld") || norm.equals("score") || norm.equals("comment")) {
+                        || norm.equals("mappingid") || norm.contains(BRONVELD)
+                        || norm.contains(DOELVELD) || norm.equals("score") || norm.equals("comment")) {
                     return r;
                 }
             }

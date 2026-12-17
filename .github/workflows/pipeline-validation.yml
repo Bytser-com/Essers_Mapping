@@ -3,10 +3,10 @@ name: Pipeline Validation
 on:
   pull_request:
     branches: [main, Testing, Development]
-    paths: ['.github/**', 'Scripts/**', 'Kubernetes/cluster-addons/monitoring/**']
+    paths: ['.github/**', 'Scripts/**', 'Kubernetes/cluster-addons/monitoring/**', 'Kubernetes/cluster-addons/argocd/**', 'Kubernetes/cluster-addons/envoy-gateway/**', 'Kubernetes/cluster-addons/cloudflared/**', 'Kubernetes/base/common/kustomization.yaml', 'Kubernetes/base/preparation/**', 'Kubernetes/overlays/**']
   push:
     branches: [main, Testing, Development]
-    paths: ['.github/**', 'Scripts/**', 'Kubernetes/cluster-addons/monitoring/**']
+    paths: ['.github/**', 'Scripts/**', 'Kubernetes/cluster-addons/monitoring/**', 'Kubernetes/cluster-addons/argocd/**', 'Kubernetes/cluster-addons/envoy-gateway/**', 'Kubernetes/cluster-addons/cloudflared/**', 'Kubernetes/base/common/kustomization.yaml', 'Kubernetes/base/preparation/**', 'Kubernetes/overlays/**']
   workflow_dispatch:
 
 permissions:
@@ -41,6 +41,11 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install Python test dependencies
+        id: python_deps
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        run: python -m pip install --no-cache-dir PyYAML==6.0.2
+
       - name: Download actionlint 1.7.12
         id: download
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
@@ -68,7 +73,7 @@ jobs:
           -ignore '^unexpected key "queue" for "concurrency" section'
 
       - name: Test pipeline helpers and Sonar gate policy
-        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.python_deps.outcome == 'success' }}
         run: python -m unittest discover -s Scripts/tests -p 'test_*.py'
 
       - name: Test trusted CI revision selection

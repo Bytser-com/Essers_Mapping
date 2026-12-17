@@ -16,6 +16,7 @@ import org.springframework.integration.file.remote.session.Session;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
 
 import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
+import be.pxl.services.runtime.exception.InvalidMappingPackageException;
 import be.pxl.services.runtime.exception.MappingPackageNotFoundException;
 import be.pxl.services.runtime.exception.SharedStorageException;
 
@@ -103,8 +104,10 @@ class SftpSessionRetrySupportTest {
         assertFalse(SftpSessionRetrySupport.isRecoverableTransportError(
                 new InterfacePayloadTooLargeException("Too big")));
         assertFalse(SftpSessionRetrySupport.isRecoverableTransportError(
+                new InvalidMappingPackageException("MPackage.json is not valid JSON")));
+        assertFalse(SftpSessionRetrySupport.isRecoverableTransportError(
                 new MappingPackageNotFoundException("Not found")));
         assertFalse(SftpSessionRetrySupport.isRecoverableTransportError(
-                new SharedStorageException("Corrupt JSON")));
+                new SharedStorageException("SFTP error")));
     }
 }

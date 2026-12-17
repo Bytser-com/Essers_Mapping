@@ -1,0 +1,56 @@
+# ==============================================================================
+# GRAFANA ENVOY GATEWAY HTTPROUTE — TESTING
+# Routes https://monitor-testing.shystack.com and https://grafana.testing.essers.local
+# through the central Envoy Gateway (192.168.100.101) to Grafana.
+# ==============================================================================
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grafana-testing-route
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/component: gateway-route
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: essers-gateway
+      namespace: envoy-gateway-system
+      sectionName: https-grafana
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: essers-gateway
+      namespace: envoy-gateway-system
+      sectionName: https-grafana-local
+  hostnames:
+    - monitor-testing.shystack.com
+    - grafana.testing.essers.local
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: kube-prometheus-stack-grafana
+          port: 80
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: grafana-testing-traffic-policy
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/component: gateway-policy
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: grafana-testing-route
+  timeout:
+    tcp:
+      connectTimeout: 60s
+    http:
+      requestTimeout: 300s
+      streamIdleTimeout: 300s

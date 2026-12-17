@@ -2,6 +2,18 @@
 
 The **H.Essers Mapping Platform** is a distributed platform designed to automate and streamline customer-specific XML data mappings into standardized H.Essers logistics schemas. It combines an AI-driven proposal generation pipeline with version control tracking, human-in-the-loop review, and automated runtime packaging.
 
+### Live Deployment Versions
+
+Each successful CD rollout in [`.github/workflows/service-cd.yml`](.github/workflows/service-cd.yml) updates its JSON file in the [deployment badges Gist](https://gist.github.com/Bytser-Admin/b9c35258abce643212277adead4c176a) (via [`Scripts/update-deploy-badge.py`](Scripts/update-deploy-badge.py)) so Shields.io renders live deployed commit & SHA256 digests without bot commits in Git.
+
+| Service | Testing | Production |
+| :--- | :--- | :--- |
+| **Frontend** | ![Frontend Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/frontend-testing.json) | ![Frontend Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/frontend-production.json) |
+| **Mapping Proposal** | ![Mapping Proposal Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/mapping-proposal-testing.json) | ![Mapping Proposal Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/mapping-proposal-production.json) |
+| **Mapping Converter** | ![Mapping Converter Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/mapping-converter-testing.json) | ![Mapping Converter Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/mapping-converter-production.json) |
+| **Version Control** | ![Version Control Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/version-control-backend-testing.json) | ![Version Control Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/version-control-backend-production.json) |
+| **Runtime Backend** | ![Runtime Testing](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/runtime-backend-testing.json) | ![Runtime Production](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Bytser-Admin/b9c35258abce643212277adead4c176a/raw/runtime-backend-production.json) |
+
 ---
 
 ## Architecture Overview
@@ -14,13 +26,14 @@ flowchart TD
 
     subgraph PreparationZone ["Preparation Stage"]
         MP["Mapping Proposal Service (FastAPI)<br/><code>http://localhost:8000</code>"]
+        MC["Mapping Converter Service (FastAPI)<br/><code>http://localhost:8001</code>"]
         VC["Version Control Service (Spring Boot)<br/><code>http://localhost:8085</code>"]
         Gemini["Google Gemini AI API"]
     end
 
     subgraph StorageZone ["Storage Zone (SFTPGo)"]
-        SharedSFTP["Shared SFTP (sftp-shared)<br/>Port 2222 (Web: 8081)<br/><code>/Proposals/&lt;Customer&gt;/v&lt;N&gt;/&lt;ProposalType&gt;/</code>"]
-        RuntimeSFTP["Runtime SFTP (sftp-runtime)<br/>Port 2223 (Web: 8082)<br/><code>/Packages/&lt;Customer&gt;/v&lt;N&gt;/</code>"]
+        SharedSFTP["Shared SFTP (sftp-shared)<br/>Port 2222 (Web: 8081)<br/><code>/Proposals/... &amp; /Packages/...</code>"]
+        RuntimeSFTP["Runtime SFTP (sftp-runtime)<br/>Port 2223 (Web: 8082)<br/><code>/incoming, /processing, /processed, /error</code>"]
     end
 
     subgraph RuntimeZone ["Runtime Stage"]
@@ -28,13 +41,18 @@ flowchart TD
     end
 
     UI -->|"/api/proposal/*"| MP
+    UI -->|"/api/converter/*"| MC
     UI -->|"/api/version-control/*"| VC
 
     MP -->|"Generate mappings"| Gemini
     MP -->|"Save proposals & Excel"| SharedSFTP
 
-    VC -->|"Inspect versions & metadata"| SharedSFTP
-    RT -->|"Read / Write packages"| RuntimeSFTP
+    MC -->|"AI consistency review"| Gemini
+    MC -->|"Approve proposals & write MPackage.json"| SharedSFTP
+
+    VC -->|"Inspect versions, packages & metadata"| SharedSFTP
+    RT -->|"Read packages"| SharedSFTP
+    RT -->|"Read / Write client files"| RuntimeSFTP
 ```
 
 ---
@@ -45,7 +63,7 @@ Ensure the following tools are installed on your workstation:
 
 * **Docker & Docker Compose** (for local SFTPGo servers)
 * **Java 21+** (for Spring Boot backend microservices; Maven wrapper is included)
-* **Python 3.12+** & `pip` (for Mapping Proposal FastAPI backend)
+* **Python 3.12+** & `pip` (for Mapping Proposal and Mapping Converter FastAPI backends)
 * **Node.js 20+** & `npm` (for React Vite frontend)
 
 ---
@@ -73,18 +91,22 @@ The project uses a unified environment file located in the parent directory (`..
 
 ---
 
-### Step 2: Start Local SFTP Storage Servers
+### Step 2: Start Local SFTP Storage Servers & Keycloak (OIDC)
 
-Launch the multi-tenant SFTPGo containers (`sftp-shared` on port `2222` and `sftp-runtime` on port `2223`):
+Launch the multi-tenant SFTPGo containers (`sftp-shared` on port `2222`, `sftp-runtime` on port `2223`) and **Keycloak** (port `8090`, auto-importing the `essers-mapping` realm from `Scripts/keycloak/essers-mapping-realm.json`):
 
 ```bash
 docker compose -f Scripts/docker-compose.sftp.yml up -d
 ```
 
-* Verify both containers are running:
+* Verify all containers are running:
   ```bash
   docker compose -f Scripts/docker-compose.sftp.yml ps
   ```
+
+* Pre-seeded local Keycloak accounts (password: `devpassword`, see `docs/AUTH_CONTRACT.md`):
+  * **`jan.janssens`** (role: `analyst`) — full access to the application and APIs
+  * **`bezoeker`** (role: `viewer`) — authenticated user without `analyst` role (`403` testing)
 
 * *(Optional)* Seed mapping packages and proposals onto the SFTP server:
   ```bash
@@ -140,7 +162,33 @@ The Mapping Proposal service ingests customer XML files, communicates with Gemin
 
 ---
 
-### Step 5: Start the React Frontend
+### Step 5: Start the Mapping Converter Service
+
+The Mapping Converter service handles proposal approval, runs the Gemini AI consistency review on mapping spreadsheets, and converts approved Excel proposals into `MPackage.json` packages stored on the shared SFTP server.
+
+1. Navigate to the service folder:
+   ```bash
+   cd Mapping_Converter
+   source ../../.env    # if in a new terminal
+   ```
+2. Set up the Python virtual environment:
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+3. Start the FastAPI server:
+   ```bash
+   uvicorn api:app --reload --port 8001
+   ```
+
+* Service runs on: **`http://localhost:8001`**
+* Health check: `http://localhost:8001/health`
+* Interactive Swagger API Documentation: **`http://localhost:8001/docs`**
+
+---
+
+### Step 6: Start the React Frontend
 
 The Frontend application provides the user interface for uploading customer files, viewing mapping proposals, version diffs, and downloading generated Excel workbooks.
 
@@ -153,7 +201,7 @@ npm run dev
 
 * Open your browser at: **`http://localhost:5173`**
 
-The Vite development server automatically reverse-proxies `/api/proposal/*` to port `8000` and `/api/version-control/*` to port `8085`, matching Kubernetes ingress routing.
+The Vite development server automatically reverse-proxies `/api/proposal/*` to port `8000`, `/api/converter/*` to port `8001`, and `/api/version-control/*` to port `8085`, matching Kubernetes ingress routing.
 
 ---
 
@@ -161,9 +209,11 @@ The Vite development server automatically reverse-proxies `/api/proposal/*` to p
 
 | Service | Port | Description | URL / Interface | Default Credentials |
 | :--- | :--- | :--- | :--- | :--- |
-| **Frontend UI** | `5173` | React web application | [http://localhost:5173](http://localhost:5173) | — |
-| **Mapping Proposal API** | `8000` | FastAPI mapping & upload service | [http://localhost:8000/docs](http://localhost:8000/docs) | — |
-| **Version Control API** | `8085` | Spring Boot proposal history | [http://localhost:8085/proposals](http://localhost:8085/proposals) | — |
+| **Frontend UI** | `5173` | React web application (OIDC PKCE protected) | [http://localhost:5173](http://localhost:5173) | `jan.janssens` / `devpassword` |
+| **Keycloak (OIDC / SSO)** | `8090` | Local Identity Provider (`essers-mapping` realm) | [http://localhost:8090](http://localhost:8090) | `admin` / `devpassword` |
+| **Mapping Proposal API** | `8000` | FastAPI mapping & upload service | [http://localhost:8000/docs](http://localhost:8000/docs) | Bearer JWT (`analyst`) |
+| **Mapping Converter API** | `8001` | FastAPI approval, AI review & package converter | [http://localhost:8001/docs](http://localhost:8001/docs) | Bearer JWT (`analyst`) |
+| **Version Control API** | `8085` | Spring Boot proposal history | [http://localhost:8085/proposals](http://localhost:8085/proposals) | Bearer JWT (`analyst`) |
 | **Shared SFTP (SFTP)** | `2222` | SFTPGo shared proposals server | `sftp://localhost:2222/Proposals` | `shareduser` / `devpassword` |
 | **Shared SFTP (WebUI)**| `8081` | Web file browser for `sftp-shared` | [http://localhost:8081](http://localhost:8081) | `shareduser` / `devpassword` |
 | **Runtime SFTP (SFTP)**| `2223` | SFTPGo runtime packages server | `sftp://localhost:2223/Packages` | `runtimeuser` / `devpassword` |
@@ -179,6 +229,13 @@ To verify services individually:
 ### Mapping Proposal (Python)
 ```bash
 cd Mapping_Proposal
+source .venv/bin/activate
+pytest
+```
+
+### Mapping Converter (Python)
+```bash
+cd Mapping_Converter
 source .venv/bin/activate
 pytest
 ```

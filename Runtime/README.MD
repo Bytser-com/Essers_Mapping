@@ -23,7 +23,7 @@ The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime
    - Stale-claim recovery inspects the embedded `<claimedEpochMs>` timestamp rather than POSIX `mtime` (which SFTP `rename` does not update), preventing active files from being stolen during backlogs longer than `RUNTIME_POLLER_STALE_CLAIM_TIMEOUT_MS` (default `5 min`).
    - XML payloads are pre-sized from SFTP `stat()` and streamed into a zero-copy exact-sized buffer capped at `SFTP_RUNTIME_MAX_FILE_SIZE_BYTES` (default `25 MiB`) to cut peak heap in half and prevent OOM poison-pill crash loops while staying compatible with `readOnlyRootFilesystem: true`.
    - When `SFTP_RUNTIME_PROCESSED_MODE=DATE_PARTITIONED` (enabled in Kubernetes), converted H. Essers XML files are atomically written via a `.converted.tmp` staging file in `processing/`, renamed into UTC daily subdirectories (`processed/YYYY-MM-DD/`) using collision-free naming, and the original claimed source file is removed in the same SFTP session.
-   - **At-least-once delivery semantics:** Because SFTP has no multi-operation transaction across `rename(temp -> processed)` and `remove(claimed)`, a pod crash or prolonged network outage between those two steps leaves the original claim in `processing/` so stale-claim recovery will re-process and re-deliver the file under a collision-free name (transient session drops immediately after `rename` are retried once on a fresh session to remove the claim without duplicating output). Downstream consumers should therefore treat delivered files as at-least-once.
+   - **At-least-once processing with idempotent delivery:** Because SFTP has no multi-operation transaction across `rename(temp -> processed)` and `remove(claimed)`, a pod crash or prolonged network outage between those two steps leaves the original claim in `processing/` so stale-claim recovery will re-process the file; the re-delivery gets the same UTC date partition and name (upload time + content hash) and is skipped (transient session drops immediately after `rename` are retried once on a fresh session to remove the claim without duplicating output). So `processed/` holds each converted upload once.
    - Hidden dotfiles (e.g. `.order.xml`), symlinks, and filenames with control characters are ignored; per-customer SFTP errors are isolated so one broken directory cannot block other customers.
 4. **Mapping Package Resolution, XML Conversion & SFTP Delivery (`InterfaceProcessor` + `ConvertedInterfaceDispatcher`):**
    - `MappingInterfaceProcessor` (primary `InterfaceProcessor`, replacing `@Fallback MappingPackageInterfaceProcessor`) fetches the customer's active mapping package via `MappingPackageStorage` (`sftp-shared`), parses v3.0/v1.0 rules via `MappingPackageParser`, converts the XML via `XmlConversionEngine`, and hands the result to `SftpConvertedInterfaceDispatcher` (primary `ConvertedInterfaceDispatcher`, replacing `@Fallback LoggingConvertedInterfaceDispatcher`) to atomically deliver the converted XML into `processed/` on `sftp-runtime`.
@@ -33,17 +33,40 @@ The **Runtime** microservice is a Java 21 / Spring Boot 4 backend in the Runtime
 
 ## SFTP Folder Layout (`sftp-runtime`)
 
-Under `SFTP_RUNTIME_REMOTE_DIR` (default `/Clients`):
+Under `SFTP_RUNTIME_REMOTE_DIR` (default `/`), every stage has its own top-level folder with the
+same `<customer>/<message-type>/` structure underneath:
 
 ```text
-/Clients/
-└── <customer>/                  # e.g. nouryon
-    └── <message-type>/          # e.g. inbound, outbound
-        ├── incoming/            # customer drops .xml files here (ignores .tmp/.part/dotfiles)
-        ├── processing/          # atomically claimed: <file>.<epochMs>.<token>.processing
-        ├── processed/           # atomically delivered converted H. Essers XML (collision-safe naming)
-        └── error/               # failed files + single-line companion <file>.error.txt
+/
+├── incoming/<customer>/<message-type>/     # customer drops .xml files here (ignores .tmp/.part/dotfiles)
+├── processing/<customer>/<message-type>/   # atomically claimed: <file>.<epochMs>.<token>.processing (removed when empty)
+├── processed/<customer>/<message-type>/    # converted H. Essers XML as <name>_<date>_<time>_<hash>.xml
+└── error/<customer>/<message-type>/<name>_<date>_<time>/  # one folder per failed file + its .error.txt
 ```
+
+Example: `/incoming/nouryon/inbound/order_1.xml` ends up in
+`/processed/nouryon/inbound/order_1_2026-12-10_15-51-03_3f9a2c.xml`, or on failure in
+`/error/nouryon/inbound/order_1_2026-12-10_15-51-03/` together with `order_1.xml.error.txt`. The time is
+Belgian time (Europe/Brussels) without `:`, so files can also be downloaded to Windows; the `timestamp=`
+inside the `.error.txt` stays in UTC. In `processed/` the time is the upload time (when the file arrived in
+`incoming/`) and `3f9a2c` is the start of the SHA-256 of the converted XML, so the name identifies the
+upload: when the same upload is delivered again (after a crash before its claim was removed), the
+Runtime sees that name already exists, skips the delivery, removes the claim and logs
+`event=interface_already_delivered`. Two uploads with the same name only get the same result name when
+they arrive in the same second with identical content, and then they are the same interface. Customers often send files with the same name (e.g. `interface.xml`),
+so a name is never overwritten: when it is already taken (same file in the same second), `_2`, `_3`, ...
+is added. The Runtime checks this itself before every rename, because SFTPGo overwrites an existing target
+on rename instead of refusing it.
+
+Keeping the stages apart allows SFTP permissions per stage: customers only need write access to
+`incoming/` (and read access to their own `processed/` and `error/`), while `processing/` stays
+internal to the Runtime. The Runtime creates missing `processing/`, `processed/` and `error/` folders
+on first use, and removes `processing/<customer>/<message-type>/` (and `processing/<customer>/`) again as
+soon as they are empty, so no empty folders pile up; `incoming/<customer>/<message-type>/` is created when the customer is onboarded.
+
+**Requirement:** claiming relies on an atomic, exclusive SFTP `rename` (as SFTPGo on Linux provides).
+On a Windows/NTFS-backed SFTP server two replicas can claim the same file, which is why the
+high-volume `RuntimePipelineSftpIT` only runs on Linux.
 
 ---
 
@@ -61,7 +84,7 @@ All settings are configured via environment variables (see the root `.env.exampl
 | `SFTP_RUNTIME_PASSWORD` | *(empty — set in `.env` / K8s Secret)* | SFTP password (always redacted in logs/toString) |
 | `SFTP_RUNTIME_PRIVATE_KEY` | *(empty)* | Optional Spring resource path to SSH private key |
 | `SFTP_RUNTIME_PRIVATE_KEY_PASSPHRASE` | *(empty)* | Optional passphrase for encrypted private key (always redacted) |
-| `SFTP_RUNTIME_REMOTE_DIR` | `/Clients` | Base directory for customer interfaces |
+| `SFTP_RUNTIME_REMOTE_DIR` | `/` | Root containing the `incoming/`, `processing/`, `processed/` and `error/` stage folders |
 | `SFTP_ALLOW_UNKNOWN_KEYS` | `false` | Secure-by-default; set `true` in local `.env` or provide `SFTP_KNOWN_HOSTS` |
 | `SFTP_KNOWN_HOSTS` | *(empty)* | Optional Spring resource path to SSH `known_hosts` file |
 | `SFTP_RUNTIME_SESSION_WAIT_TIMEOUT_MS` | `10000` | Max wait time in ms to borrow a pooled SFTP session |
@@ -98,7 +121,7 @@ Spring Boot Actuator exposes `/actuator/health`, `/actuator/health/readiness`, `
 ### Kubernetes Infra Alignment & High-Volume Readiness
 
 The Kubernetes manifests in `Kubernetes/` are aligned for backlog-driven autoscaling and high-volume SFTP bursts:
-1. `common-config` sets `SFTP_RUNTIME_REMOTE_DIR=/Clients`, `SFTP_ALLOW_UNKNOWN_KEYS=true`, `RUNTIME_WORKER_CONCURRENCY=12`, `RUNTIME_POLLER_MAX_SCAN_ENTRIES=500`, `RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW=32`, and `SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true`.
+1. `common-config` sets `SFTP_RUNTIME_REMOTE_DIR=/`, `SFTP_ALLOW_UNKNOWN_KEYS=true`, `RUNTIME_WORKER_CONCURRENCY=12`, `RUNTIME_POLLER_MAX_SCAN_ENTRIES=500`, `RUNTIME_POLLER_CLAIM_SHUFFLE_WINDOW=32`, and `SFTP_RUNTIME_PARTITION_PROCESSED_BY_DATE=true`.
 2. `essers-mapping-runtime` `ServiceMonitor` scrapes `runtime-backend` on `/actuator/prometheus` every `15s`, feeding Prometheus alerts (`RuntimeSftpBacklogHigh`, `RuntimeSftpBacklogCritical`, `PvcInodesHigh`, etc.) and KEDA `ScaledObject` (`runtime-backend-scaler`) autoscaling on `max(runtime_sftp_backlog_files)` + CPU/Memory.
 3. `runtime-backend` uses HTTP Actuator probes (`/actuator/health/readiness`, `/actuator/health/liveness`) with `terminationGracePeriodSeconds: 35`.
 4. `sftp-runtime` and `sftp-shared` use SFTPGo's lock-free `memory` provider (seeded from `loaddata.json`) with `SFTPGO_COMMON__MAX_PER_HOST_CONNECTIONS=200` to eliminate SQLite-on-NFS contention, and processed files are kept archived in UTC daily folders (`processed/YYYY-MM-DD/`).

@@ -4,6 +4,8 @@ import { useHomeStore } from '../stores/homeStore'
 import iconUpload from '../assets/home/icon-upload.svg'
 import iconError from '../assets/home/icon-error.svg'
 import iconSuccess from '../assets/home/icon-success.svg'
+import { useTranslation } from '../i18n'
+import { isXmlFile } from '../services/fileType'
 
 type UploadError = 'customer' | 'type' | 'noFile' | 'file' | 'server' | null
 
@@ -15,10 +17,11 @@ type MaxLengthHintProps = {
 
 // Shown under an input when the maximum number of characters is reached
 function MaxLengthHint({ id, value, max }: Readonly<MaxLengthHintProps>) {
+  const { t } = useTranslation()
   if (value.length < max) return null
   return (
     <p id={id} aria-live="polite" className="text-[12px] text-red">
-      Maximaal {max} tekens bereikt.
+      {t('upload.maxLengthReached', { max })}
     </p>
   )
 }
@@ -28,14 +31,18 @@ const PROPOSAL_TYPE_OPTIONS = ['Inbound', 'Outbound'] as const
 
 // Upload card on the Home page (user story 60)
 function InterfaceUpload() {
+  const { t } = useTranslation()
   // Sends all chosen files of one customer to the backend in one request (see stores/homeStore.ts)
   const uploadInterface = useHomeStore((state) => state.uploadInterface)
   const serverMessage = useHomeStore((state) => state.uploadError)
   const fileInput = useRef<HTMLInputElement>(null)
+  const dragDepthRef = useRef(0)
   const [customerName, setCustomerName] = useState('')
   const [proposalType, setProposalType] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [uploadError, setUploadError] = useState<UploadError>(null)
+  const [isDragging, setIsDragging] = useState(false)
+  const [isUploading, setIsUploading] = useState(false)
   // Customer name shown in the success message after a successful upload
   const [uploadedFor, setUploadedFor] = useState<string | null>(null)
 
@@ -63,8 +70,24 @@ function InterfaceUpload() {
     setUploadedFor(null)
   }
 
+  function handleDragEnter(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    dragDepthRef.current += 1
+    setIsDragging(true)
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) {
+      setIsDragging(false)
+    }
+  }
+
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
+    dragDepthRef.current = 0
+    setIsDragging(false)
     chooseFiles(event.dataTransfer.files)
   }
 
@@ -86,20 +109,26 @@ function InterfaceUpload() {
       setUploadError('noFile')
       return
     }
-    // Only XML files are allowed, nothing is sent if one of them is not XML
-    if (files.some((file) => !file.name.toLowerCase().endsWith('.xml'))) {
+    // Only XML files are allowed (validated via file header / magic bytes, not extension)
+    const xmlChecks = await Promise.all(files.map((file) => isXmlFile(file)))
+    if (xmlChecks.some((valid) => !valid)) {
       setUploadError('file')
       return
     }
 
     // Send all files together: the AI makes one proposal for this upload
-    const succeeded = await uploadInterface(customerName.trim(), proposalType.trim(), files)
-    if (succeeded) {
-      setUploadedFor(customerName.trim())
-      // The files are sent: empty the list, so the same files are not uploaded twice by accident
-      setFiles([])
-    } else {
-      setUploadError('server')
+    setIsUploading(true)
+    try {
+      const succeeded = await uploadInterface(customerName.trim(), proposalType.trim(), files)
+      if (succeeded) {
+        setUploadedFor(customerName.trim())
+        // The files are sent: empty the list, so the same files are not uploaded twice by accident
+        setFiles([])
+      } else {
+        setUploadError('server')
+      }
+    } finally {
+      setIsUploading(false)
     }
   }
 
@@ -107,9 +136,9 @@ function InterfaceUpload() {
     <>
       <section className="flex items-start gap-5 rounded-xl border border-[#e3e3e8] bg-white p-5">
         <div className="flex w-[300px] shrink-0 flex-col gap-2">
-          <h2 className="font-['Montserrat',sans-serif] text-[16px] font-bold">Interface uploaden</h2>
+          <h2 className="font-['Montserrat',sans-serif] text-[16px] font-bold">{t('upload.heading')}</h2>
           <label htmlFor="customer-name" className="text-[12px] font-medium text-[#6b6b73]">
-            Klantnaam
+            {t('upload.customerLabel')}
           </label>
           <input
             id="customer-name"
@@ -125,7 +154,7 @@ function InterfaceUpload() {
           />
           <MaxLengthHint id="customer-name-max" value={customerName} max={MAX_CUSTOMER_LENGTH} />
           <label htmlFor="proposal-type" className="text-[12px] font-medium text-[#6b6b73]">
-            Type
+            {t('upload.typeLabel')}
           </label>
           <div className="relative">
             <select
@@ -138,7 +167,7 @@ function InterfaceUpload() {
               }}
               className="w-full cursor-pointer appearance-none rounded-lg border border-[#e3e3e8] bg-white px-3 py-[10px] pr-8 text-[13px] text-[#1c1c1f] focus:border-[#1c1c1f] focus:outline-none"
             >
-              <option value="">Selecteer type</option>
+              <option value="">{t('upload.selectType')}</option>
               {PROPOSAL_TYPE_OPTIONS.map((option) => (
                 <option key={option} value={option}>
                   {option}
@@ -158,41 +187,54 @@ function InterfaceUpload() {
         </div>
 
         <div
+          data-testid="upload-dropzone"
+          data-dragging={isDragging ? 'true' : undefined}
+          onDragEnter={handleDragEnter}
           onDragOver={(event) => event.preventDefault()}
+          onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className="flex flex-1 flex-col items-center gap-2 rounded-[10px] border border-dashed border-[#a1a1ab] bg-[#f4f4f6] px-5 py-[18px]"
+          className={`flex flex-1 flex-col items-center gap-2 rounded-[10px] border border-dashed px-5 py-[18px] transition-all duration-150 ${
+            isDragging
+              ? 'scale-[1.01] border-red bg-red-light/40'
+              : 'border-[#a1a1ab] bg-[#f4f4f6]'
+          }`}
         >
-          <img src={iconUpload} alt="" width={26} height={26} />
-          <p className="text-[13px] font-semibold">Sleep XML-bestanden hierheen</p>
+          <img
+            src={iconUpload}
+            alt=""
+            width={26}
+            height={26}
+            className={`transition-transform duration-150 ${isDragging ? '-translate-y-0.5 scale-110' : ''}`}
+          />
+          <p className="text-[13px] font-semibold">{t('upload.dropzoneTitle')}</p>
           <button
             type="button"
             onClick={() => fileInput.current?.click()}
             className="cursor-pointer rounded-lg border border-[#e3e3e8] bg-white px-4 py-[10px] text-[14px] font-semibold transition-colors hover:bg-[#f4f4f6]"
           >
-            Bestanden kiezen
+            {t('upload.chooseFiles')}
           </button>
           <input
             ref={fileInput}
             type="file"
-            accept=".xml"
             multiple
             onChange={handleFileChange}
             className="hidden"
             data-testid="file-input"
           />
-          <p className="text-[12px] text-[#6b6b73]">Alleen XML-bestanden</p>
+          <p className="text-[12px] text-[#6b6b73]">{t('upload.xmlOnlyHint')}</p>
           {files.length > 0 && (
             <ul className="flex flex-wrap justify-center gap-2">
               {files.map((file, index) => (
                 <li
                   key={`${file.name}-${index}`}
-                  className="flex items-center gap-2 rounded-full border border-[#e3e3e8] bg-white py-1 pr-2 pl-3 text-[12px] font-semibold"
+                  className="upload-chip-enter flex items-center gap-2 rounded-full border border-[#e3e3e8] bg-white py-1 pr-2 pl-3 text-[12px] font-semibold"
                 >
                   {file.name}
                   <button
                     type="button"
                     onClick={() => removeFile(index)}
-                    aria-label={`Verwijder ${file.name}`}
+                    aria-label={t('upload.removeFileAria', { filename: file.name })}
                     className="cursor-pointer rounded-full px-1 text-[14px] leading-none text-[#6b6b73] hover:bg-[#f4f4f6] hover:text-[#1c1c1f]"
                   >
                     ×
@@ -207,38 +249,39 @@ function InterfaceUpload() {
           <button
             type="button"
             onClick={handleUpload}
-            className="cursor-pointer rounded-lg bg-[#1c1c1f] px-4 py-[10px] text-[14px] font-semibold text-white transition-opacity hover:opacity-85"
+            disabled={isUploading}
+            className="cursor-pointer rounded-lg bg-[#1c1c1f] px-4 py-[10px] text-[14px] font-semibold text-white transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Uploaden
+            {t('common.upload')}
           </button>
         </div>
       </section>
 
       {uploadError && (
-        <div role="alert" className="flex items-center gap-3 rounded-lg border border-[#1c1c1f] bg-[#fee2e2] px-4 py-3">
+        <div role="alert" className="banner-enter flex items-center gap-3 rounded-lg border border-[#1c1c1f] bg-[#fee2e2] px-4 py-3">
           <img src={iconError} alt="" width={18} height={18} />
           <div className="flex flex-col gap-[2px]">
             {uploadError === 'customer' ? (
               <>
-                <p className="text-[13px] font-semibold">Upload mislukt: Vul eerst een klant in.</p>
-                <p className="text-[12px] text-[#6b6b73]">Vul de klantnaam in en probeer opnieuw.</p>
+                <p className="text-[13px] font-semibold">{t('upload.errCustomerTitle')}</p>
+                <p className="text-[12px] text-[#6b6b73]">{t('upload.errCustomerHint')}</p>
               </>
             ) : uploadError === 'type' ? (
               <>
-                <p className="text-[13px] font-semibold">Upload mislukt: vul eerst een type in.</p>
-                <p className="text-[12px] text-[#6b6b73]">Vul het type in en probeer opnieuw.</p>
+                <p className="text-[13px] font-semibold">{t('upload.errTypeTitle')}</p>
+                <p className="text-[12px] text-[#6b6b73]">{t('upload.errTypeHint')}</p>
               </>
             ) : uploadError === 'noFile' ? (
               <>
-                <p className="text-[13px] font-semibold">Upload mislukt: kies eerst een XML-bestand.</p>
-                <p className="text-[12px] text-[#6b6b73]">Kies een XML-bestand van de klant en probeer opnieuw.</p>
+                <p className="text-[13px] font-semibold">{t('upload.errNoFileTitle')}</p>
+                <p className="text-[12px] text-[#6b6b73]">{t('upload.errNoFileHint')}</p>
               </>
             ) : uploadError === 'server' ? (
               <p className="text-[13px] font-semibold">{serverMessage}</p>
             ) : (
               <>
-                <p className="text-[13px] font-semibold">Upload mislukt: dit is geen XML-bestand.</p>
-                <p className="text-[12px] text-[#6b6b73]">Kies een XML-bestand van de klant en probeer opnieuw.</p>
+                <p className="text-[13px] font-semibold">{t('upload.errFileTitle')}</p>
+                <p className="text-[12px] text-[#6b6b73]">{t('upload.errFileHint')}</p>
               </>
             )}
           </div>
@@ -246,13 +289,13 @@ function InterfaceUpload() {
       )}
 
       {uploadedFor && (
-        <div role="status" className="flex items-center gap-3 rounded-lg border border-[#1c1c1f] bg-white px-4 py-3">
+        <div role="status" className="banner-enter flex items-center gap-3 rounded-lg border border-[#1c1c1f] bg-white px-4 py-3">
           <img src={iconSuccess} alt="" width={18} height={18} />
           <div className="flex flex-col gap-[2px]">
             <p className="text-[13px] font-semibold">
-              Upload gelukt. De AI is bezig met een mapping proposal voor {uploadedFor}.
+              {t('upload.successTitle', { customer: uploadedFor })}
             </p>
-            <p className="text-[12px] text-[#6b6b73]">De status volg je hieronder bij Proposals.</p>
+            <p className="text-[12px] text-[#6b6b73]">{t('upload.successHint')}</p>
           </div>
         </div>
       )}
