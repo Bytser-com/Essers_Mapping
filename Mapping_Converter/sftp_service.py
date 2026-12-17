@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from models import MappingPackage, PackageMeta
-
 from scripts.file_type import has_excel_magic, is_excel_bytes, is_excel_file
 
 logger = logging.getLogger(__name__)

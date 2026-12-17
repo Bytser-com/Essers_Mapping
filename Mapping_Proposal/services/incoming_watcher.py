@@ -52,7 +52,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from scripts.file_type import find_xml_files
 from scripts.config import (
     ai_batch_size,
     ai_history_pairs,
@@ -67,6 +66,7 @@ from scripts.config import (
     upload_stale_seconds,
 )
 from scripts.errors import UploadTakenOver
+from scripts.file_type import find_xml_files
 from scripts.models import MappingSettings
 from scripts.upload_names import PROCESSING_SUFFIX, RETRY_SUFFIX, upload_base_name
 

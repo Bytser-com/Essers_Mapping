@@ -11,6 +11,8 @@ from pathlib import Path
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
 
+from .file_type import is_xml_file
+
 
 def _local(tag: str) -> str:
     return tag.rsplit('}', 1)[-1].split(':')[-1]
@@ -65,8 +67,6 @@ def parse_xml_files(xml_files: list[Path]) -> list[dict]:
         for (path, kind), info in sorted(found.items())
     ]
 
-
-from .file_type import is_xml_file
 
 PAIR_PATTERN = re.compile(
     r'^(?P<stem>.+?)_(?P<role>original|converted)(?:_(?P<number>\d+))?(?:\.[^.]+)?$',
