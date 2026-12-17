@@ -7,6 +7,8 @@ import iconSuccess from '../assets/home/icon-success.svg'
 import iconError from '../assets/home/icon-error.svg'
 import { useTranslation } from '../i18n'
 
+// Reads a delete or approval result that another page passed along when it navigated here.
+// Only rendered inside a router, because some tests render the page without one.
 function RouterLocationListener({
   onLocationDeleteMessage,
   onLocationApprovalMessage,
@@ -30,6 +32,8 @@ function RouterLocationListener({
   return null
 }
 
+// Proposals page (route "/"): upload card, proposals table and the result of the last
+// delete or approval as a banner on top
 function Home() {
   const { t } = useTranslation()
   const storeDeleteMessage = useProposalStore((state) => state.deleteSuccessMessage)
@@ -44,12 +48,14 @@ function Home() {
 
   const inRouter = useInRouterContext()
 
+  // The result comes from the store (set by the proposal page) or from the navigation state
   const deleteMessage = storeDeleteMessage || routerDeleteMessage
   const approvalBanner = storeApprovalMessage || routerApprovalMessage
 
   function handleDismissDelete() {
     clearDeleteSuccessMessage()
     setRouterDeleteMessage(null)
+    // Remove the message from the browser history, so going back does not show it again
     if (typeof window !== 'undefined' && window.history?.replaceState) {
       window.history.replaceState({}, '')
     }
@@ -57,6 +63,7 @@ function Home() {
 
   function handleDismissApproval() {
     clearApprovalMessage()
+    // Also clear the toast, so the same result does not pop up again on another page
     clearApprovalToast()
     setRouterApprovalMessage(null)
     if (typeof window !== 'undefined' && window.history?.replaceState) {

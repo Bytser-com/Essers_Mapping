@@ -10,14 +10,18 @@ type ActivationHistoryDialogProps = {
   onClose: () => void
 }
 
+// Which version was active when, for one customer and type, with who activated it
+// (active-history.json in Version Control). Opened from the version history page.
 export default function ActivationHistoryDialog({ company, packageType, onClose }: ActivationHistoryDialogProps) {
   const { t } = useTranslation()
   const [entries, setEntries] = useState<ActiveHistoryEntry[] | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Raising this number runs the fetch again ("Opnieuw proberen")
   const [reloadCount, setReloadCount] = useState(0)
 
   useEffect(() => {
+    // Cancelled when the dialog closes or reloads, so an old answer never replaces a newer one
     const controller = new AbortController()
     fetchActivationHistory(company, packageType, controller.signal)
       .then((data) => {
@@ -41,6 +45,7 @@ export default function ActivationHistoryDialog({ company, packageType, onClose 
     setReloadCount((c) => c + 1)
   }
 
+  // Escape closes the dialog, like the other dialogs of the app
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
@@ -117,10 +122,12 @@ export default function ActivationHistoryDialog({ company, packageType, onClose 
               <tbody>
                 {entries.map((entry, idx) => (
                   <tr
+                    // A version can be activated more than once, so the time makes the key unique
                     key={`${entry.version}-${entry.activatedAt ?? idx}`}
                     className="border-b border-line-grey last:border-b-0"
                   >
                     <td className="py-3 pl-4 pr-3 font-semibold">
+                      {/* "v2 → v3" when another version was active before, otherwise only the version */}
                       {entry.previousVersion ? (
                         <span>
                           <span className="text-grey">{entry.previousVersion}</span>
