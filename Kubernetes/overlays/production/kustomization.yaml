@@ -37,9 +37,10 @@ replicas:
     count: 2
 
 # ==============================================================================
-# CONTAINER IMAGES (PRODUCTION: Independent Version Pinning per Microservice)
-# Each service has its own `newTag` entry below, so you can release and pin
-# versions independently (e.g. frontend on v1.2.0 while mapping-proposal runs v2.0.0).
+# CONTAINER IMAGES (PRODUCTION: Bootstrap `v1.0.0` tag for initial sync)
+# Argo CD ignores `.spec.template.spec.containers[].image` (Hybrid GitOps), so
+# ongoing Production releases pin exact tested `@sha256:...` digests via
+# `.github/workflows/service-cd.yml` on `Testing -> main` merges.
 # ==============================================================================
 images:
   # 1. Preparation Stage — NGINX Frontend
