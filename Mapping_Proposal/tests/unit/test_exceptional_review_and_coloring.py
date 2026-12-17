@@ -1,11 +1,11 @@
 """Draft-first review flag and full workbook conditional formatting."""
 
-from pathlib import Path
 
 from openpyxl import load_workbook
+
+from scripts.config import ROOT
 from scripts.excel_generator import export_excel
 from scripts.mapping_validator import validate_mappings
-from scripts.config import ROOT
 
 
 def _mapping(confidence=90, priority='Medium', ai_review=True, source='/Source/Field'):

@@ -1,6 +1,7 @@
 """Customer source XMLs are always merged into an exhaustive compact JSON."""
 
 import pytest
+
 from scripts import pipeline
 from scripts.models import MappingSettings
 from scripts.prompt_builder import build_mapping_contents

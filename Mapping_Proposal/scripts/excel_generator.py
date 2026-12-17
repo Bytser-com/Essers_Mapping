@@ -9,7 +9,6 @@ from openpyxl import load_workbook
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import PatternFill
 
-
 logger = logging.getLogger(__name__)
 MAX_CELL_CHARS = 32000
 MAPPING_SHEET = 'Mapping Proposal'

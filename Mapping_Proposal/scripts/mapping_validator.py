@@ -3,9 +3,9 @@
 All structural rules live here, so the batch-retry check in the pipeline and the
 final validation can never disagree with each other.
 """
+import re
 from collections import Counter
 from decimal import Decimal, InvalidOperation
-import re
 
 # The only rule types Gemini may use (also listed in prompt.txt).
 # Only DIRECT/FIXED are generated as executable rules; BLANK means unresolved.

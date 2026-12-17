@@ -18,6 +18,7 @@ from pathlib import Path
 from .ai.base import AIProvider
 from .ai.factory import create_provider
 from .ai.service import run_ai
+from .compact_source import build_compact_source
 from .config import (
     HISTORICAL_DIR,
     OUTPUT_DIR,
@@ -30,7 +31,6 @@ from .config import (
 )
 from .errors import ConfigError, InputDataError, QuotaExceededError
 from .excel_generator import export_excel
-from .compact_source import build_compact_source
 from .experiment_tracker import ExperimentTracker
 from .historical_evidence import extract_reference_evidence
 from .mapping_validator import validate_mappings

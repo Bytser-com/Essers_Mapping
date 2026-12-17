@@ -6,15 +6,14 @@ fields and qualifier-dependent relationships. No business mapping is inferred.
 """
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from pathlib import Path
-import xml.etree.ElementTree as ET
 
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
 
 from .xml_parser import _local, _repeated_siblings
-
 
 VALUES_PER_FIELD = 3
 RECORDS_PER_SEGMENT = 4

@@ -1,6 +1,5 @@
 """Gemini decides the value/type; only deterministic Python creates FIXED syntax."""
 import json
-from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
