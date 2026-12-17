@@ -414,7 +414,7 @@ public class InterfacePoller implements SmartLifecycle {
 
     private ClaimReadResult claimAndReadCandidate(IncomingInterface candidate) {
         try {
-            ClaimReadResult result = storage.tryClaimAndRead(candidate, properties.instanceId());
+            ClaimReadResult result = storage.tryClaimAndRead(candidate);
             return result != null ? result : ClaimReadResult.alreadyClaimed();
         } catch (Exception ex) {
             LOGGER.warn("event=interface_claim_failed customer={} type={} file={} reason=\"{}\"",
@@ -427,11 +427,9 @@ public class InterfacePoller implements SmartLifecycle {
     private void processClaimedPayload(ClaimedInterface claimed, byte[] xmlContent, long startNanos) {
         try {
             processor.process(claimed, xmlContent);
-            if (processor.handlesProcessedFinalization() || finalizeProcessed(claimed, startNanos)) {
-                metrics.recordProcessed();
-                LOGGER.info("event=interface_processed customer={} type={} file={} durationMs={} destination=processed",
-                        claimed.customer(), claimed.messageType(), claimed.filename(), elapsedMillis(startNanos));
-            }
+            metrics.recordProcessed();
+            LOGGER.info("event=interface_processed customer={} type={} file={} durationMs={} destination=processed",
+                    claimed.customer(), claimed.messageType(), claimed.filename(), elapsedMillis(startNanos));
         } catch (SharedStorageException | RuntimeStorageException storageEx) {
             // Transient SFTP failure (sftp-shared or downstream storage): leave in processing/ for stale-claim recovery instead of error/.
             handleTransientStorageFailure(claimed, "process", storageEx, startNanos);
@@ -472,17 +470,6 @@ public class InterfacePoller implements SmartLifecycle {
         }
         moveToErrorSafely(claimed, classification.reason());
         metrics.recordFailed();
-    }
-
-    private boolean finalizeProcessed(ClaimedInterface claimed, long startNanos) {
-        try {
-            storage.moveToProcessed(claimed);
-            return true;
-        } catch (RuntimeStorageException storageEx) {
-            // Processing already succeeded; record storage error without moving to error/.
-            handleTransientStorageFailure(claimed, "finalize", storageEx, startNanos);
-            return false;
-        }
     }
 
     private void moveToErrorSafely(ClaimedInterface claimed, String reason) {

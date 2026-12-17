@@ -20,7 +20,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -47,18 +46,15 @@ import org.springframework.integration.file.remote.session.CachingSessionFactory
 import org.springframework.integration.sftp.session.DefaultSftpSessionFactory;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
 
-import be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode;
 import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
-import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -182,12 +178,12 @@ class SftpRuntimeInterfaceStorageIT {
         assertEquals(1, ready.size());
         assertEquals("backlog_order.xml", ready.get(0).filename());
 
-        Optional<ClaimedInterface> podAClaim = storage.tryClaim(ready.get(0), "pod-a");
-        assertTrue(podAClaim.isPresent());
-        assertFalse(podAClaim.get().claimedPath().contains("pod-a"),
-                "Claimed filename should omit pod name: " + podAClaim.get().claimedPath());
-        assertTrue(storage.tryClaim(ready.get(0), "pod-b").isEmpty());
-        assertArrayEquals(payload, storage.readBytes(podAClaim.get()));
+        ClaimReadResult.Ready podAClaim = assertInstanceOf(ClaimReadResult.Ready.class,
+                storage.tryClaimAndRead(ready.get(0)));
+        assertFalse(podAClaim.claimed().claimedPath().contains("pod-a"),
+                "Claimed filename should omit pod name: " + podAClaim.claimed().claimedPath());
+        assertInstanceOf(ClaimReadResult.AlreadyClaimed.class, storage.tryClaimAndRead(ready.get(0)));
+        assertArrayEquals(payload, podAClaim.payload());
 
         // 1s later: old upload mtime must NOT cause stale recovery
         testClock.advance(Duration.ofSeconds(1));
@@ -210,7 +206,7 @@ class SftpRuntimeInterfaceStorageIT {
     }
 
     @Test
-    @DisplayName("Real SFTP storage enforces maxFileSizeBytes, moves processed without overwrite, and writes error notes")
+    @DisplayName("Real SFTP storage enforces maxFileSizeBytes, delivers processed without overwrite, and writes error notes")
     void realSftpTransitionsAndSizeLimitWorkEndToEnd() throws Exception {
         Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/outbound"));
         Path okFile = incomingDir.resolve("order_ok.xml");
@@ -221,13 +217,6 @@ class SftpRuntimeInterfaceStorageIT {
         Files.setLastModifiedTime(okFile, FileTime.from(oldTime));
         Files.setLastModifiedTime(bigFile, FileTime.from(oldTime));
 
-        // Pre-populate processed/order_ok.xml to prove no-overwrite collision handling on real SFTP
-        Path processedDir = Files.createDirectories(sftpHome.resolve("processed/nouryon/outbound"));
-        // Same name the Runtime gives it (time is fixed by testClock), so the move really collides
-        Path existingProcessed = processedDir.resolve(
-                SftpInterfacePathSupport.withLocalTime("order_ok.xml", testClock.instant()));
-        Files.writeString(existingProcessed, "<previous/>");
-
         List<IncomingInterface> ready = storage.listReadyIncoming(Duration.ofSeconds(3));
         assertEquals(2, ready.size());
 
@@ -236,18 +225,18 @@ class SftpRuntimeInterfaceStorageIT {
         IncomingInterface bigCandidate = ready.stream()
                 .filter(f -> f.filename().equals("order_big.xml")).findFirst().orElseThrow();
 
-        ClaimedInterface okClaim = storage.tryClaim(okCandidate, "pod-1").orElseThrow();
-        storage.moveToProcessed(okClaim);
-        assertEquals("<previous/>", Files.readString(existingProcessed),
-                "Previously processed file must never be overwritten");
+        ClaimReadResult.Ready okReady = assertInstanceOf(ClaimReadResult.Ready.class,
+                storage.tryClaimAndRead(okCandidate));
+        storage.deliverConvertedToProcessed(okReady.claimed(), "<converted id=\"1\"/>".getBytes(StandardCharsets.UTF_8));
+        Path processedDir = sftpHome.resolve("processed/nouryon/outbound");
         try (var processedFiles = Files.list(processedDir)) {
-            assertEquals(2L, processedFiles.count(), "Both original and collision-safe file must exist");
+            assertEquals(1L, processedFiles.count());
         }
 
-        ClaimedInterface bigClaim = storage.tryClaim(bigCandidate, "pod-1").orElseThrow();
-        InterfacePayloadTooLargeException sizeEx =
-                assertThrows(InterfacePayloadTooLargeException.class, () -> storage.readBytes(bigClaim));
-        storage.moveToError(bigClaim, sizeEx.getClass().getSimpleName() + ": " + sizeEx.getMessage());
+        ClaimReadResult.PayloadTooLarge bigTooLarge = assertInstanceOf(ClaimReadResult.PayloadTooLarge.class,
+                storage.tryClaimAndRead(bigCandidate));
+        storage.moveToError(bigTooLarge.claimed(),
+                bigTooLarge.failure().getClass().getSimpleName() + ": " + bigTooLarge.failure().getMessage());
 
         Path errorDir = sftpHome.resolve("error/nouryon/outbound");
         assertTrue(Files.exists(TimestampedFiles.failedFile(errorDir, "order_big.xml")));
@@ -276,7 +265,7 @@ class SftpRuntimeInterfaceStorageIT {
         }
 
         SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 20, ProcessedMode.FLAT, testClock);
+                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 20, false, testClock);
 
         List<IncomingInterface> batch = cappedStorage.listReadyIncoming(Duration.ofSeconds(3));
 
@@ -290,15 +279,14 @@ class SftpRuntimeInterfaceStorageIT {
     }
 
     @Test
-    @DisplayName("Real SFTP DATE_PARTITIONED mode archives into processed/YYYY-MM-DD and self-heals if processed/ is deleted")
+    @DisplayName("Real SFTP date-partitioned mode archives into processed/YYYY-MM-DD and self-heals if processed/ is deleted")
     void realSftpDatePartitionedModeArchivesAndSelfHealsWhenParentDeleted() throws Exception {
         SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
                 new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 50,
-                ProcessedMode.DATE_PARTITIONED, testClock);
+                true, testClock);
 
         Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/outbound"));
         Instant oldTime = testClock.instant().minus(Duration.ofSeconds(30));
-        String today = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(testClock.instant());
 
         for (String name : List.of("a.xml", "b.xml")) {
             Path f = incomingDir.resolve(name);
@@ -307,11 +295,14 @@ class SftpRuntimeInterfaceStorageIT {
         }
 
         List<IncomingInterface> ready = partitionedStorage.listReadyIncoming(Duration.ofSeconds(3));
-        ClaimedInterface claimA = partitionedStorage.tryClaim(ready.get(0), "pod-1").orElseThrow();
-        partitionedStorage.moveToProcessed(claimA);
+        ClaimedInterface claimA = assertInstanceOf(ClaimReadResult.Ready.class,
+                partitionedStorage.tryClaimAndRead(ready.get(0))).claimed();
+        byte[] convertedA = "<converted name=\"a\"/>".getBytes(StandardCharsets.UTF_8);
+        partitionedStorage.deliverConvertedToProcessed(claimA, convertedA);
 
-        Path dateDir = sftpHome.resolve("processed/nouryon/outbound/" + today);
-        String processedA = SftpInterfacePathSupport.withLocalTime(claimA.filename(), testClock.instant());
+        String uploadDate = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC).format(claimA.uploadedAt());
+        Path dateDir = sftpHome.resolve("processed/nouryon/outbound/" + uploadDate);
+        String processedA = SftpInterfacePathSupport.deliveryName(claimA.filename(), claimA.uploadedAt(), convertedA);
         assertTrue(Files.exists(dateDir.resolve(processedA)));
 
         // Delete the entire processed/ parent externally while verifiedDirectories cache is warm
@@ -319,10 +310,12 @@ class SftpRuntimeInterfaceStorageIT {
         Files.delete(dateDir);
         Files.delete(dateDir.getParent());
 
-        ClaimedInterface claimB = partitionedStorage.tryClaim(ready.get(1), "pod-1").orElseThrow();
-        partitionedStorage.moveToProcessed(claimB);
+        ClaimedInterface claimB = assertInstanceOf(ClaimReadResult.Ready.class,
+                partitionedStorage.tryClaimAndRead(ready.get(1))).claimed();
+        byte[] convertedB = "<converted name=\"b\"/>".getBytes(StandardCharsets.UTF_8);
+        partitionedStorage.deliverConvertedToProcessed(claimB, convertedB);
         assertTrue(Files.exists(dateDir.resolve(
-                        SftpInterfacePathSupport.withLocalTime(claimB.filename(), testClock.instant()))),
+                        SftpInterfacePathSupport.deliveryName(claimB.filename(), claimB.uploadedAt(), convertedB))),
                 "Parent processed/ and YYYY-MM-DD/ must both be recreated automatically on cache miss");
     }
 
@@ -342,7 +335,7 @@ class SftpRuntimeInterfaceStorageIT {
         }
 
         SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 2, ProcessedMode.FLAT, testClock);
+                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 2, false, testClock);
 
         assertEquals(2, cappedStorage.recoverStaleClaims(Duration.ofMinutes(5)));
         assertEquals(2, cappedStorage.recoverStaleClaims(Duration.ofMinutes(5)));
@@ -354,27 +347,6 @@ class SftpRuntimeInterfaceStorageIT {
             assertEquals(3L, aRecovered.count());
             assertEquals(2L, bRecovered.count());
         }
-    }
-
-    @Test
-    @DisplayName("Real SFTP DELETE mode removes claimed file without creating processed/")
-    void realSftpDeleteModeRemovesClaimedFileDirectly() throws Exception {
-        SftpRuntimeInterfaceStorage deleteStorage = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 50,
-                ProcessedMode.DELETE, testClock);
-
-        Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/inbound"));
-        Path file = incomingDir.resolve("ephemeral.xml");
-        Files.writeString(file, "<order/>");
-        Files.setLastModifiedTime(file, FileTime.from(testClock.instant().minus(Duration.ofSeconds(30))));
-
-        IncomingInterface candidate = deleteStorage.listReadyIncoming(Duration.ofSeconds(3)).get(0);
-        ClaimedInterface claimed = deleteStorage.tryClaim(candidate, "pod-1").orElseThrow();
-        deleteStorage.moveToProcessed(claimed);
-
-        assertFalse(Files.exists(sftpHome.resolve("processed/nouryon/inbound")));
-        assertFalse(Files.exists(sftpHome.resolve("processing/nouryon")),
-                "Empty processing/<customer>/<type>/ and processing/<customer>/ folders are removed");
     }
 
     @Test
@@ -412,8 +384,8 @@ class SftpRuntimeInterfaceStorageIT {
         Files.writeString(first, "<RAW>first</RAW>");
         Files.setLastModifiedTime(first, FileTime.from(oldTime));
 
-        ClaimedInterface claim1 = storage.tryClaim(storage.listReadyIncoming(Duration.ofSeconds(3)).get(0), "pod-1")
-                .orElseThrow();
+        ClaimedInterface claim1 = assertInstanceOf(ClaimReadResult.Ready.class,
+                storage.tryClaimAndRead(storage.listReadyIncoming(Duration.ofSeconds(3)).get(0))).claimed();
         String delivered1 = storage.deliverConvertedToProcessed(
                 claim1, "<CONVERTED>first</CONVERTED>".getBytes(StandardCharsets.UTF_8));
         String firstName = SftpInterfacePathSupport.deliveryName("order_dup.xml", claim1.uploadedAt(),
@@ -425,8 +397,8 @@ class SftpRuntimeInterfaceStorageIT {
         Files.writeString(second, "<RAW>second</RAW>");
         Files.setLastModifiedTime(second, FileTime.from(oldTime));
 
-        ClaimedInterface claim2 = storage.tryClaim(storage.listReadyIncoming(Duration.ofSeconds(3)).get(0), "pod-1")
-                .orElseThrow();
+        ClaimedInterface claim2 = assertInstanceOf(ClaimReadResult.Ready.class,
+                storage.tryClaimAndRead(storage.listReadyIncoming(Duration.ofSeconds(3)).get(0))).claimed();
         String delivered2 = storage.deliverConvertedToProcessed(
                 claim2, "<CONVERTED>second</CONVERTED>".getBytes(StandardCharsets.UTF_8));
         assertTrue(delivered2.startsWith("/processed/nouryon/inbound/order_dup_"));
@@ -455,15 +427,16 @@ class SftpRuntimeInterfaceStorageIT {
     void realSftpDeliverConvertedDatePartitionedAndCleansStaleConvertedTemp() throws Exception {
         SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
                 new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 50,
-                ProcessedMode.DATE_PARTITIONED, testClock);
+                true, testClock);
 
         Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/outbound"));
         Path file = incomingDir.resolve("dated.xml");
         Files.writeString(file, "<RAW/>");
         Files.setLastModifiedTime(file, FileTime.from(testClock.instant().minus(Duration.ofSeconds(30))));
 
-        ClaimedInterface claimed = partitionedStorage.tryClaim(
-                partitionedStorage.listReadyIncoming(Duration.ofSeconds(3)).get(0), "pod-1").orElseThrow();
+        ClaimedInterface claimed = assertInstanceOf(ClaimReadResult.Ready.class,
+                partitionedStorage.tryClaimAndRead(
+                        partitionedStorage.listReadyIncoming(Duration.ofSeconds(3)).get(0))).claimed();
         String delivered = partitionedStorage.deliverConvertedToProcessed(
                 claimed, "<SHP_DATED/>".getBytes(StandardCharsets.UTF_8));
 
@@ -501,7 +474,8 @@ class SftpRuntimeInterfaceStorageIT {
 
         // Claim the first file so processing/ is warmed in verifiedDirectories cache
         IncomingInterface c1 = storage.listReadyIncoming(Duration.ofSeconds(3)).get(0);
-        ClaimedInterface claimed1 = storage.tryClaim(c1, "pod-1").orElseThrow();
+        ClaimedInterface claimed1 = assertInstanceOf(ClaimReadResult.Ready.class,
+                storage.tryClaimAndRead(c1)).claimed();
 
         // Externally delete processing/ (with that claim) while verifiedDirectories cache is still warm
         Path processingDir = sftpHome.resolve("processing/nouryon/outbound");
@@ -509,14 +483,13 @@ class SftpRuntimeInterfaceStorageIT {
         Files.delete(processingDir);
         assertFalse(Files.exists(processingDir));
 
-        // Second file arrives: tryClaim must detect missing processing/, recreate it, and claim immediately!
+        // Second file arrives: tryClaimAndRead must detect missing processing/, recreate it, and claim immediately!
         Path second = incomingDir.resolve("second.xml");
         Files.writeString(second, "<order id=\"2\"/>");
         Files.setLastModifiedTime(second, FileTime.from(oldTime));
 
         IncomingInterface c2 = storage.listReadyIncoming(Duration.ofSeconds(3)).get(0);
-        Optional<ClaimedInterface> claimed2 = storage.tryClaim(c2, "pod-1");
-        assertTrue(claimed2.isPresent(), "tryClaim must recreate externally deleted processing/ and claim immediately");
+        assertInstanceOf(ClaimReadResult.Ready.class, storage.tryClaimAndRead(c2));
         assertTrue(Files.exists(processingDir));
     }
 
@@ -591,8 +564,8 @@ class SftpRuntimeInterfaceStorageIT {
         Files.setLastModifiedTime(first, FileTime.from(oldTime));
 
         // Claiming warms processing/ in the verifiedDirectories cache
-        ClaimedInterface claim1 = storage.tryClaim(storage.listReadyIncoming(Duration.ofSeconds(3)).get(0), "pod-1")
-                .orElseThrow();
+        ClaimedInterface claim1 = assertInstanceOf(ClaimReadResult.Ready.class,
+                storage.tryClaimAndRead(storage.listReadyIncoming(Duration.ofSeconds(3)).get(0))).claimed();
 
         // Externally remove processing/ (with that claim) while verifiedDirectories cache is warm
         Path processingDir = sftpHome.resolve("processing/nouryon/inbound");
@@ -636,16 +609,16 @@ class SftpRuntimeInterfaceStorageIT {
         IncomingInterface bigCandidate = ready.stream()
                 .filter(f -> f.filename().equals("single_big.xml")).findFirst().orElseThrow();
 
-        ClaimReadResult firstAttempt = storage.tryClaimAndRead(okCandidate, "pod-1");
+        ClaimReadResult firstAttempt = storage.tryClaimAndRead(okCandidate);
         ClaimReadResult.Ready claimedOk = assertInstanceOf(ClaimReadResult.Ready.class, firstAttempt);
         assertArrayEquals(okPayload, claimedOk.payload());
         assertFalse(Files.exists(okFile));
 
         // Second pod racing on the same incoming file observes AlreadyClaimed
-        assertInstanceOf(ClaimReadResult.AlreadyClaimed.class, storage.tryClaimAndRead(okCandidate, "pod-2"));
+        assertInstanceOf(ClaimReadResult.AlreadyClaimed.class, storage.tryClaimAndRead(okCandidate));
 
         // Oversized file returns PayloadTooLarge with ClaimedInterface handle for quarantine
-        ClaimReadResult bigAttempt = storage.tryClaimAndRead(bigCandidate, "pod-1");
+        ClaimReadResult bigAttempt = storage.tryClaimAndRead(bigCandidate);
         ClaimReadResult.PayloadTooLarge tooLarge = assertInstanceOf(ClaimReadResult.PayloadTooLarge.class, bigAttempt);
         storage.moveToError(tooLarge.claimed(), tooLarge.failure().getMessage());
         assertTrue(Files.exists(TimestampedFiles.failedFile(sftpHome.resolve("error/nouryon/outbound"), "single_big.xml")));
@@ -670,9 +643,9 @@ class SftpRuntimeInterfaceStorageIT {
         // Pod 1 warms its verifiedDirectories cache for /processing, /processing/nouryon, /processing/nouryon/outbound
         List<IncomingInterface> ready = storage.listReadyIncoming(Duration.ofSeconds(3));
         ClaimReadResult.Ready r1 = assertInstanceOf(ClaimReadResult.Ready.class,
-                storage.tryClaimAndRead(ready.get(0), "pod-1"));
+                storage.tryClaimAndRead(ready.get(0)));
         ClaimReadResult.Ready r2 = assertInstanceOf(ClaimReadResult.Ready.class,
-                pod2.tryClaimAndRead(ready.get(1), "pod-2"));
+                pod2.tryClaimAndRead(ready.get(1)));
 
         // Pod 1 finishes while f2 is still active; Pod 2 finishes last and removes /processing/nouryon/outbound and /processing/nouryon
         storage.deliverConvertedToProcessed(r1.claimed(), "<c id=\"1\"/>".getBytes(StandardCharsets.UTF_8));
@@ -685,7 +658,7 @@ class SftpRuntimeInterfaceStorageIT {
         Files.setLastModifiedTime(f3, FileTime.from(oldTime));
         List<IncomingInterface> nextReady = storage.listReadyIncoming(Duration.ofSeconds(3));
         ClaimReadResult.Ready r3 = assertInstanceOf(ClaimReadResult.Ready.class,
-                storage.tryClaimAndRead(nextReady.get(0), "pod-1"));
+                storage.tryClaimAndRead(nextReady.get(0)));
         assertEquals("f3.xml", r3.claimed().filename());
         assertArrayEquals("<o id=\"3\"/>".getBytes(StandardCharsets.UTF_8), r3.payload());
     }
@@ -699,15 +672,16 @@ class SftpRuntimeInterfaceStorageIT {
 
         SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
                 new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 50,
-                ProcessedMode.DATE_PARTITIONED, midnightClock);
+                true, midnightClock);
 
         Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/outbound"));
         Path xml = incomingDir.resolve("midnight.xml");
         Files.writeString(xml, "<RAW/>");
         Files.setLastModifiedTime(xml, FileTime.from(beforeMidnight.minusSeconds(10)));
 
-        ClaimedInterface firstClaim = partitionedStorage.tryClaim(
-                partitionedStorage.listReadyIncoming(Duration.ofSeconds(3)).get(0), "pod-1").orElseThrow();
+        ClaimedInterface firstClaim = assertInstanceOf(ClaimReadResult.Ready.class,
+                partitionedStorage.tryClaimAndRead(
+                        partitionedStorage.listReadyIncoming(Duration.ofSeconds(3)).get(0))).claimed();
         byte[] converted = "<SHP_MIDNIGHT/>".getBytes(StandardCharsets.UTF_8);
         String firstDelivered = partitionedStorage.deliverConvertedToProcessed(firstClaim, converted);
         assertTrue(firstDelivered.startsWith("/processed/nouryon/outbound/2026-12-10/"));

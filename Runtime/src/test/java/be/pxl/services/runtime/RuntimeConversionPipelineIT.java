@@ -15,7 +15,6 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -46,7 +45,6 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Fallback;
 import org.springframework.context.annotation.Primary;
 import org.springframework.integration.file.remote.session.CachingSessionFactory;
 import org.springframework.integration.sftp.session.DefaultSftpSessionFactory;
@@ -60,6 +58,7 @@ import org.w3c.dom.NodeList;
 import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.config.RuntimeSftpProperties;
 import be.pxl.services.runtime.config.SharedSftpProperties;
+import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.ConvertedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
@@ -73,9 +72,7 @@ import be.pxl.services.runtime.metrics.RuntimeMetrics;
 import be.pxl.services.runtime.poller.InterfacePoller;
 import be.pxl.services.runtime.processor.ConvertedInterfaceDispatcher;
 import be.pxl.services.runtime.processor.InterfaceProcessor;
-import be.pxl.services.runtime.processor.LoggingConvertedInterfaceDispatcher;
 import be.pxl.services.runtime.processor.MappingInterfaceProcessor;
-import be.pxl.services.runtime.processor.MappingPackageInterfaceProcessor;
 import be.pxl.services.runtime.processor.SftpConvertedInterfaceDispatcher;
 import be.pxl.services.runtime.storage.RuntimeInterfaceStorage;
 import be.pxl.services.runtime.storage.SftpMappingPackageStorage;
@@ -147,7 +144,13 @@ class RuntimeConversionPipelineIT {
         CopyOnWriteArrayList<ConvertedInterface> dispatched = new CopyOnWriteArrayList<>();
         PipelineHarness harness = buildPipelineHarness(
                 sharedServer, runtimeServer, "it", Clock.systemUTC(),
-                Function.identity(), ignored -> dispatched::add);
+                Function.identity(), storage -> {
+                    SftpConvertedInterfaceDispatcher realDispatcher = new SftpConvertedInterfaceDispatcher(storage);
+                    return converted -> {
+                        dispatched.add(converted);
+                        realDispatcher.dispatch(converted);
+                    };
+                });
 
         // 4. Start poller and wait for all 3 incoming files to complete their lifecycle
         Path nouryonProcessedDir = runtimeServer.home.resolve("processed/nouryon/inbound");
@@ -377,11 +380,8 @@ class RuntimeConversionPipelineIT {
     }
 
     @Test
-    @DisplayName("Spring wiring: MappingInterfaceProcessor and SftpConvertedInterfaceDispatcher are primary while fallbacks stay @Fallback")
-    void springWiresMappingInterfaceProcessorAndSftpDispatcherAsPrimary() {
-        assertThat(MappingPackageInterfaceProcessor.class.isAnnotationPresent(Fallback.class)).isTrue();
-        assertThat(LoggingConvertedInterfaceDispatcher.class.isAnnotationPresent(Fallback.class)).isTrue();
-
+    @DisplayName("Spring wiring: MappingInterfaceProcessor and SftpConvertedInterfaceDispatcher are wired by default and overridable")
+    void springWiresMappingInterfaceProcessorAndSftpDispatcherByDefault() {
         try (ConfigurableApplicationContext defaultContext = new SpringApplicationBuilder(RuntimeApplication.class)
                 .web(WebApplicationType.NONE)
                 .properties("runtime.poller.enabled=false")
@@ -389,11 +389,9 @@ class RuntimeConversionPipelineIT {
 
             InterfaceProcessor processor = defaultContext.getBean(InterfaceProcessor.class);
             assertThat(processor).isInstanceOf(MappingInterfaceProcessor.class);
-            assertThat(processor.handlesProcessedFinalization()).isTrue();
 
             ConvertedInterfaceDispatcher dispatcher = defaultContext.getBean(ConvertedInterfaceDispatcher.class);
             assertThat(dispatcher).isInstanceOf(SftpConvertedInterfaceDispatcher.class);
-            assertThat(dispatcher.handlesProcessedFinalization()).isTrue();
         }
 
         // Verify a @Primary custom ConvertedInterfaceDispatcher overrides cleanly when needed
@@ -539,18 +537,8 @@ class RuntimeConversionPipelineIT {
         }
 
         @Override
-        public Optional<ClaimedInterface> tryClaim(IncomingInterface candidate, String instanceId) {
-            return delegate.tryClaim(candidate, instanceId);
-        }
-
-        @Override
-        public byte[] readBytes(ClaimedInterface claimed) {
-            return delegate.readBytes(claimed);
-        }
-
-        @Override
-        public void moveToProcessed(ClaimedInterface claimed) {
-            delegate.moveToProcessed(claimed);
+        public ClaimReadResult tryClaimAndRead(IncomingInterface candidate) {
+            return delegate.tryClaimAndRead(candidate);
         }
 
         @Override

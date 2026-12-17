@@ -1,7 +1,6 @@
 package be.pxl.services.runtime.processor;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
@@ -191,30 +190,6 @@ class MappingInterfaceProcessorTest {
                 .isInstanceOf(InvalidXmlException.class);
 
         verifyNoInteractions(convertedInterfaceDispatcher);
-    }
-
-    @Test
-    void loggingConvertedInterfaceDispatcher_validatesAndLogs() {
-        LoggingConvertedInterfaceDispatcher dispatcher = new LoggingConvertedInterfaceDispatcher();
-
-        assertThatThrownBy(() -> dispatcher.dispatch(null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("convertedInterface");
-
-        ConvertedInterface converted = new ConvertedInterface(
-                sampleClaimedInterface(),
-                "3.0.0",
-                "<SHP/>".getBytes(StandardCharsets.UTF_8));
-        assertThatCode(() -> dispatcher.dispatch(converted)).doesNotThrowAnyException();
-        assertThat(dispatcher.handlesProcessedFinalization()).isFalse();
-    }
-
-    @Test
-    void handlesProcessedFinalization_delegatesToDispatcher() {
-        when(convertedInterfaceDispatcher.handlesProcessedFinalization()).thenReturn(false, true);
-
-        assertThat(processor.handlesProcessedFinalization()).isFalse();
-        assertThat(processor.handlesProcessedFinalization()).isTrue();
     }
 
     private static ClaimedInterface sampleClaimedInterface() {

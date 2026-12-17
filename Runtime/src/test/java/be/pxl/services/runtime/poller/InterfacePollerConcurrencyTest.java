@@ -7,7 +7,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -23,6 +22,7 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 import be.pxl.services.runtime.config.RuntimePollerProperties;
+import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
 import be.pxl.services.runtime.metrics.RuntimeMetrics;
@@ -59,6 +59,7 @@ class InterfacePollerConcurrencyTest {
             try {
                 firstWaveStarted.countDown();
                 releaseFirstWave.await(5, TimeUnit.SECONDS);
+                storage.deliverConvertedToProcessed(claimed, xml);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             } finally {
@@ -108,7 +109,10 @@ class InterfacePollerConcurrencyTest {
         int concurrency = 3;
         InMemoryAtomicStorage storage = new InMemoryAtomicStorage(fileCount);
         CountDownLatch allProcessed = new CountDownLatch(fileCount);
-        InterfaceProcessor processor = (claimed, xml) -> allProcessed.countDown();
+        InterfaceProcessor processor = (claimed, xml) -> {
+            storage.deliverConvertedToProcessed(claimed, xml);
+            allProcessed.countDown();
+        };
 
         ThreadPoolTaskScheduler realScheduler = new ThreadPoolTaskScheduler();
         realScheduler.setPoolSize(2);
@@ -148,6 +152,7 @@ class InterfacePollerConcurrencyTest {
         Set<String> processedNames = ConcurrentHashMap.newKeySet();
 
         InterfaceProcessor processor = (claimed, xml) -> {
+            storage.deliverConvertedToProcessed(claimed, xml);
             totalInvocations.incrementAndGet();
             processedNames.add(claimed.filename());
         };
@@ -296,28 +301,25 @@ class InterfacePollerConcurrencyTest {
         }
 
         @Override
-        public Optional<ClaimedInterface> tryClaim(IncomingInterface candidate, String instanceId) {
+        public ClaimReadResult tryClaimAndRead(IncomingInterface candidate) {
             byte[] payload = incoming.remove(candidate.filename());
             if (payload == null) {
-                return Optional.empty();
+                return ClaimReadResult.alreadyClaimed();
             }
-            String claimedPath = PROCESSING_DIR + "/" + candidate.filename() + "." + instanceId + ".processing";
+            String claimedPath = PROCESSING_DIR + "/" + candidate.filename() + ".processing";
             processing.put(claimedPath, payload);
             notifyProgress();
-            return Optional.of(new ClaimedInterface(
-                    candidate.customer(), candidate.messageType(), candidate.filename(), claimedPath));
+            ClaimedInterface claimed = new ClaimedInterface(
+                    candidate.customer(), candidate.messageType(), candidate.filename(), claimedPath);
+            return ClaimReadResult.ready(claimed, payload);
         }
 
         @Override
-        public byte[] readBytes(ClaimedInterface claimed) {
-            return processing.getOrDefault(claimed.claimedPath(), new byte[0]);
-        }
-
-        @Override
-        public void moveToProcessed(ClaimedInterface claimed) {
+        public String deliverConvertedToProcessed(ClaimedInterface claimed, byte[] convertedXml) {
             processing.remove(claimed.claimedPath());
             processed.add(claimed.filename());
             notifyProgress();
+            return "/processed/" + claimed.customer() + "/" + claimed.messageType() + "/" + claimed.filename();
         }
 
         @Override

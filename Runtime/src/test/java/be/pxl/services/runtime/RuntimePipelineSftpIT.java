@@ -43,10 +43,14 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import tools.jackson.databind.ObjectMapper;
 
 import be.pxl.services.runtime.config.RuntimePollerProperties;
+import be.pxl.services.runtime.config.RuntimeSftpProperties;
 import be.pxl.services.runtime.config.SharedSftpProperties;
+import be.pxl.services.runtime.mapping.MappingPackageParser;
+import be.pxl.services.runtime.mapping.XmlConversionEngine;
 import be.pxl.services.runtime.metrics.RuntimeMetrics;
 import be.pxl.services.runtime.poller.InterfacePoller;
-import be.pxl.services.runtime.processor.MappingPackageInterfaceProcessor;
+import be.pxl.services.runtime.processor.MappingInterfaceProcessor;
+import be.pxl.services.runtime.processor.SftpConvertedInterfaceDispatcher;
 import be.pxl.services.runtime.storage.SftpMappingPackageStorage;
 import be.pxl.services.runtime.storage.SftpRuntimeInterfaceStorage;
 
@@ -114,7 +118,7 @@ class RuntimePipelineSftpIT {
         Clock clock = Clock.systemUTC();
         SftpRuntimeInterfaceStorage runtimeStorage = new SftpRuntimeInterfaceStorage(
                 new SftpRemoteFileTemplate(runtimeFactory),
-                new be.pxl.services.runtime.config.RuntimeSftpProperties(
+                new RuntimeSftpProperties(
                         "127.0.0.1", runtimeSshServer.getPort(), RUNTIME_USER, runtimePass,
                         null, null, null, "/", true, 5_000L, 5_000, 1_048_576L),
                 clock
@@ -150,9 +154,13 @@ class RuntimePipelineSftpIT {
         scheduler.initialize();
         workerExecutor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("it-worker-", 0).factory());
 
+        MappingPackageParser parser = new MappingPackageParser();
+        XmlConversionEngine conversionEngine = new XmlConversionEngine();
+        MappingInterfaceProcessor mappingProcessor = new MappingInterfaceProcessor(
+                packageStorage, parser, conversionEngine, new SftpConvertedInterfaceDispatcher(runtimeStorage));
         poller = new InterfacePoller(
                 runtimeStorage,
-                new MappingPackageInterfaceProcessor(packageStorage),
+                mappingProcessor,
                 pollerProps,
                 metrics,
                 scheduler,
@@ -202,9 +210,15 @@ class RuntimePipelineSftpIT {
                 """);
         Files.writeString(nouryonPkgDir.resolve("MPackage.json"), """
                 {
-                  "schema_version": "1.0",
+                  "schema_version": "3.0",
                   "meta": { "client_name": "nouryon", "package_version": "v2", "package_type": "inbound" },
-                  "mappings": [ { "target": "Order/Id", "source": "IDOC/ID" } ]
+                  "mappings": [
+                    {
+                      "mapping_type": "1:1",
+                      "target_path": "/Order/Id",
+                      "expression": { "type": "field", "path": "/order/@id" }
+                    }
+                  ]
                 }
                 """);
 
@@ -287,9 +301,15 @@ class RuntimePipelineSftpIT {
                     """);
             Files.writeString(pkgDir.resolve("MPackage.json"), """
                     {
-                      "schema_version": "1.0",
+                      "schema_version": "3.0",
                       "meta": { "client_name": "%s", "package_version": "v1", "package_type": "inbound" },
-                      "mappings": [ { "target": "Order/Id", "source": "IDOC/ID" } ]
+                      "mappings": [
+                        {
+                          "mapping_type": "1:1",
+                          "target_path": "/Order/Id",
+                          "expression": { "type": "field", "path": "/order/@id" }
+                        }
+                      ]
                     }
                     """.formatted(customer));
 
@@ -327,7 +347,8 @@ class RuntimePipelineSftpIT {
                 new ObjectMapper(),
                 clock
         );
-        MappingPackageInterfaceProcessor baseProcessor = new MappingPackageInterfaceProcessor(sharedPkgCache);
+        MappingPackageParser parser = new MappingPackageParser();
+        XmlConversionEngine conversionEngine = new XmlConversionEngine();
 
         try {
             for (int p = 1; p <= 3; p++) {
@@ -337,13 +358,14 @@ class RuntimePipelineSftpIT {
 
                 SftpRuntimeInterfaceStorage podStorage = new SftpRuntimeInterfaceStorage(
                         new SftpRemoteFileTemplate(podFactory),
-                        new be.pxl.services.runtime.config.RuntimeSftpProperties(
+                        new RuntimeSftpProperties(
                                 "127.0.0.1", runtimeSshServer.getPort(), RUNTIME_USER, "",
-                                null, null, null, "/", true, 5_000L, 5_000, 1_048_576L,
-                                true, be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode.DATE_PARTITIONED),
+                                null, null, null, "/", true, 5_000L, 5_000, 1_048_576L, true),
                         new RuntimePollerProperties(true, 100L, 25L, 0L, 8, 300_000L, 60_000L, 10, "pod-" + p, 60, 16, 15_000L),
                         clock
                 );
+                MappingInterfaceProcessor podProcessor = new MappingInterfaceProcessor(
+                        sharedPkgCache, parser, conversionEngine, new SftpConvertedInterfaceDispatcher(podStorage));
 
                 RuntimeMetrics podMetrics = new RuntimeMetrics(new SimpleMeterRegistry()) {
                     @Override
@@ -372,7 +394,7 @@ class RuntimePipelineSftpIT {
                 InterfacePoller podPoller = new InterfacePoller(
                         podStorage,
                         (claimed, xml) -> {
-                            baseProcessor.process(claimed, xml);
+                            podProcessor.process(claimed, xml);
                             totalInvocations.incrementAndGet();
                             processedKeys.add(claimed.customer() + "/" + claimed.filename());
                         },

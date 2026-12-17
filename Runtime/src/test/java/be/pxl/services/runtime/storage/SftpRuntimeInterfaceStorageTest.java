@@ -11,7 +11,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Optional;
 
 import org.apache.sshd.common.SshException;
 import org.apache.sshd.sftp.client.SftpClient;
@@ -28,7 +27,6 @@ import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
 import be.pxl.services.runtime.domain.ClaimReadResult;
 import be.pxl.services.runtime.domain.ClaimedInterface;
 import be.pxl.services.runtime.domain.IncomingInterface;
-import be.pxl.services.runtime.exception.InterfacePayloadTooLargeException;
 import be.pxl.services.runtime.exception.RuntimeStorageException;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -142,16 +140,22 @@ class SftpRuntimeInterfaceStorageTest {
     }
 
     @Test
-    @DisplayName("tryClaim embeds claim epochMillis and 6-char token without pod name and tolerates mkdir race")
-    void tryClaimRenamesFileWithClaimTimestampAndToleratesMkdirRace() throws Exception {
+    @DisplayName("tryClaimAndRead embeds claim epochMillis and 6-char token, tolerates mkdir race, and reads payload")
+    void tryClaimAndReadRenamesWithClaimTimestampToleratesMkdirRaceAndReadsPayload() throws Exception {
         IncomingInterface candidate = sampleIncoming();
+        byte[] expected = "<DELVRY03><IDOC/></DELVRY03>".getBytes(StandardCharsets.UTF_8);
         when(session.exists("/processing/nouryon/outbound")).thenReturn(false, true);
         doThrow(new IOException("Directory already exists"))
                 .when(session).mkdir("/processing/nouryon/outbound");
+        doAnswer(invocation -> {
+            OutputStream out = invocation.getArgument(1);
+            out.write(expected);
+            return null;
+        }).when(session).read(anyString(), any(OutputStream.class));
 
-        Optional<ClaimedInterface> claimed = storage.tryClaim(candidate, "runtime-pod.1");
+        ClaimReadResult result = storage.tryClaimAndRead(candidate);
 
-        assertTrue(claimed.isPresent());
+        ClaimReadResult.Ready ready = assertInstanceOf(ClaimReadResult.Ready.class, result);
         verify(session).mkdir("/processing/nouryon/outbound");
         ArgumentCaptor<String> targetCaptor = ArgumentCaptor.forClass(String.class);
         verify(session).rename(eq(candidate.remotePath()), targetCaptor.capture());
@@ -160,102 +164,39 @@ class SftpRuntimeInterfaceStorageTest {
                 + FIXED_NOW.toEpochMilli() + ".";
         assertTrue(claimedPath.startsWith(expectedPrefix), "Unexpected claimedPath: " + claimedPath);
         assertTrue(claimedPath.endsWith(".processing"));
-        assertFalse(claimedPath.contains("runtime-pod"), "Pod name must not be embedded in claimedPath: " + claimedPath);
         String token = claimedPath.substring(expectedPrefix.length(), claimedPath.length() - ".processing".length());
         assertTrue(token.matches("[0-9a-f]{6}"), "Expected 6-char hex token, got: " + token);
-        assertEquals(claimedPath, claimed.get().claimedPath());
+        assertEquals(claimedPath, ready.claimed().claimedPath());
+        assertArrayEquals(expected, ready.payload());
     }
 
     @Test
-    @DisplayName("tryClaim returns empty Optional when another pod already claimed the file (NO_SUCH_FILE)")
-    void tryClaimReturnsEmptyWhenAlreadyClaimed() throws Exception {
-        IncomingInterface candidate = sampleIncoming();
-        when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
-        doThrow(new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "No such file"))
-                .when(session).rename(eq(candidate.remotePath()), anyString());
-
-        Optional<ClaimedInterface> claimed = storage.tryClaim(candidate, "runtime-pod-2");
-
-        assertTrue(claimed.isEmpty());
-    }
-
-    @Test
-    @DisplayName("tryClaim throws RuntimeStorageException when parent directory is missing during mkdir")
-    void tryClaimThrowsWhenParentDirectoryMissingDuringMkdir() throws Exception {
+    @DisplayName("tryClaimAndRead throws RuntimeStorageException when parent directory is missing during mkdir")
+    void tryClaimAndReadThrowsWhenParentDirectoryMissingDuringMkdir() throws Exception {
         IncomingInterface candidate = sampleIncoming();
         when(session.exists("/processing/nouryon/outbound")).thenReturn(false);
         doThrow(new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "Parent missing"))
                 .when(session).mkdir("/processing/nouryon/outbound");
 
-        assertThrows(RuntimeStorageException.class, () -> storage.tryClaim(candidate, "runtime-pod-1"));
+        assertThrows(RuntimeStorageException.class, () -> storage.tryClaimAndRead(candidate));
     }
 
     @Test
-    @DisplayName("tryClaim throws RuntimeStorageException on non-race SFTP errors")
-    void tryClaimThrowsOnStorageFailure() throws Exception {
+    @DisplayName("tryClaimAndRead returns PayloadTooLarge when stream exceeds maxFileSizeBytes")
+    void tryClaimAndReadRejectsOversizedPayloadInStream() throws Exception {
         IncomingInterface candidate = sampleIncoming();
-        when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
-        doThrow(new SftpException(SftpConstants.SSH_FX_PERMISSION_DENIED, "Permission denied"))
-                .when(session).rename(eq(candidate.remotePath()), anyString());
-
-        assertThrows(RuntimeStorageException.class, () -> storage.tryClaim(candidate, "runtime-pod-1"));
-    }
-
-    @Test
-    @DisplayName("readBytes reads claimed XML payload completely in memory within size limit")
-    void readBytesStreamsXmlInMemory() throws Exception {
-        ClaimedInterface claimed = sampleClaimed();
-        byte[] expected = "<DELVRY03><IDOC/></DELVRY03>".getBytes(StandardCharsets.UTF_8);
-        doAnswer(invocation -> {
-            OutputStream out = invocation.getArgument(1);
-            out.write(expected);
-            return null;
-        }).when(session).read(eq(claimed.claimedPath()), any(OutputStream.class));
-
-        byte[] actual = storage.readBytes(claimed);
-
-        assertArrayEquals(expected, actual);
-    }
-
-    @Test
-    @DisplayName("readBytes rejects oversized payload upfront via SftpClient.stat() in zero downloaded bytes")
-    void readBytesRejectsOversizedPayloadViaStat() throws Exception {
-        ClaimedInterface claimed = sampleClaimed();
-        SftpClient sftpClient = mock(SftpClient.class);
-        SftpClient.Attributes attrs = new SftpClient.Attributes();
-        attrs.setSize(MAX_FILE_BYTES + 100);
-        when(session.getClientInstance()).thenReturn(sftpClient);
-        when(sftpClient.stat(claimed.claimedPath())).thenReturn(attrs);
-
-        assertThrows(InterfacePayloadTooLargeException.class, () -> storage.readBytes(claimed));
-        verify(session, never()).read(anyString(), any(OutputStream.class));
-    }
-
-    @Test
-    @DisplayName("readBytes throws InterfacePayloadTooLargeException when stream exceeds maxFileSizeBytes")
-    void readBytesRejectsOversizedPayloadInStream() throws Exception {
-        ClaimedInterface claimed = sampleClaimed();
         byte[] oversized = new byte[(int) MAX_FILE_BYTES + 1];
+        when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
         doAnswer(invocation -> {
             OutputStream out = invocation.getArgument(1);
             out.write(oversized);
             return null;
-        }).when(session).read(eq(claimed.claimedPath()), any(OutputStream.class));
+        }).when(session).read(anyString(), any(OutputStream.class));
 
-        assertThrows(InterfacePayloadTooLargeException.class, () -> storage.readBytes(claimed));
-    }
+        ClaimReadResult result = storage.tryClaimAndRead(candidate);
 
-    @Test
-    @DisplayName("moveToProcessed adds the Belgian time and numbers the name instead of overwriting an existing file")
-    void moveToProcessedHandlesCollisions() throws Exception {
-        ClaimedInterface claimed = sampleClaimed();
-        when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
-        when(session.exists("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml")).thenReturn(true);
-
-        storage.moveToProcessed(claimed);
-
-        verify(session).rename(claimed.claimedPath(), "/processed/nouryon/outbound/order_1_2026-11-27_13-00-00_2.xml");
-        verify(session, never()).rename(claimed.claimedPath(), "/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml");
+        ClaimReadResult.PayloadTooLarge tooLarge = assertInstanceOf(ClaimReadResult.PayloadTooLarge.class, result);
+        assertEquals("order_1.xml", tooLarge.claimed().filename());
     }
 
     @Test
@@ -373,21 +314,24 @@ class SftpRuntimeInterfaceStorageTest {
     }
 
     @Test
-    @DisplayName("Verified directories are cached across claims/moves and recreated automatically if removed externally")
+    @DisplayName("Verified directories are cached across claims/deliveries and recreated automatically if removed externally")
     void verifiedDirectoryCacheSkipsRedundantExistsAndRecoversWhenDeleted() throws Exception {
         IncomingInterface f1 = sampleIncoming();
         IncomingInterface f2 = new IncomingInterface(
                 "nouryon", "outbound", "order_2.xml", "/incoming/nouryon/outbound/order_2.xml", FIXED_NOW.minusSeconds(30)
         );
+        byte[] converted = "<SHP/>".getBytes(StandardCharsets.UTF_8);
+        String target1 = "/processed/nouryon/outbound/" + SftpInterfacePathSupport.deliveryName("order_1.xml", f1.lastModified(), converted);
+        String target2 = "/processed/nouryon/outbound/" + SftpInterfacePathSupport.deliveryName("order_2.xml", f2.lastModified(), converted);
         when(session.exists("/processing/nouryon/outbound")).thenReturn(true);
         when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
-        when(session.exists("/processed/nouryon/outbound/order_1_2026-11-27_13-00-00.xml")).thenReturn(false);
-        when(session.exists("/processed/nouryon/outbound/order_2_2026-11-27_13-00-00.xml")).thenReturn(false);
+        when(session.exists(target1)).thenReturn(false);
+        when(session.exists(target2)).thenReturn(false);
 
-        ClaimedInterface c1 = storage.tryClaim(f1, "pod-1").orElseThrow();
-        ClaimedInterface c2 = storage.tryClaim(f2, "pod-1").orElseThrow();
-        storage.moveToProcessed(c1);
-        storage.moveToProcessed(c2);
+        ClaimedInterface c1 = assertInstanceOf(ClaimReadResult.Ready.class, storage.tryClaimAndRead(f1)).claimed();
+        ClaimedInterface c2 = assertInstanceOf(ClaimReadResult.Ready.class, storage.tryClaimAndRead(f2)).claimed();
+        storage.deliverConvertedToProcessed(c1, converted);
+        storage.deliverConvertedToProcessed(c2, converted);
 
         verify(session, times(1)).exists("/processing/nouryon/outbound");
         verify(session, times(1)).exists("/processed/nouryon/outbound");
@@ -396,16 +340,17 @@ class SftpRuntimeInterfaceStorageTest {
         ClaimedInterface c3 = new ClaimedInterface(
                 "nouryon", "outbound", "order_3.xml", "/processing/nouryon/outbound/order_3.xml.claim.processing"
         );
+        String target3 = "/processed/nouryon/outbound/" + delivered("order_3.xml", converted);
         when(session.exists("/processed/nouryon/outbound")).thenReturn(false);
-        when(session.exists("/processed/nouryon/outbound/order_3_2026-11-27_13-00-00.xml")).thenReturn(false);
+        when(session.exists(target3)).thenReturn(false);
         doThrow(new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "No such file"))
                 .doNothing()
-                .when(session).rename(c3.claimedPath(), "/processed/nouryon/outbound/order_3_2026-11-27_13-00-00.xml");
+                .when(session).rename(anyString(), eq(target3));
 
-        storage.moveToProcessed(c3);
+        storage.deliverConvertedToProcessed(c3, converted);
 
         verify(session).mkdir("/processed/nouryon/outbound");
-        verify(session, times(2)).rename(c3.claimedPath(), "/processed/nouryon/outbound/order_3_2026-11-27_13-00-00.xml");
+        verify(session, times(2)).rename(anyString(), eq(target3));
     }
 
     @Test
@@ -536,38 +481,6 @@ class SftpRuntimeInterfaceStorageTest {
     }
 
     @Test
-    @DisplayName("moveToProcessed partitions files into processed/YYYY-MM-DD when partitionProcessedByDate is enabled")
-    void moveToProcessedPartitionsByUtcDateWhenEnabled() throws Exception {
-        SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
-                template, "/", MAX_FILE_BYTES, 500, true, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
-        ClaimedInterface claimed = sampleClaimed();
-        when(session.exists("/processed/nouryon/outbound")).thenReturn(false);
-        when(session.exists("/processed/nouryon/outbound/2026-11-27")).thenReturn(false);
-        when(session.exists("/processed/nouryon/outbound/2026-11-27/order_1_2026-11-27_13-00-00.xml")).thenReturn(false);
-
-        partitionedStorage.moveToProcessed(claimed);
-
-        verify(session).mkdir("/processed/nouryon/outbound");
-        verify(session).mkdir("/processed/nouryon/outbound/2026-11-27");
-        verify(session).rename(claimed.claimedPath(), "/processed/nouryon/outbound/2026-11-27/order_1_2026-11-27_13-00-00.xml");
-    }
-
-    @Test
-    @DisplayName("moveToProcessed deletes claimed file directly when ProcessedMode.DELETE is configured")
-    void moveToProcessedDeletesClaimedFileInDeleteMode() throws Exception {
-        SftpRuntimeInterfaceStorage deleteStorage = new SftpRuntimeInterfaceStorage(
-                template, "/", MAX_FILE_BYTES, 500,
-                be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode.DELETE,
-                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
-        ClaimedInterface claimed = sampleClaimed();
-
-        deleteStorage.moveToProcessed(claimed);
-
-        verify(session).remove(claimed.claimedPath());
-        verify(session, never()).rename(anyString(), anyString());
-    }
-
-    @Test
     @DisplayName("recoverStaleClaims streams processing/ via SftpClient.openDir/listDir with cap and closes handle")
     void recoverStaleClaimsStreamsWithCapAndClosesHandle() throws Exception {
         SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
@@ -613,8 +526,8 @@ class SftpRuntimeInterfaceStorageTest {
     }
 
     @Test
-    @DisplayName("deliverConvertedToProcessed respects DATE_PARTITIONED mode and falls back to flat processed/ in DELETE mode")
-    void deliverConvertedToProcessedRespectsDatePartitionedAndProtectsDeleteMode() throws Exception {
+    @DisplayName("deliverConvertedToProcessed partitions into processed/YYYY-MM-DD when partitionProcessedByDate is enabled")
+    void deliverConvertedToProcessedRespectsPartitionProcessedByDate() throws Exception {
         SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
                 template, "/", MAX_FILE_BYTES, 500, true, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
         ClaimedInterface claimed = sampleClaimed();
@@ -629,17 +542,6 @@ class SftpRuntimeInterfaceStorageTest {
         assertEquals("/processed/nouryon/outbound/2026-11-27/" + delivered("order_1.xml", converted), partitionedPath);
         verify(session).mkdir("/processed/nouryon/outbound/2026-11-27");
         verify(session).remove(claimed.claimedPath());
-
-        SftpRuntimeInterfaceStorage deleteStorage = new SftpRuntimeInterfaceStorage(
-                template, "/", MAX_FILE_BYTES, 500,
-                be.pxl.services.runtime.config.RuntimeSftpProperties.ProcessedMode.DELETE,
-                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
-        when(session.exists("/processed/nouryon/outbound")).thenReturn(true);
-        when(session.exists("/processed/nouryon/outbound/" + delivered("order_1.xml", converted))).thenReturn(false);
-
-        String fallbackPath = deleteStorage.deliverConvertedToProcessed(claimed, converted);
-
-        assertEquals("/processed/nouryon/outbound/" + delivered("order_1.xml", converted), fallbackPath);
     }
 
     @Test
@@ -810,7 +712,7 @@ class SftpRuntimeInterfaceStorageTest {
             return null;
         }).when(session).read(anyString(), any(OutputStream.class));
 
-        ClaimReadResult result = storage.tryClaimAndRead(candidate, "runtime-pod-1");
+        ClaimReadResult result = storage.tryClaimAndRead(candidate);
 
         ClaimReadResult.Ready ready = assertInstanceOf(ClaimReadResult.Ready.class, result);
         assertArrayEquals(expected, ready.payload());
@@ -828,7 +730,7 @@ class SftpRuntimeInterfaceStorageTest {
         doThrow(new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "No such file"))
                 .when(session).rename(eq(candidate.remotePath()), anyString());
 
-        ClaimReadResult result = storage.tryClaimAndRead(candidate, "runtime-pod-2");
+        ClaimReadResult result = storage.tryClaimAndRead(candidate);
 
         assertInstanceOf(ClaimReadResult.AlreadyClaimed.class, result);
         verify(session, never()).read(anyString(), any(OutputStream.class));
@@ -845,7 +747,7 @@ class SftpRuntimeInterfaceStorageTest {
         when(session.getClientInstance()).thenReturn(sftpClient);
         when(sftpClient.stat(anyString())).thenReturn(attrs);
 
-        ClaimReadResult result = storage.tryClaimAndRead(candidate, "runtime-pod-1");
+        ClaimReadResult result = storage.tryClaimAndRead(candidate);
 
         ClaimReadResult.PayloadTooLarge tooLarge = assertInstanceOf(ClaimReadResult.PayloadTooLarge.class, result);
         assertEquals("order_1.xml", tooLarge.claimed().filename());
@@ -866,7 +768,7 @@ class SftpRuntimeInterfaceStorageTest {
                 })
                 .when(session).read(anyString(), any(OutputStream.class));
 
-        ClaimReadResult result = storage.tryClaimAndRead(candidate, "runtime-pod-1");
+        ClaimReadResult result = storage.tryClaimAndRead(candidate);
 
         ClaimReadResult.Ready ready = assertInstanceOf(ClaimReadResult.Ready.class, result);
         assertArrayEquals(expected, ready.payload());
@@ -883,7 +785,7 @@ class SftpRuntimeInterfaceStorageTest {
         doThrow(new SftpException(SftpConstants.SSH_FX_FAILURE, "Transient NFS error"))
                 .when(session).read(anyString(), any(OutputStream.class));
 
-        ClaimReadResult result = storage.tryClaimAndRead(candidate, "runtime-pod-1");
+        ClaimReadResult result = storage.tryClaimAndRead(candidate);
 
         ClaimReadResult.TransientReadFailure failure =
                 assertInstanceOf(ClaimReadResult.TransientReadFailure.class, result);
@@ -899,7 +801,7 @@ class SftpRuntimeInterfaceStorageTest {
         doThrow(new SftpException(SftpConstants.SSH_FX_PERMISSION_DENIED, "Permission denied"))
                 .when(session).rename(eq(candidate.remotePath()), anyString());
 
-        assertThrows(RuntimeStorageException.class, () -> storage.tryClaimAndRead(candidate, "runtime-pod-1"));
+        assertThrows(RuntimeStorageException.class, () -> storage.tryClaimAndRead(candidate));
     }
 
     private IncomingInterface sampleIncoming() {

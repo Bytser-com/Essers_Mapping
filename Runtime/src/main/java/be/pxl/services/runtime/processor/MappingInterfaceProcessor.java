@@ -2,8 +2,6 @@ package be.pxl.services.runtime.processor;
 
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
 import be.pxl.services.runtime.domain.ActiveMappingPackage;
@@ -21,7 +19,6 @@ import be.pxl.services.runtime.storage.MappingPackageStorage;
  * customer interface, parses its rules, converts the XML document, and dispatches the result.
  */
 @Component
-@Primary
 public class MappingInterfaceProcessor implements InterfaceProcessor {
 
     private final MappingPackageStorage mappingPackageStorage;
@@ -33,7 +30,7 @@ public class MappingInterfaceProcessor implements InterfaceProcessor {
             MappingPackageStorage mappingPackageStorage,
             MappingPackageParser mappingPackageParser,
             XmlConversionEngine xmlConversionEngine,
-            @Qualifier("sftpConvertedInterfaceDispatcher") ConvertedInterfaceDispatcher convertedInterfaceDispatcher) {
+            ConvertedInterfaceDispatcher convertedInterfaceDispatcher) {
         this.mappingPackageStorage = Objects.requireNonNull(
                 mappingPackageStorage, "mappingPackageStorage must not be null");
         this.mappingPackageParser = Objects.requireNonNull(
@@ -68,10 +65,5 @@ public class MappingInterfaceProcessor implements InterfaceProcessor {
         byte[] convertedXml = xmlConversionEngine.convert(xmlContent, definition);
         convertedInterfaceDispatcher.dispatch(
                 new ConvertedInterface(claimedInterface, activePackage.version(), convertedXml));
-    }
-
-    @Override
-    public boolean handlesProcessedFinalization() {
-        return convertedInterfaceDispatcher.handlesProcessedFinalization();
     }
 }
