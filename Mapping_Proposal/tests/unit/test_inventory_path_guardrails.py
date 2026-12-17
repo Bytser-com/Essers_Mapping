@@ -51,7 +51,7 @@ def test_invalid_parent_is_non_executable_blank_and_candidate_is_advisory():
     assert row['rule_type'] == 'BLANK'
     assert row['source_path'] == ''
     assert row['confidence'] == 0
-    assert row['requires_review'] is False
+    assert row['requires_review'] is True
     assert row['review_priority'] == 'Low'
     assert row['transformation'] == ''
     assert exact in row['reason']
@@ -79,7 +79,7 @@ def test_bad_fixed_expression_is_downgraded_without_executable_text():
     assert not rejected and issues
     [row] = accepted
     assert (row['rule_type'], row['transformation'], row['fixed_value']) == ('BLANK', '', '')
-    assert row['requires_review'] is False
+    assert row['requires_review'] is True
 
 
 def test_duplicate_target_is_one_blank_review_row():
@@ -89,6 +89,7 @@ def test_duplicate_target_is_one_blank_review_row():
                                                     [{'path': '/Target/LOADINGGRP'}])
     assert len(accepted) == 1
     assert accepted[0]['rule_type'] == 'BLANK'
+    assert accepted[0]['requires_review'] is True
     assert accepted[0]['source_path'] == ''
     assert len(rejected) == 1
     assert any('Multiple proposals' in str(issue) for issue in issues)
@@ -109,7 +110,7 @@ def test_review_workbook_shows_safe_blank_not_raw_invalid_path(tmp_path):
     assert row['D3'].value is None
     assert row['H3'].value == 'BLANK'
     assert row['I3'].value is None
-    assert row['K3'].value == 'No'
+    assert row['K3'].value == 'Yes'
     assert '/Source/Item/LADGR' in row['L3'].value
     assert incorrect not in row['L3'].value
     book.close()

@@ -61,7 +61,7 @@ def test_invalid_fixed_type_or_value_is_safe_blank(value, kind):
     assert row['transformation'] == ''
     assert row['fixed_value'] == ''
     assert row['fixed_type'] == ''
-    assert row['requires_review'] is False  # Gemini supplied False; Python keeps it.
+    assert row['requires_review'] is True  # Invalid FIXED was downgraded to BLANK.
     assert row['review_question']
 
 

@@ -117,8 +117,9 @@ def _normalize_confidence(value, problems: list[str]) -> int:
     return confidence
 
 
-# Gemini owns the exceptional-review decision. Validation findings remain
-# independent of that decision and are recorded in validation_issues.json.
+# Gemini owns exceptional-review decisions for DIRECT and FIXED.
+# Python adds only one review rule: every final BLANK requires review.
+# Technical validation findings remain independent in validation_issues.json.
 
 
 def _add_review_question(mapping: dict, question: str) -> None:
@@ -163,13 +164,12 @@ def _safe_unresolved_mapping(mapping: dict, source_paths: set[str], problems: li
         question = (f'Which valid inventory source field or justified FIXED value and datatype '
                     f'should populate {target_path}?')
 
-    # Preserve the AI's review decision even when a technically invalid rule is
-    # downgraded to an inert BLANK. Technical defects remain separately audited.
-    ai_review = mapping.get('requires_review') is True
+    # A rejected executable rule becomes an unresolved BLANK and must be reviewed.
+    # Keep Gemini's priority; technical defects remain separately audited.
     ai_priority = mapping.get('review_priority', '')
     mapping.update({
         'source_path': '', 'rule_type': 'BLANK', 'confidence': 0,
-        'requires_review': ai_review, 'review_priority': ai_priority,
+        'requires_review': True, 'review_priority': ai_priority,
         'reason': reason, 'fixed_value': '', 'fixed_type': '', 'transformation': '',
         'condition': '', 'lookup': '', 'loop': '',
         'review_question': question,
@@ -181,7 +181,7 @@ def _safe_unresolved_mapping(mapping: dict, source_paths: set[str], problems: li
 
 def _normalize_mapping(mapping: dict, source_paths: set[str],
                        source_fields: list[dict], target_fields: list[dict]) -> list[str]:
-    """Safely normalize executable fields without changing the AI review flag."""
+    """Validate executable fields; force review only for final BLANK rules."""
     ai_review = mapping.get('requires_review') is True
     rule, problems = structural_problems(mapping, source_paths)
     # Invalid source paths and unsupported executable fields can never become
@@ -227,7 +227,7 @@ def _normalize_mapping(mapping: dict, source_paths: set[str],
     mapping['source_path'] = source_path
     mapping['rule_type'] = rule
     mapping['confidence'] = _normalize_confidence(mapping['confidence'], problems)
-    mapping['requires_review'] = ai_review
+    mapping['requires_review'] = ai_review or rule == 'BLANK'
     if mapping['requires_review'] and not _clean(mapping.get('review_question')):
         if rule in {'BLANK', 'NOT_MAPPED', 'REVIEW_REQUIRED'}:
             _add_review_question(mapping, f'Which source or business rule should populate {target_path}?')
@@ -255,6 +255,7 @@ def _resolve_duplicate_targets(accepted: list[dict], rejected: list[dict],
             message = 'Multiple proposals returned for the same requested target'
             mapping.update({
                 'source_path': '', 'rule_type': 'BLANK', 'confidence': 0,
+                'requires_review': True,
                 'reason': 'Conflicting proposals need analyst selection; no executable mapping was selected.',
                 'fixed_value': '', 'fixed_type': '', 'transformation': '', 'condition': '',
                 'lookup': '', 'loop': '',

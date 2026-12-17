@@ -43,13 +43,14 @@ def test_unsupported_rule_type_is_not_accepted_as_executable():
     assert any('Unknown rule type' in error for error in errors)
 
 
-def test_blank_review_flag_is_preserved_from_gemini():
+def test_final_blank_always_requires_review_even_if_gemini_says_no():
     rows, rejected, issues = validate_mappings(
         [_mapping(rule='BLANK', requires_review=False)], [],
         [{'path': '/Target/Line/Value'}],
     )
     assert not rejected and not issues
-    assert rows[0]['requires_review'] is False
+    assert rows[0]['requires_review'] is True
+    assert rows[0]['review_question']
     rows, _, _ = validate_mappings(
         [_mapping(rule='BLANK', requires_review=True)], [],
         [{'path': '/Target/Line/Value'}],

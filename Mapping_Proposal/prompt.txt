@@ -82,7 +82,7 @@ RESPONSE AND REVIEW FIELDS
 - The v8 workbook has NO separate Evidence or Risk category fields. Do NOT generate evidence or risk_category properties.
 - Keep condition and lookup empty; they are legacy non-executable compatibility fields and are not part of the v8 mapping columns.
 - Keep any unused schema-defined string field empty, especially fixed_value and fixed_type for DIRECT/BLANK; do not add fields beyond the response schema. transformation is NOT a response-schema field: Python generates Excel calculations only after validation.
-- Gemini alone decides requires_review and review_priority for each proposal. Python validates technical correctness and may replace unsafe mappings with non-executable BLANK, but does not apply its own exceptional-review threshold.
+- Gemini decides requires_review and review_priority for DIRECT and FIXED proposals. Python applies one deterministic exception: every final BLANK rule (including one created by technical validation) has Requires review=Yes. No additional confidence or repetition thresholds are applied by Python.
 - review_priority is internal review metadata, not a transformation or separate mapping rule.
 - Avoid certainty claims about business correctness. Structural and historical resemblance do not replace analyst approval.
 

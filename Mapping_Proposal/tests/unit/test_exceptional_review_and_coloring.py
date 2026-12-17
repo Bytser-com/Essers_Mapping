@@ -54,7 +54,14 @@ def test_high_confidence_corresponding_repetitions_do_not_override_gemini_yes():
     assert mapping['requires_review'] is True
 
 
-def test_excel_records_gemini_flag_even_for_blank(tmp_path):
+def test_fixed_rule_keeps_gemini_no():
+    row = _validate(dict(_mapping(confidence=85, ai_review=False, source=''),
+                         rule_type='FIXED', fixed_value='370', fixed_type='I'))
+    assert row['rule_type'] == 'FIXED'
+    assert row['requires_review'] is False
+
+
+def test_excel_keeps_gemini_flags_and_marks_blank_for_review(tmp_path):
     template = ROOT / 'templates' / 'mapping_template.xlsx'
     yes = _validate(_mapping(confidence=90, ai_review=True))
     no = _validate(_mapping(confidence=35, ai_review=False))
@@ -68,9 +75,9 @@ def test_excel_records_gemini_flag_even_for_blank(tmp_path):
     book = load_workbook(out)
     try:
         ws = book['Mapping Proposal']
-        assert [ws[f'K{i}'].value for i in range(3, 6)] == ['Yes', 'No', 'No']
+        assert [ws[f'K{i}'].value for i in range(3, 6)] == ['Yes', 'No', 'Yes']
         from scripts.excel_generator import _summary_values
-        assert _summary_values(rows, [], [], [])['Aantal mappings die review vereisen'] == 1
+        assert _summary_values(rows, [], [], [])['Aantal mappings die review vereisen'] == 2
     finally:
         book.close()
 
