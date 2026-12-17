@@ -91,7 +91,7 @@ def test_schema_excludes_transformations_and_requires_fixed_type():
 
 
 def test_prompt_defers_executable_syntax_to_python():
-    prompt = build_mapping_contents([], [{'path': TARGET}], [{'path': TARGET}], [], [])
+    prompt = build_mapping_contents([], [{'path': TARGET}], [{'path': TARGET}], [], compact_source={'paths': [], 'tree': {}})
     assert 'Python alone constructs the executable FIXED(...) expression' in prompt
     assert 'NEVER a transformation' in prompt
 

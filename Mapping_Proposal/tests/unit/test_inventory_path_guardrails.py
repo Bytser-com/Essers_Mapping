@@ -32,7 +32,7 @@ def test_model_gets_exact_full_source_paths_in_compact_json(tmp_path):
     exact = '/DELVRY03/IDOC/E1EDL20/E1EDL24/LADGR'
     assert compact['paths'] == [exact]
     prompt = build_mapping_contents(source_fields, [{'path': '/Target/LOADINGGRP'}],
-                                    [{'path': '/Target/LOADINGGRP'}], [], [],
+                                    [{'path': '/Target/LOADINGGRP'}], [],
                                     compact_source=compact)
     assert exact in prompt
     assert 'COPY a complete string from `paths` verbatim' in prompt
@@ -142,7 +142,7 @@ def test_prompt_separates_target_schema_from_source_path_allowlist():
                'tree': {'Original': {'Item': {'POSNR': {'$': ['10'], '#': [1, 1]}}}},
                'records': {}, 'record_groups_omitted': 0}
     prompt = build_mapping_contents(source_fields, target_fields, target_fields,
-                                    [], [], compact_source=compact)
+                                    [], compact_source=compact)
     assert 'target field or segment names need NOT appear anywhere in the source files' in prompt
     assert 'target segment names NEVER need to exist' in prompt
     assert 'CONVERSION between different customers/interfaces' in prompt

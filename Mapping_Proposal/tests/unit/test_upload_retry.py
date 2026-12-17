@@ -187,7 +187,7 @@ def test_real_pipeline_restores_first_batch_after_transient_second_batch_failure
         return client
 
     monkeypatch.setattr(pipeline, 'create_provider', make_client)
-    settings = MappingSettings(history_pairs=1, source_samples=1, limit_targets=3, batch_size=1)
+    settings = MappingSettings(history_pairs=1, limit_targets=3, batch_size=1)
     watcher = IncomingWatcher(incoming, store, settings=settings, run=pipeline.run_mapping)
     assert watcher.run_once() == 1
     assert len(seen) == 2
@@ -250,7 +250,7 @@ def test_pipeline_succeeds_when_output_dir_outside_root(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, 'run_ai', fake_gemini)
     monkeypatch.setattr(pipeline, 'create_provider',
                         lambda name, settings: SimpleNamespace(close=lambda: None))
-    settings = MappingSettings(history_pairs=1, source_samples=1, limit_targets=1, batch_size=1)
+    settings = MappingSettings(history_pairs=1, limit_targets=1, batch_size=1)
     watcher = IncomingWatcher(incoming, store, settings=settings, run=pipeline.run_mapping)
     assert watcher.run_once() == 1
     [proposal] = store.list_proposals()

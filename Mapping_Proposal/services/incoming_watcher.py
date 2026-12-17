@@ -46,7 +46,6 @@ from scripts.config import (
     ai_retry_delay_seconds,
     ai_retry_max_attempts,
     ai_retry_max_delay_seconds,
-    ai_source_samples,
     incoming_dir,
     incoming_poll_seconds,
 )
@@ -338,7 +337,6 @@ def default_watcher(run: RunMapping | None = None) -> IncomingWatcher:
     """Watcher with the configured folder and storage (INCOMING_DIR, SFTP_SHARED_*, AI_LIMIT_TARGETS)."""
     return IncomingWatcher(incoming_dir(), ProposalStore(proposal_storage()),
                            MappingSettings(limit_targets=ai_limit_targets(),
-                                           source_samples=ai_source_samples(),
                                            history_pairs=ai_history_pairs(),
                                            batch_size=ai_batch_size()), run)
 

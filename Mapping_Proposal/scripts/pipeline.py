@@ -41,7 +41,6 @@ from .xml_parser import (
     discover_historical_pairs,
     parse_xml_files,
     select_historical_examples,
-    select_raw_examples,
 )
 
 logger = logging.getLogger(__name__)
@@ -143,8 +142,7 @@ class _Inputs:
     source_fields: list[dict]
     all_target_fields: list[dict]
     target_fields: list[dict]
-    source_docs: list[dict]
-    compact_source: dict | None
+    compact_source: dict
     historical_docs: list[dict]
     batches: list[list[dict]]
     first_request_chars: int
@@ -157,8 +155,8 @@ def _prepare(settings: MappingSettings) -> _Inputs:
     except ValueError as error:
         raise ConfigError(str(error)) from error
 
-    # Python scans ALL files, so the lists of valid source and target paths are
-    # complete, even though the AI provider only receives a few example documents.
+    # Python scans ALL customer XMLs and builds one compact source representation.
+    # The full set of valid paths remains available to deterministic validation.
     # settings.source_dir is set when a run belongs to a proposal (services/proposal_runner.py).
     # Only the XML files directly in the folder: uploads waiting in subfolders of
     # data/source/ (see services/incoming_watcher.py) are not part of this run.
@@ -194,30 +192,25 @@ def _prepare(settings: MappingSettings) -> _Inputs:
     if settings.limit_targets:
         target_fields = target_fields[:settings.limit_targets]
 
-    # Compact mode replaces BOTH the verbose source inventory sent to the AI
-    # and raw source XML samples with ONE JSON tree assembled from all files.
-    # The source_fields list remains for local validation and is not duplicated
-    # in the compact-mode request. Historical pairs stay untouched.
+    # One exhaustive, bounded JSON source representation; no raw customer XML
+    # examples are sent to the model. Historical pairs retain their raw format.
     try:
-        compact_source = (build_compact_source(source_files, source_fields)
-                          if settings.source_format == 'compact-json' else None)
-        source_docs = (select_raw_examples(source_files, settings.source_samples, settings.max_source_chars)
-                       if settings.source_format == 'legacy' and settings.source_samples else [])
+        compact_source = build_compact_source(source_files, source_fields)
         historical_docs = select_historical_examples(pairs, settings.history_pairs)
     except ValueError as error:
         raise InputDataError(str(error)) from error
-    # Split the requested targets into batches of --batch-size fields per request.
-    batches = [target_fields[i:i + settings.batch_size]
-               for i in range(0, len(target_fields), settings.batch_size)]
-    # Build the first request only to report its size in the preview.
+    # Default: one request for every selected target. A positive batch size is
+    # an internal fallback for unusually large outputs, never a frontend choice.
+    size = settings.batch_size or len(target_fields)
+    batches = [target_fields[i:i + size] for i in range(0, len(target_fields), size)]
     first_contents = build_mapping_contents(
-        source_fields, batches[0], all_target_fields, source_docs, historical_docs,
+        source_fields, batches[0], all_target_fields, historical_docs,
         compact_source=compact_source,
     )
     return _Inputs(
         source_files=source_files, pairs=pairs, converted_files=converted_files,
         source_fields=source_fields, all_target_fields=all_target_fields,
-        target_fields=target_fields, source_docs=source_docs, compact_source=compact_source,
+        target_fields=target_fields, compact_source=compact_source,
         historical_docs=historical_docs, batches=batches,
         first_request_chars=len(first_contents),
     )
@@ -234,15 +227,11 @@ def _preview(inputs: _Inputs, settings: MappingSettings) -> PreviewResult:
         converted_file_count=len(inputs.converted_files),
         target_path_count=len(inputs.all_target_fields),
         selected_target_count=len(inputs.target_fields),
-        source_documents=[d['filename'] for d in inputs.source_docs],
         historical_documents=[f"{p['company']}/{p['pair_id']}" for p in inputs.historical_docs],
         first_request_chars=inputs.first_request_chars,
         batch_count=len(inputs.batches),
-        source_budget_warning=(settings.source_format == 'legacy' and
-                               len(inputs.source_docs) < settings.source_samples),
-        source_format=settings.source_format,
-        compact_source_chars=(len(json.dumps(inputs.compact_source, ensure_ascii=False,
-                               separators=(',', ':'))) if inputs.compact_source is not None else 0),
+        compact_source_chars=len(json.dumps(inputs.compact_source, ensure_ascii=False,
+                                            separators=(',', ':'))),
     )
 
 
@@ -257,17 +246,11 @@ def log_preview(preview: PreviewResult) -> None:
                 f'{preview.source_field_count} unique source fields.')
     logger.info(f'Target format: {preview.converted_file_count} historical converted XML files; '
                 f'{preview.target_path_count} total paths, {preview.selected_target_count} selected.')
-    logger.info(f'Source format: {preview.source_format}')
-    if preview.source_format == 'compact-json':
-        logger.info(f'Merged customer JSON payload: {preview.compact_source_chars:,} characters; raw customer XMLs: 0')
-    else:
-        logger.info(f'Raw customer XMLs provided to AI: {len(preview.source_documents)}')
-        logger.info('  ' + (', '.join(preview.source_documents) or '(none; legacy source inventory only)'))
+    logger.info('Source format: compact-json (standard)')
+    logger.info(f'Merged customer JSON payload: {preview.compact_source_chars:,} characters; raw customer XMLs: 0')
     logger.info(f'Matched historical pairs provided to AI: {len(preview.historical_documents)}')
     logger.info('  ' + (', '.join(preview.historical_documents) or '(none)'))
     logger.info(f'First request size: {preview.first_request_chars:,} characters; batches: {preview.batch_count}')
-    if preview.source_budget_warning:
-        logger.warning('Not all requested raw customer examples fit the character budget.')
 
 
 # ---------------------------------------------------------------------------
@@ -302,12 +285,9 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     run_settings = {
         'provider': provider, 'model': model, 'history_direction': settings.history_direction,
         'history_pairs_per_company': settings.history_pairs,
-        'source_format': settings.source_format,
-        'source_samples': settings.source_samples if settings.source_format == 'legacy' else 0,
-        'max_source_chars': settings.max_source_chars,
+        'source_format': 'compact-json',
         'target_paths': [f['path'] for f in inputs.target_fields],
-        'batch_size': settings.batch_size,
-        'selected_source_docs': [d['filename'] for d in inputs.source_docs],
+        'batch_size': len(inputs.batches[0]),
         'selected_history_docs': [p['company'] + '/' + p['pair_id'] for p in inputs.historical_docs],
     }
     data_files = [
@@ -317,9 +297,7 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
     prompt_hash = hashlib.sha256(PROMPT_PATH.read_bytes()).hexdigest()
     code_hash = code_fingerprint()
     signature = job_signature(run_settings, dataset_hash, prompt_hash, code_hash)
-    source_label = (f'source{settings.source_samples}' if settings.source_format == 'legacy'
-                    else 'sourcecompact')
-    name = (f'history{settings.history_pairs}_{source_label}'
+    name = (f'history{settings.history_pairs}_sourcecompact'
             f'_targets{len(inputs.target_fields)}_{signature[:8]}')
     # Each unique job gets its own folder under output/runs/.
     run_dir = RUNS_DIR / name
@@ -331,17 +309,17 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
             'dataset_version': dataset_hash[:12],
             'prompt_sha256': prompt_hash,
             'code_version': code_hash[:12],
-            'source_format': settings.source_format,
+            'source_format': 'compact-json',
             'first_request_chars': inputs.first_request_chars,
-            'compact_source_chars': (len(json.dumps(inputs.compact_source, ensure_ascii=False, separators=(',', ':')))
-                                     if inputs.compact_source is not None else 0),
+            'compact_source_chars': len(json.dumps(inputs.compact_source, ensure_ascii=False,
+                                                    separators=(',', ':'))),
             'history_pairs_per_company': settings.history_pairs,
             'historical_pairs_sent': len(inputs.historical_docs),
-            'source_samples_requested': (settings.source_samples if settings.source_format == 'legacy' else 0),
-            'source_samples_sent': len(inputs.source_docs),
+            'source_samples_requested': 0,
+            'source_samples_sent': 0,
             'target_segment': settings.target_segment,
             'targets_requested': len(inputs.target_fields),
-            'batch_size': settings.batch_size,
+            'batch_size': len(inputs.batches[0]),
             'batches_total': len(inputs.batches),
         },
     )
@@ -352,23 +330,19 @@ def run_mapping(settings: MappingSettings) -> MappingResult:
         'code_sha256': code_hash,
         'source_files_read_by_python': len(inputs.source_files),
         'historical_pairs_discovered': len(inputs.pairs),
-        'source_format': settings.source_format,
-        'raw_customer_examples': [d['filename'] for d in inputs.source_docs],
+        'source_format': 'compact-json',
+        'raw_customer_examples': [],
         'historical_examples': [
             {'company': p['company'], 'pair_id': p['pair_id'],
              'original': p['original_filename'], 'converted': p['converted_filename']}
             for p in inputs.historical_docs
         ],
         'note': ('The model sees one merged customer JSON and the full target path inventory; '
-                 'historical pairs are unchanged. Only bounded representative values are included.'
-                 if inputs.compact_source is not None else
-                 'Legacy mode: the model sees selected raw examples plus full source/target path lists.'),
+                 'historical pairs are unchanged. Only bounded representative values are included.'),
     })
-    if inputs.compact_source is not None:
-        # Inspectable single artifact containing everything sent for new-customer
-        # source context (target inventory and historical XML are separate).
-        save_json(run_dir / 'merged_source.json', inputs.compact_source)
-        logger.info('Merged source JSON saved: %s', run_dir / 'merged_source.json')
+    # Inspectable customer-source context (targets/history are separate).
+    save_json(run_dir / 'merged_source.json', inputs.compact_source)
+    logger.info('Merged source JSON saved: %s', run_dir / 'merged_source.json')
     logger.info(f'Output folder: {run_dir}')
     logger.info('Experiment tracking: output/experiments.csv and output/experiments/ (global log)')
     # 'stage' records where a failure happened, for the experiment log.
@@ -535,7 +509,7 @@ def _map_batch(inputs: _Inputs, batch: list[dict], provider: str, model: str,
     target_paths = {field['path'] for field in batch}
     batch_proposals = run_ai(
         inputs.source_fields, batch, all_target_fields=inputs.all_target_fields,
-        source_documents=inputs.source_docs, historical_pairs=inputs.historical_docs,
+        historical_pairs=inputs.historical_docs,
         compact_source=inputs.compact_source,
         provider=provider, model=model, on_event=tracker.event,
         adapter=adapter,

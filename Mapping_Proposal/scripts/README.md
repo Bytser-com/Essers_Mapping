@@ -292,15 +292,15 @@ From the `Mapping_Proposal/` folder:
 # Preview selected examples without contacting the AI provider
 python main.py --preview
 
-# Default run: 1 historical pair per company, 2 source examples,
-# first 10 target fields
+# Default run: merged JSON from all source XMLs, one historical pair per
+# company, all target fields in one request
 python main.py
 
 # Increase the context step by step
-python main.py --history-pairs 2 --source-samples 3
+python main.py --history-pairs 2
 
 # Map all discovered target fields (rather than just the first 10)
-python main.py --history-pairs 2 --source-samples 3 --limit-targets 0
+python main.py --history-pairs 2 --limit-targets 0
 ```
 
 `--history-pairs 2` means **two original/converted pairs per historical company**, not two historical pairs total. More examples consume more tokens; keep an eye on model limits and costs.
@@ -313,7 +313,7 @@ A mapping can pass all technical checks and still be **wrong for the business**.
 
 That is why **the Excel output is a proposal, not an approved integration**. An Essers expert must review the mapping logic, especially conditions, lookups, transformations, repeating structures and unsupported assumptions.
 
-**In one sentence:** `xml_parser.py` selects useful XML examples → `prompt_builder.py` assembles context → `ai/service.py` calls the Gemini or Claude adapter → `mapping_validator.py` checks structure → `excel_generator.py` creates the workbook, while `experiment_tracker.py` records the execution.
+**In one sentence:** `xml_parser.py` inventories all XML fields → `compact_source.py` merges source XML into one JSON → `prompt_builder.py` assembles context → `ai/service.py` calls the Gemini or Claude adapter → `mapping_validator.py` checks structure → `excel_generator.py` creates the workbook, while `experiment_tracker.py` records the execution.
 
 ## 9. Testing provider independence
 
@@ -331,7 +331,7 @@ The unit tests mock both vendor SDKs and check provider selection, structured-ou
 python main.py --preview --limit-targets 2 --batch-size 1
 
 # Small live Gemini integration test
-python main.py --provider gemini --limit-targets 1 --batch-size 1 --source-samples 1 --history-pairs 0
+python main.py --provider gemini --limit-targets 1 --batch-size 1 --history-pairs 0
 ```
 
 `python main.py` reads only XMLs **directly under** `data/source/`. Frontend-uploaded folders named `*.processing` are managed by the incoming watcher and aren't included in a default CLI run. Don't rename or alter active `.processing` folders just to test the CLI; use a separate set of test XMLs in `data/source/`.

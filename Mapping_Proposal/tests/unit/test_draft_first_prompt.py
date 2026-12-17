@@ -8,7 +8,7 @@ def test_prompt_supports_reviewable_hypotheses_and_exact_paths():
         [{'path': '/Original/Item/POSNR', 'kind': 'element', 'count': 1}],
         [{'path': '/Converted/Line/ITM_NUMBER', 'kind': 'element'}],
         [{'path': '/Converted/Line/ITM_NUMBER'}],
-        [], [],
+        [], compact_source={'paths': ['/Original/Item/POSNR'], 'tree': {}},
     )
     assert 'DRAFT-FIRST DECISION POLICY' in prompt
     assert 'propose the BEST candidate as DIRECT even if uncertain' in prompt
@@ -21,7 +21,7 @@ def test_prompt_supports_reviewable_hypotheses_and_exact_paths():
 
 def test_target_segment_does_not_need_to_exist_in_source():
     prompt = build_mapping_contents([], [{'path': '/Target/Item/ID'}],
-                                    [{'path': '/Target/Item/ID'}], [], [])
+                                    [{'path': '/Target/Item/ID'}], [], compact_source={'paths': [], 'tree': {}})
     assert 'target segment names NEVER need to exist' in prompt
     assert 'target segment missing from the source is expected' in prompt.lower()
 

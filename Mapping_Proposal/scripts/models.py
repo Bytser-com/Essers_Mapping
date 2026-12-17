@@ -7,19 +7,16 @@ from pathlib import Path
 
 @dataclass
 class MappingSettings:
-    """What to send to Gemini. Defaults match the original command-line defaults."""
+    """One compact JSON source representation for every CLI or frontend run."""
 
-    history_pairs: int = 1          # complete original/converted pairs per historical company
-    source_samples: int = 2         # legacy-mode raw customer XML examples (0 = inventory only)
-    max_source_chars: int = 180000  # combined character budget for those raw XMLs
-    limit_targets: int = 10         # number of target fields to propose (0 = all)
-    batch_size: int = 10            # target fields per Gemini request
-    target_segment: str = ''        # optional target segment filter, e.g. E1BPOBDLVITEM
-    model: str = ''                 # optional override of configured AI model
-    provider: str = ''              # optional override of AI_PROVIDER
-    source_dir: Path | None = None  # folder with the new customer's XML (default: data/source)
+    history_pairs: int = 1          # matched original/converted pairs per company
+    limit_targets: int = 0          # 0 = all discovered target paths
+    batch_size: int = 0             # 0 = all selected target paths in one API call
+    target_segment: str = ''        # optional developer-only target filter
+    model: str = ''                 # optional developer-only AI model override
+    provider: str = ''              # optional provider override
+    source_dir: Path | None = None  # uploaded customer XML folder
     proposal_type: str = 'inbound'  # historical direction used for this proposal
-    source_format: str = 'legacy'   # 'legacy' baseline or 'compact-json' smart merge pilot
 
     @property
     def history_direction(self) -> str:
@@ -32,13 +29,8 @@ class MappingSettings:
 
     def validate(self) -> None:
         _ = self.history_direction
-        if self.source_format not in ('legacy', 'compact-json'):
-            raise ValueError('source-format must be legacy or compact-json.')
-        # A zero source sample count sends only the full compact inventory.
-        # Zero history pairs and zero limit-targets retain their existing meanings.
-        if (self.history_pairs < 0 or self.source_samples < 0 or self.max_source_chars < 1
-                or self.limit_targets < 0 or self.batch_size < 1):
-            raise ValueError('history-pairs, source-samples and limit-targets must be >=0; other numbers must be >=1.')
+        if self.history_pairs < 0 or self.limit_targets < 0 or self.batch_size < 0:
+            raise ValueError('history-pairs, limit-targets and batch-size must be >= 0 (0 = all for targets/batches).')
 
 
 # Returned by preview_mapping(). Contains only counts and file names, never XML
@@ -53,12 +45,9 @@ class PreviewResult:
     converted_file_count: int
     target_path_count: int
     selected_target_count: int
-    source_documents: list[str]
     historical_documents: list[str]
     first_request_chars: int
     batch_count: int
-    source_budget_warning: bool
-    source_format: str = 'legacy'
     compact_source_chars: int = 0
 
 

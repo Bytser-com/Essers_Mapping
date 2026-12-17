@@ -145,10 +145,10 @@ You can select a provider or model without editing `.env`:
 python main.py --preview --limit-targets 2 --batch-size 1
 
 # Small live Gemini integration test (still sends a substantial prompt)
-python main.py --provider gemini --limit-targets 1 --batch-size 1 --source-samples 1 --history-pairs 0
+python main.py --provider gemini --limit-targets 1 --batch-size 1 --history-pairs 0
 
 # Claude: requires a configured Anthropic API key and a valid model ID
-python main.py --provider claude --limit-targets 1 --batch-size 1 --source-samples 1 --history-pairs 0
+python main.py --provider claude --limit-targets 1 --batch-size 1 --history-pairs 0
 
 # Explicit model override for the selected provider
 python main.py --provider gemini --model YOUR_MODEL_ID --limit-targets 1
@@ -181,7 +181,7 @@ The provider unit tests mock SDK responses and do not require API credentials. A
 python main.py --preview
 ```
 
-This prints how many files are present, which raw examples would be sent, and an approximate prompt size. It doesn't create a workbook.
+This prints how many files were analyzed, the size of the merged source JSON, the selected historical pairs, and the prompt size. It doesn't create a workbook.
 
 **Step B — Create a mapping package:**
 
@@ -189,7 +189,7 @@ This prints how many files are present, which raw examples would be sent, and an
 python main.py
 ```
 
-This uses the defaults: **1 historical pair per company** (3 pairs total), **2 raw new-customer XML examples**, and **10 requested target fields in one batch**.
+This uses the defaults: **all customer XMLs merged into one compact JSON**, **1 historical pair per company** (3 pairs total), and **all target fields in a single batch**. Analysts upload their XML and choose inbound/outbound; there is no selectable source mode.
 
 For a more informative initial mapping of delivery items rather than the alphabetically first target fields, use:
 
@@ -199,41 +199,42 @@ python main.py --target-segment E1BPOBDLVITEM --limit-targets 10
 
 Look for a final line starting with `Created Excel:`. The workbook lives in a subfolder under `output/runs/`.
 
-### Gradually provide more examples to the selected provider
+### Standard compact JSON source handling
 
-You can change **two numbers** without editing any Python files:
+Every job scans all uploaded source XML files to identify every observed field path,
+then produces one merged `merged_source.json` containing an exhaustive path allowlist,
+bounded examples and repetition metadata. Raw customer XML is **never** sent to the
+model. Historical original/converted pairs remain separate and unchanged.
 
-| Experiment | Command | What the selected model receives |
-|---|---|---|
-| **Small start** | `python main.py --history-pairs 1 --source-samples 2` | 1 pair from each of the 3 companies; 2 raw new-customer XMLs |
-| **A little more history** | `python main.py --history-pairs 2 --source-samples 2` | 2 pairs from each company (6 total); 2 raw new-customer XMLs |
-| **More customer examples** | `python main.py --history-pairs 2 --source-samples 4` | 6 historical pairs; 4 raw new-customer XMLs, if they fit the raw-XML budget |
-| **All target fields** | `python main.py --history-pairs 1 --source-samples 2 --limit-targets 0` | 3 historical pairs and 2 customer XMLs for every target batch; all target paths requested |
+CLI developers may still tune target and history scope (these are **not frontend
+options**):
 
-Add `--preview` to **any** command to check the size and selected files before consuming AI API quota. More examples increase context and token usage; **they do not guarantee better mapping quality**. Compare the Excel proposals with expert judgment.
+| Goal | Command |
+|---|---|
+| Preview the full run | `python main.py --preview --proposal-type inbound` |
+| Full outbound mapping | `python main.py --proposal-type outbound` |
+| Small smoke test | `python main.py --limit-targets 10 --batch-size 10` |
+| More historical examples | `python main.py --history-pairs 2` |
+| Split into smaller requests when output limits require it | `python main.py --batch-size 25` |
 
-**Other useful options:**
+`--limit-targets 0` (default) includes every discovered target path;
+`--batch-size 0` (default) maps them in one request. Full runs can exceed the
+model's output limit for larger target schemas; developers can set a positive
+batch size as a fallback. Historical examples are raw original/converted XML
+pairs; choose their count with `--history-pairs`.
 
-- `--batch-size 5` maps five target fields per API call (more calls, smaller responses).
-- `--target-segment E1BPOBDLVITEM` focuses on target delivery-item fields.
-- `--max-source-chars 400000` increases the combined size allowance for the *complete* raw customer XML examples. The program never sends half of a document; it selects fewer if necessary.
-- `--provider gemini|claude` selects a configured provider; `--model MODEL_NAME` overrides the model for that run.
-- `python main.py --help` lists every option.
-
-**Example with a bigger XML allowance:**
-
-```powershell
-python main.py --history-pairs 2 --source-samples 4 --max-source-chars 400000 --limit-targets 10 --preview
-```
-
-**How many files does the AI actually see?** The preview reports `Raw customer XMLs provided to AI` and `Matched historical pairs provided to AI`. It does **not** receive all 400 historical pairs unless you explicitly choose a very large number—which may exceed your API limits.
+In the frontend upload watcher, the root `.env` controls the developer settings:
+`AI_LIMIT_TARGETS=0`, `AI_HISTORY_PAIRS=1`, and `AI_BATCH_SIZE=0`.
+Remove obsolete `AI_SOURCE_SAMPLES`. The frontend never exposes these settings.
+Existing `.env` values override the defaults, so adjust them when deploying.
 
 ## Output and resuming an interrupted run
 
 Each unique set of files and settings gets its own folder, for example:
 
 ```text
-output/runs/history1_source2_targets10_ab12cd34/
+output/runs/history1_sourcecompact_targets157_ab12cd34/
+├── merged_source.json        Combined source inventory and examples
 ├── mapping_package.xlsx       The actual mapping review workbook
 ├── mapping_proposals.json     Selected provider's proposals after validation
 ├── rejected_proposals.json    Invalid target entries, if any
@@ -242,7 +243,7 @@ output/runs/history1_source2_targets10_ab12cd34/
 └── checkpoints/              Saved completed batches
 ```
 
-If the selected provider is temporarily unavailable (for example **503**) or rate-limited (**429**), completed batches remain checkpointed. **Rerun the exact same command** and it will resume where it left off. Daily quotas may require waiting for a quota reset or changing your API plan. Increasing the number of examples can make a single request too large for your quota; use `--preview` before experimenting.
+If the selected provider is temporarily unavailable (for example **503**) or rate-limited (**429**), completed batches remain checkpointed. **Rerun the exact same command** and it will resume where it left off. Daily quotas may require waiting for a quota reset or changing your API plan. More historical pairs or a large target count can increase API usage; use `--preview` before experimenting.
 
 If `mapping_package.xlsx` is open in Excel during a rerun, close it before saving. The generator can also use a `_new.xlsx` fallback filename.
 
@@ -258,7 +259,7 @@ Every normal `python main.py ...` execution records **one row** in `output/exper
 | `provider`, `model` | Which AI provider and model were selected |
 | `dataset_version` | First 12 characters of a content fingerprint across **all source and historical XML files**; changes if any XML content/file path changes |
 | `prompt_sha256`, `code_version` | Fingerprints of the prompt and the project code/template, so changes can be traced |
-| `history_pairs_per_company`, `historical_pairs_sent`, `source_samples_sent` | Exactly how many complete historical pairs and customer files were supplied |
+| `history_pairs_per_company`, `historical_pairs_sent`, `compact_source_chars` | How many historical pairs were supplied and the size of the merged customer JSON |
 | `targets_requested`, `batch_size`, `batches_total`, `batches_restored` | What was mapped and whether cached checkpoints were reused |
 | `api_attempts`, `api_retries`, `api_errors` | How many AI API attempts, retries and errors occurred |
 | `input_tokens`, `output_tokens`, `total_tokens` | API-reported token usage tracked for the resumable job, including repair requests; execution-specific token totals are recorded separately |
@@ -274,13 +275,13 @@ No raw XML, API key or full AI prompt is copied into the tracking CSV or JSON fi
 Run a small experiment first:
 
 ```powershell
-python main.py --history-pairs 1 --source-samples 2 --target-segment E1BPOBDLVITEM --limit-targets 10
+python main.py --history-pairs 1 --target-segment E1BPOBDLVITEM --limit-targets 10
 ```
 
 Then increase only the historical evidence:
 
 ```powershell
-python main.py --history-pairs 2 --source-samples 2 --target-segment E1BPOBDLVITEM --limit-targets 10
+python main.py --history-pairs 2 --target-segment E1BPOBDLVITEM --limit-targets 10
 ```
 
 Open `output/experiments.csv` in Excel. The two rows show the **settings**, **tokens**, **time**, **API reliability**, and **workbook locations** side by side. Open both mapping workbooks to assess **which one offers more useful mapping proposals**. A stronger experiment keeps the model, target segment and number of target fields the same while varying just one setting.

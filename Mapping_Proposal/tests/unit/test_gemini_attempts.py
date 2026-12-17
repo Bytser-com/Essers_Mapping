@@ -31,7 +31,7 @@ def test_twenty_attempts_with_one_success(monkeypatch):
     monkeypatch.setattr('scripts.ai.retry_policy.time.sleep', lambda secs: None)
     monkeypatch.setattr('scripts.ai.retry_policy.random.uniform', lambda a, b: 0)
     events = []
-    assert service.run_ai([], [], model='test-model', on_event=events.append) == []
+    assert service.run_ai([], [], compact_source={'paths': [], 'tree': {}}, model='test-model', on_event=events.append) == []
     assert provider.attempts == 20
     assert provider.closed
     assert sum(e['type'] == 'attempt' for e in events) == 20

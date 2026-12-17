@@ -56,7 +56,6 @@ def run_ai(
     reference_examples=None,
     *,
     all_target_fields: list[dict] | None = None,
-    source_documents: list[dict] | None = None,
     compact_source: dict | None = None,
     historical_pairs: list[dict] | None = None,
     provider: str | None = None,
@@ -75,11 +74,13 @@ def run_ai(
             "Set AI_MODEL or provider-specific model setting."
         )
 
+    if compact_source is None:
+        raise ConfigError('A compact customer source JSON is required for mapping generation.')
+
     prompt = build_mapping_contents(
         source_fields,
         target_fields,
         all_target_fields or target_fields,
-        source_documents or [],
         historical_pairs or [],
         reference_examples,
         compact_source=compact_source,
@@ -87,12 +88,8 @@ def run_ai(
 
     logger.info(
         "AI request provider=%s model=%s; prompt size=%s characters; "
-        "sources=%d; historical pairs=%d",
-        chosen,
-        chosen_model,
-        f"{len(prompt):,}",
-        1 if compact_source is not None else len(source_documents or []),
-        len(historical_pairs or []),
+        "sources=1 (merged JSON); historical pairs=%d",
+        chosen, chosen_model, f"{len(prompt):,}", len(historical_pairs or []),
     )
 
     owns_adapter = adapter is None

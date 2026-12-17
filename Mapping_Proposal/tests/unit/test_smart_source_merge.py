@@ -66,7 +66,7 @@ def test_compact_mode_replaces_inventory_and_raw_xml_but_keeps_historical(tmp_pa
                 'original_xml': '<Original><Field>HISTORICAL</Field></Original>',
                 'converted_xml': '<Converted><Field>HISTORICAL</Field></Converted>'}]
     target = [{'path': '/Target/X'}]
-    prompt = build_mapping_contents(fields, target, target, [], history, compact_source=source_json)
+    prompt = build_mapping_contents(fields, target, target, history, compact_source=source_json)
     assert 'merged_customer_source_json' in prompt
     assert '"source_inventory_all_valid_paths":' not in prompt
     assert 'ORIGINAL CUSTOMER XML FILE' not in prompt
@@ -92,7 +92,7 @@ def test_merging_caps_values_and_records_without_losing_field_paths(tmp_path):
     assert all(len(value) <= 100 for record in compact['records']['/Root/Item'] for value in record.values())
 
 
-def test_preview_compares_identical_historical_data_and_different_source_formats(tmp_path, monkeypatch):
+def test_standard_source_is_compact_and_retains_historical_data(tmp_path, monkeypatch):
     source = tmp_path / 'source'
     _write(source, 'a.xml', '<Order><Item><SKU>ABC</SKU></Item></Order>')
     _write(source, 'b.xml', '<Order><Rare>new field</Rare></Order>')
@@ -100,24 +100,19 @@ def test_preview_compares_identical_historical_data_and_different_source_formats
     _write(hist, 'pair_Original.xml', '<Old><SKU>ABC</SKU></Old>')
     _write(hist, 'pair_Converted.xml', '<New><Code>ABC</Code></New>')
     monkeypatch.setattr(pipeline, 'HISTORICAL_DIR', tmp_path / 'historical')
-    opts = dict(source_dir=source, source_samples=2, history_pairs=1, limit_targets=1)
-    legacy = pipeline._prepare(MappingSettings(source_format='legacy', **opts))
-    compact = pipeline._prepare(MappingSettings(source_format='compact-json', **opts))
-    assert len(legacy.source_docs) == 2
-    assert compact.source_docs == []
-    assert compact.compact_source['unique_paths'] == len(compact.source_fields) == 2
-    assert legacy.historical_docs == compact.historical_docs
-    assert legacy.all_target_fields == compact.all_target_fields
-    assert compact.first_request_chars != legacy.first_request_chars
-    assert len(compact.historical_docs) == 1
-    assert pipeline._preview(compact, MappingSettings(source_format='compact-json', **opts)).source_budget_warning is False
+    opts = dict(source_dir=source, history_pairs=1, limit_targets=1)
+    settings = MappingSettings(**opts)
+    prepared = pipeline._prepare(settings)
+    assert prepared.compact_source['unique_paths'] == len(prepared.source_fields) == 2
+    assert prepared.compact_source['files'] == 2
+    assert len(prepared.historical_docs) == 1
+    assert pipeline._preview(prepared, settings).compact_source_chars > 0
+    assert prepared.first_request_chars > 0
 
 
-def test_source_format_settings_are_explicit_and_opt_in():
-    assert MappingSettings().source_format == 'legacy'
-    MappingSettings(source_format='compact-json').validate()
-    with pytest.raises(ValueError, match='source-format'):
-        MappingSettings(source_format='nonsense').validate()
+def test_source_format_is_not_a_setting():
+    assert not hasattr(MappingSettings(), 'source_format')
+    assert not hasattr(MappingSettings(), 'source_samples')
 
 
 @pytest.mark.parametrize('rule, unresolved_count', [('DIRECT', 0), ('BLANK', 1)])
@@ -150,16 +145,16 @@ def test_full_compact_run_writes_one_source_json_and_excel(tmp_path, monkeypatch
 
     monkeypatch.setattr(pipeline, 'run_ai', fake_ai)
     result = pipeline.run_mapping(MappingSettings(
-        source_dir=source, source_format='compact-json',
-        source_samples=5, history_pairs=1, limit_targets=1,
+        source_dir=source, history_pairs=1, limit_targets=1,
     ))
     assert result.workbook_path.is_file()
     artifact = result.run_dir / 'merged_source.json'
     assert artifact.is_file()
     assert json.loads(artifact.read_text(encoding='utf-8')) == seen[0]['compact_source']
-    assert seen[0]['source_documents'] == []
+    assert 'source_documents' not in seen[0]
     assert len(seen[0]['historical_pairs']) == 1
     assert json.loads((result.run_dir / 'run_info.json').read_text())['source_format'] == 'compact-json'
+    assert json.loads((result.run_dir / 'run_info.json').read_text())['batch_size'] == 1
     experiment = json.loads((tmp_path / 'output' / 'experiments' / f'{result.run_id}.json').read_text())
     assert experiment['placeholders'] == 0  # No target was omitted by Gemini.
     assert experiment['unresolved_mappings'] == unresolved_count  # Includes AI BLANK proposals.
