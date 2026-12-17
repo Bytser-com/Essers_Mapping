@@ -34,7 +34,7 @@ export function AuthMessageCard({ title, description, actionLabel, onAction, chi
       <p className="m-0 text-sm text-grey">{description}</p>
       {children}
       <div className="flex justify-end pt-2">
-        <button type="button" className="btn btn-primary" onClick={onAction}>
+        <button type="button" className="btn btn--primary" onClick={onAction}>
           {actionLabel}
         </button>
       </div>
