@@ -1,6 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 import ApprovalToast from '../../components/ApprovalToast'
 import { useProposalStore } from '../../stores/proposalStore'
 
@@ -70,5 +71,41 @@ describe('ApprovalToast', () => {
 
     expect(screen.getByTestId('approval-in-progress-toast')).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Goedkeuring bezig…')
+  })
+})
+
+describe('ApprovalToast after the banner on the Proposals page', () => {
+  const result = { type: 'success' as const, title: 'Voorstel goedgekeurd', message: 'Omgezet naar mapping package.' }
+
+  beforeEach(() => {
+    useProposalStore.setState({ approvalToast: result, approvalMessage: result, approvingKeys: [] })
+  })
+
+  it('drops the toast on the Proposals page but keeps the banner message', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <ApprovalToast />
+      </MemoryRouter>,
+    )
+
+    expect(useProposalStore.getState().approvalToast).toBeNull()
+    expect(useProposalStore.getState().approvalMessage).toEqual(result)
+  })
+
+  it('does not show the same result again on another page afterwards', () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <ApprovalToast />
+      </MemoryRouter>,
+    )
+    unmount()
+
+    render(
+      <MemoryRouter initialEntries={['/version-control']}>
+        <ApprovalToast />
+      </MemoryRouter>,
+    )
+
+    expect(screen.queryByTestId('approval-toast')).not.toBeInTheDocument()
   })
 })

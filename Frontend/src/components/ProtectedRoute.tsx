@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useTranslation } from '../i18n'
+import { AuthMessageCard, AuthScreen } from './AuthScreen'
 import TruckLoader from './TruckLoader'
 import AccessDeniedPage from '../pages/AccessDeniedPage'
 import { useAuthStore } from '../stores/authStore'
@@ -9,6 +10,8 @@ type ProtectedRouteProps = {
   children: ReactNode
 }
 
+// Shows the app only to a logged-in analyst. Otherwise it sends the user to Keycloak or shows
+// why that is not possible (session expired, login error, no analyst role).
 export default function ProtectedRoute({ children }: Readonly<ProtectedRouteProps>) {
   const { t } = useTranslation()
   const location = useLocation()
@@ -17,8 +20,10 @@ export default function ProtectedRoute({ children }: Readonly<ProtectedRouteProp
   const error = useAuthStore((state) => state.error)
   const initialize = useAuthStore((state) => state.initialize)
   const login = useAuthStore((state) => state.login)
+  // Redirect to Keycloak only once, also when the component renders again
   const redirectedRef = useRef(false)
 
+  // After login the user comes back to exactly this page
   const returnTo = `${location.pathname}${location.search}${location.hash}`
 
   useEffect(() => {
@@ -38,71 +43,47 @@ export default function ProtectedRoute({ children }: Readonly<ProtectedRouteProp
 
   if (status === 'idle' || status === 'loading' || status === 'logging_out') {
     return (
-      <div
-        data-testid="auth-loading"
-        className="flex min-h-screen flex-col items-center justify-center bg-background p-6 text-anthracite"
-      >
+      <AuthScreen testId="auth-loading">
         <TruckLoader label={t('auth.loading')} />
-      </div>
+      </AuthScreen>
     )
   }
 
   if (status === 'unauthenticated') {
     return (
-      <div
-        data-testid="auth-redirecting"
-        className="flex min-h-screen flex-col items-center justify-center bg-background p-6 text-anthracite"
-      >
+      <AuthScreen testId="auth-redirecting">
         <TruckLoader label={t('auth.redirectingToLogin')} />
-      </div>
+      </AuthScreen>
     )
   }
 
   if (status === 'session_expired') {
     return (
-      <div
-        data-testid="session-expired-page"
-        className="flex min-h-screen flex-col items-center justify-center bg-background p-6 text-anthracite"
-      >
-        <div className="flex w-full max-w-md flex-col gap-4 rounded-large border border-line-grey bg-surface p-8 shadow-sm">
-          <h1 className="m-0 font-title text-xl font-bold text-anthracite">
-            {t('auth.sessionExpiredTitle')}
-          </h1>
-          <p className="m-0 text-sm text-grey">
-            {t('auth.sessionExpiredDescription')}
-          </p>
-          <div className="flex justify-end pt-2">
-            <button type="button" className="btn btn-primary" onClick={() => void login(returnTo)}>
-              {t('auth.loginAgain')}
-            </button>
-          </div>
-        </div>
-      </div>
+      <AuthScreen testId="session-expired-page">
+        <AuthMessageCard
+          title={t('auth.sessionExpiredTitle')}
+          description={t('auth.sessionExpiredDescription')}
+          actionLabel={t('auth.loginAgain')}
+          onAction={() => void login(returnTo)}
+        />
+      </AuthScreen>
     )
   }
 
   if (status === 'error') {
     return (
-      <div
-        data-testid="auth-error-page"
-        className="flex min-h-screen flex-col items-center justify-center bg-background p-6 text-anthracite"
-      >
-        <div className="flex w-full max-w-md flex-col gap-4 rounded-large border border-line-grey bg-surface p-8 shadow-sm">
-          <h1 className="m-0 font-title text-xl font-bold text-anthracite">
-            {t('auth.errorTitle')}
-          </h1>
-          <p className="m-0 text-sm text-grey">
-            {error || t('auth.errorDescription')}
-          </p>
-          <div className="flex justify-end pt-2">
-            <button type="button" className="btn btn-primary" onClick={() => void login(returnTo)}>
-              {t('auth.loginAgain')}
-            </button>
-          </div>
-        </div>
-      </div>
+      <AuthScreen testId="auth-error-page">
+        <AuthMessageCard
+          title={t('auth.errorTitle')}
+          description={error || t('auth.errorDescription')}
+          actionLabel={t('auth.loginAgain')}
+          onAction={() => void login(returnTo)}
+        />
+      </AuthScreen>
     )
   }
+
+  // Logged in, but Keycloak did not give the analyst role
 
   if (!user || !user.hasRequiredRole) {
     return <AccessDeniedPage />

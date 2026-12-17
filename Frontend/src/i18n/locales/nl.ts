@@ -59,6 +59,7 @@ const nl = {
   },
   proposalOverview: {
     heading: 'Proposals',
+    retryMenuAria: 'Meer opties voor opnieuw proberen',
     loading: 'Proposals laden…',
     loadError: 'De proposals konden niet geladen worden.',
     empty: 'Er zijn nog geen proposals. Upload een interface om te beginnen.',
