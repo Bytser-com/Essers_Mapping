@@ -57,10 +57,18 @@ public class TargetTreeBuilder {
             Document sourceDocument,
             List<MappingRule> rules,
             ExpressionEvaluator expressionEvaluator) {
+        TargetNodeTemplate rootTemplate = buildTemplate(rules);
+        return buildTargetDocument(sourceDocument, rootTemplate, expressionEvaluator);
+    }
+
+    public Document buildTargetDocument(
+            Document sourceDocument,
+            TargetNodeTemplate rootTemplate,
+            ExpressionEvaluator expressionEvaluator) {
         Objects.requireNonNull(sourceDocument, "sourceDocument must not be null");
+        Objects.requireNonNull(rootTemplate, "rootTemplate must not be null");
         Objects.requireNonNull(expressionEvaluator, "expressionEvaluator must not be null");
 
-        TargetNodeTemplate rootTemplate = buildTemplate(rules);
         Document targetDocument = xmlSupport.newEmptyDocument();
         ScopedSourceContext rootContext = ScopedSourceContext.fromDocument(xmlSupport, sourceDocument);
 

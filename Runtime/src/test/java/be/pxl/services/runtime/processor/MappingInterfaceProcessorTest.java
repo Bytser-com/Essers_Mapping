@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -190,6 +192,29 @@ class MappingInterfaceProcessorTest {
                 .isInstanceOf(InvalidXmlException.class);
 
         verifyNoInteractions(convertedInterfaceDispatcher);
+    }
+
+    @Test
+    void process_reusesCachedParsedDefinitionForSameActivePackageJsonInstance() {
+        ClaimedInterface claimed = sampleClaimedInterface();
+        byte[] inputXml = "<DELVRY03><CITY1>Hasselt</CITY1></DELVRY03>".getBytes(StandardCharsets.UTF_8);
+        byte[] outputXml = "<SHP><CITY>Hasselt</CITY></SHP>".getBytes(StandardCharsets.UTF_8);
+        JsonNode rawJson = objectMapper.readTree("{\"schema_version\":\"3.0\",\"mappings\":[]}");
+        ActiveMappingPackage activePackage = new ActiveMappingPackage(
+                "nouryon", "inbound", "3.0.0", ActiveMappingPackage.STATUS_ACTIVE,
+                "2026-12-01T10:00:00Z", "analist_a", rawJson);
+        MappingPackageDefinition definition = new MappingPackageDefinition("3.0", List.of());
+
+        when(mappingPackageStorage.getActivePackage("nouryon", "inbound")).thenReturn(activePackage);
+        when(mappingPackageParser.parse(rawJson)).thenReturn(definition);
+        when(xmlConversionEngine.convert(inputXml, definition)).thenReturn(outputXml);
+
+        processor.process(claimed, inputXml);
+        processor.process(claimed, inputXml);
+
+        verify(mappingPackageParser, times(1)).parse(rawJson);
+        verify(xmlConversionEngine, times(2)).convert(inputXml, definition);
+        verify(convertedInterfaceDispatcher, times(2)).dispatch(any(ConvertedInterface.class));
     }
 
     private static ClaimedInterface sampleClaimedInterface() {

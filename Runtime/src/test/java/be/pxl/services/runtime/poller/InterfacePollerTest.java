@@ -418,10 +418,10 @@ class InterfacePollerTest {
                 incomingFile("w2_a.xml"), incomingFile("w2_b.xml")
         );
 
-        assertEquals(ordered, InterfacePoller.shuffleWithinWindows(ordered, 0));
-        assertEquals(ordered, InterfacePoller.shuffleWithinWindows(ordered, 1));
+        assertEquals(ordered, CandidateBuffer.shuffleWithinWindows(ordered, 0));
+        assertEquals(ordered, CandidateBuffer.shuffleWithinWindows(ordered, 1));
 
-        List<IncomingInterface> shuffled = InterfacePoller.shuffleWithinWindows(ordered, 2);
+        List<IncomingInterface> shuffled = CandidateBuffer.shuffleWithinWindows(ordered, 2);
         assertEquals(4, shuffled.size());
         assertTrue(shuffled.subList(0, 2).containsAll(ordered.subList(0, 2)),
                 "First window must stay ahead of second window");
@@ -456,12 +456,12 @@ class InterfacePollerTest {
     @Test
     @DisplayName("Structured logs emit INFO on success, WARN without stack trace on expected errors, and ERROR with stack trace on unexpected bugs")
     void structuredLogsDistinguishSuccessExpectedRejectionTransientAndUnexpectedError() {
-        Logger pollerLogger = (Logger) LoggerFactory.getLogger(InterfacePoller.class);
-        Level originalLevel = pollerLogger.getLevel();
+        Logger workerLogger = (Logger) LoggerFactory.getLogger(InterfaceWorker.class);
+        Level originalLevel = workerLogger.getLevel();
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
-        pollerLogger.setLevel(Level.INFO);
-        pollerLogger.addAppender(appender);
+        workerLogger.setLevel(Level.INFO);
+        workerLogger.addAppender(appender);
 
         try {
             IncomingInterface okIncoming = incomingFile("ok.xml");
@@ -521,8 +521,8 @@ class InterfacePollerTest {
             assertTrue(errorLog.getFormattedMessage().contains("exception=NullPointerException"));
             assertNotNull(errorLog.getThrowableProxy(), "Unexpected runtime bugs must preserve stack trace");
         } finally {
-            pollerLogger.detachAppender(appender);
-            pollerLogger.setLevel(originalLevel);
+            workerLogger.detachAppender(appender);
+            workerLogger.setLevel(originalLevel);
         }
     }
 

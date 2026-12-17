@@ -73,7 +73,7 @@ class SftpRuntimeInterfaceStorageTest {
             }
         });
         storage = new SftpRuntimeInterfaceStorage(
-                template, "/", MAX_FILE_BYTES, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+                template, "/", MAX_FILE_BYTES, 500, false, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -428,7 +428,7 @@ class SftpRuntimeInterfaceStorageTest {
     @DisplayName("listReadyIncoming streams via SftpClient.openDir/listDir, caps at maxScanEntries, and closes handle")
     void listReadyIncomingStreamsWithCapAndClosesHandle() throws Exception {
         SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
-                template, "/", MAX_FILE_BYTES, 2, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+                template, "/", MAX_FILE_BYTES, 2, false, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
         SftpClient sftpClient = mock(SftpClient.class);
         SftpClient.CloseableHandle handle = mock(SftpClient.CloseableHandle.class);
         when(session.getClientInstance()).thenReturn(sftpClient);
@@ -454,7 +454,7 @@ class SftpRuntimeInterfaceStorageTest {
     @DisplayName("listReadyIncoming distributes scan budget fairly across customers in round-robin order")
     void listReadyIncomingFairlySharesBudgetAcrossCustomers() throws Exception {
         SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
-                template, "/", MAX_FILE_BYTES, 4, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+                template, "/", MAX_FILE_BYTES, 4, false, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
         when(session.list("/incoming")).thenReturn(new SftpClient.DirEntry[] {
                 dirEntry("alpha"), dirEntry("beta")
         });
@@ -484,7 +484,7 @@ class SftpRuntimeInterfaceStorageTest {
     @DisplayName("recoverStaleClaims streams processing/ via SftpClient.openDir/listDir with cap and closes handle")
     void recoverStaleClaimsStreamsWithCapAndClosesHandle() throws Exception {
         SftpRuntimeInterfaceStorage cappedStorage = new SftpRuntimeInterfaceStorage(
-                template, "/", MAX_FILE_BYTES, 1, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+                template, "/", MAX_FILE_BYTES, 1, false, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
         SftpClient sftpClient = mock(SftpClient.class);
         SftpClient.CloseableHandle handle = mock(SftpClient.CloseableHandle.class);
         long staleEpoch = FIXED_NOW.minusSeconds(600).toEpochMilli();

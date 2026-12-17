@@ -116,11 +116,15 @@ class RuntimePipelineSftpIT {
         };
 
         Clock clock = Clock.systemUTC();
+        RuntimePollerProperties pollerProps = new RuntimePollerProperties(
+                true, 100L, 0L, 0L, 4, 300_000L, 60_000L, 10, "it-pod-1"
+        );
         SftpRuntimeInterfaceStorage runtimeStorage = new SftpRuntimeInterfaceStorage(
                 new SftpRemoteFileTemplate(runtimeFactory),
                 new RuntimeSftpProperties(
                         "127.0.0.1", runtimeSshServer.getPort(), RUNTIME_USER, runtimePass,
                         null, null, null, "/", true, 5_000L, 5_000, 1_048_576L),
+                pollerProps,
                 clock
         );
         SftpMappingPackageStorage packageStorage = new SftpMappingPackageStorage(
@@ -146,9 +150,6 @@ class RuntimePipelineSftpIT {
                 filesCompletedLatch.countDown();
             }
         };
-        RuntimePollerProperties pollerProps = new RuntimePollerProperties(
-                true, 100L, 0L, 0L, 4, 300_000L, 60_000L, 10, "it-pod-1"
-        );
         scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(2);
         scheduler.initialize();

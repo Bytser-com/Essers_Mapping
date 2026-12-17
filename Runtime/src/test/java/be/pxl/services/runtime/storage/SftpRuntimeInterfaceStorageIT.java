@@ -100,7 +100,7 @@ class SftpRuntimeInterfaceStorageIT {
 
         testClock = new MutableClock(Instant.now());
         storage = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, testClock);
+                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 500, false, testClock);
     }
 
     private SshServer startSshServer(int port) throws Exception {
@@ -628,7 +628,7 @@ class SftpRuntimeInterfaceStorageIT {
     @DisplayName("Real SFTP tryClaimAndRead self-heals when another pod removed empty /processing/<customer> while parent was cached")
     void realSftpMultiPodRecoversWhenAnotherPodRemovesEmptyProcessingCustomerFolder() throws Exception {
         SftpRuntimeInterfaceStorage pod2 = new SftpRuntimeInterfaceStorage(
-                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, testClock);
+                new SftpRemoteFileTemplate(cachingFactory), "/", MAX_FILE_BYTES, 500, false, testClock);
 
         Path incomingDir = Files.createDirectories(sftpHome.resolve("incoming/nouryon/outbound"));
         Instant oldTime = testClock.instant().minus(Duration.ofSeconds(30));

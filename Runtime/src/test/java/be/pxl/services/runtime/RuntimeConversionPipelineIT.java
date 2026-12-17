@@ -474,8 +474,10 @@ class RuntimeConversionPipelineIT {
         RuntimeSftpProperties runtimeProps = new RuntimeSftpProperties(
                 "127.0.0.1", runtimeServer.port(), RUNTIME_SFTP_USER, runtimeServer.password,
                 null, null, null, "/", true, 5_000L, 5_000, 5 * 1024 * 1024L);
+        RuntimePollerProperties pollerProperties = new RuntimePollerProperties(
+                true, 50L, 0L, 1_000L, 2, 300_000L, 60_000L, 10, threadPrefix + "-pod-1");
         SftpRuntimeInterfaceStorage realStorage = new SftpRuntimeInterfaceStorage(
-                runtimeServer.template, runtimeProps, clock);
+                runtimeServer.template, runtimeProps, pollerProperties, clock);
         RuntimeInterfaceStorage storage = storageDecorator.apply(realStorage);
 
         MappingPackageParser packageParser = new MappingPackageParser();
@@ -504,8 +506,6 @@ class RuntimeConversionPipelineIT {
             workerExecutor.awaitTermination(5, TimeUnit.SECONDS);
         });
 
-        RuntimePollerProperties pollerProperties = new RuntimePollerProperties(
-                true, 50L, 0L, 1_000L, 2, 300_000L, 60_000L, 10, threadPrefix + "-pod-1");
         InterfacePoller poller = new InterfacePoller(
                 storage, processor, pollerProperties, metrics, scheduler, workerExecutor, Clock.systemUTC());
         closeables.add(poller::stop);
