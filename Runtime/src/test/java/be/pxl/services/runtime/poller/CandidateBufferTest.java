@@ -11,6 +11,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import be.pxl.services.runtime.MutableTestClock;
 import be.pxl.services.runtime.RuntimeTestProperties;
 import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.domain.IncomingInterface;
@@ -33,7 +34,7 @@ class CandidateBufferTest {
     void ensureFreshRefillsAfterTtl() {
         RuntimeInterfaceStorage storage = mock(RuntimeInterfaceStorage.class);
         RuntimeMetrics metrics = new RuntimeMetrics(new SimpleMeterRegistry());
-        MutableClock clock = new MutableClock(Instant.parse("2026-12-01T10:00:00Z"));
+        MutableTestClock clock = new MutableTestClock(Instant.parse("2026-12-01T10:00:00Z"));
         RuntimePollerProperties props = new RuntimePollerProperties(
                 true, 5_000L, 0L, 3_000L, 2, 300_000L, 60_000L, 5, "pod-1", 500, 0, 10_000L);
         CandidateBuffer buffer = new CandidateBuffer(storage, props, metrics, clock);
@@ -91,32 +92,5 @@ class CandidateBufferTest {
     private static IncomingInterface incoming(String filename) {
         return new IncomingInterface(
                 "nouryon", "inbound", filename, "/incoming/nouryon/inbound/" + filename, Instant.EPOCH);
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant current;
-
-        MutableClock(Instant initial) {
-            this.current = initial;
-        }
-
-        void advance(Duration delta) {
-            this.current = this.current.plus(delta);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return current;
-        }
     }
 }

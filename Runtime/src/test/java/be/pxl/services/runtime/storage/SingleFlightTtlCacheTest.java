@@ -1,5 +1,6 @@
 package be.pxl.services.runtime.storage;
 
+import be.pxl.services.runtime.MutableTestClock;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,7 +27,7 @@ class SingleFlightTtlCacheTest {
     @Test
     @DisplayName("Caches values until TTL expires and reloads once expired")
     void cachesUntilTtlExpires() {
-        MutableClock clock = new MutableClock(Instant.parse("2026-12-01T10:00:00Z"));
+        MutableTestClock clock = new MutableTestClock(Instant.parse("2026-12-01T10:00:00Z"));
         SingleFlightTtlCache<String, String> cache = new SingleFlightTtlCache<>(
                 clock, 10_000L, 16, IllegalStateException::new, RuntimeException::new);
         AtomicInteger loads = new AtomicInteger();
@@ -91,7 +92,7 @@ class SingleFlightTtlCacheTest {
     @Test
     @DisplayName("Evicts least-recently-used entries when capacity is reached")
     void evictsLeastRecentlyUsedEntriesAtCapacity() {
-        MutableClock clock = new MutableClock(Instant.parse("2026-12-01T10:00:00Z"));
+        MutableTestClock clock = new MutableTestClock(Instant.parse("2026-12-01T10:00:00Z"));
         SingleFlightTtlCache<String, String> cache = new SingleFlightTtlCache<>(
                 clock, 60_000L, 4, IllegalStateException::new, RuntimeException::new);
         AtomicInteger loads = new AtomicInteger();
@@ -121,32 +122,5 @@ class SingleFlightTtlCacheTest {
                     throw new IllegalArgumentException("boom");
                 }));
         assertEquals("recovered", cache.getOrLoad("bad", () -> "recovered"));
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant current;
-
-        MutableClock(Instant initial) {
-            this.current = initial;
-        }
-
-        void advance(Duration delta) {
-            this.current = this.current.plus(delta);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return current;
-        }
     }
 }

@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
 
+import be.pxl.services.runtime.MutableTestClock;
 import be.pxl.services.runtime.RuntimeTestProperties;
 import be.pxl.services.runtime.config.RuntimePollerProperties;
 import be.pxl.services.runtime.domain.ClaimReadResult;
@@ -71,7 +72,7 @@ class InterfacePollerTest {
     private ExecutorService workerExecutor;
     private SimpleMeterRegistry meterRegistry;
     private RuntimeMetrics metrics;
-    private MutableClock clock;
+    private MutableTestClock clock;
     private InterfacePoller poller;
 
     @BeforeEach
@@ -82,7 +83,7 @@ class InterfacePollerTest {
         workerExecutor = Executors.newSingleThreadExecutor();
         meterRegistry = new SimpleMeterRegistry();
         metrics = new RuntimeMetrics(meterRegistry);
-        clock = new MutableClock(Instant.parse("2026-11-27T12:00:00Z"));
+        clock = new MutableTestClock(Instant.parse("2026-11-27T12:00:00Z"));
         poller = new InterfacePoller(
                 storage, processor, defaultProperties(1_500L, 4), metrics, taskScheduler, workerExecutor, clock);
     }
@@ -548,32 +549,5 @@ class InterfacePollerTest {
         return new ClaimedInterface(
                 CUSTOMER, MESSAGE_TYPE, name, PROCESSING_DIR + "/" + name + ".processing"
         );
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant current;
-
-        MutableClock(Instant initial) {
-            this.current = initial;
-        }
-
-        void advance(Duration delta) {
-            this.current = this.current.plus(delta);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return current;
-        }
     }
 }

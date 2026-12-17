@@ -27,6 +27,7 @@ import org.springframework.integration.file.remote.session.Session;
 import org.springframework.integration.sftp.session.SftpRemoteFileTemplate;
 import tools.jackson.databind.ObjectMapper;
 
+import be.pxl.services.runtime.MutableTestClock;
 import be.pxl.services.runtime.config.SharedSftpProperties;
 import be.pxl.services.runtime.domain.ActiveMappingPackage;
 import be.pxl.services.runtime.exception.InvalidMappingPackageException;
@@ -51,7 +52,7 @@ class SftpMappingPackageStorageTest {
 
     private SftpRemoteFileTemplate template;
     private Session<SftpClient.DirEntry> session;
-    private MutableClock clock;
+    private MutableTestClock clock;
     private SftpMappingPackageStorage storage;
 
     @SuppressWarnings("unchecked")
@@ -59,7 +60,7 @@ class SftpMappingPackageStorageTest {
     void setUp() throws Exception {
         template = mock(SftpRemoteFileTemplate.class);
         session = mock(Session.class);
-        clock = new MutableClock(Instant.parse("2026-11-27T12:00:00Z"));
+        clock = new MutableTestClock(Instant.parse("2026-11-27T12:00:00Z"));
         // The storage does all reads in one session; by default nothing exists on the mocked SFTP
         when(template.execute(any())).thenAnswer(invocation -> {
             SessionCallback<SftpClient.DirEntry, Object> callback = invocation.getArgument(0);
@@ -471,32 +472,5 @@ class SftpMappingPackageStorageTest {
         attributes.setType(SftpConstants.SSH_FILEXFER_TYPE_REGULAR);
         attributes.setPermissions(0100644);
         return new SftpClient.DirEntry(name, name, attributes);
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant current;
-
-        MutableClock(Instant initial) {
-            this.current = initial;
-        }
-
-        void advance(Duration delta) {
-            this.current = this.current.plus(delta);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return current;
-        }
     }
 }

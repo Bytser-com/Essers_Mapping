@@ -1,6 +1,7 @@
 package be.pxl.services.runtime.storage;
 
 import be.pxl.services.runtime.EmbeddedSftpTestServer;
+import be.pxl.services.runtime.MutableTestClock;
 import be.pxl.services.runtime.TimestampedFiles;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -55,14 +56,14 @@ class SftpRuntimeInterfaceStorageIT {
 
     private EmbeddedSftpTestServer sftpServer;
     private Path sftpHome;
-    private MutableClock testClock;
+    private MutableTestClock testClock;
     private SftpRuntimeInterfaceStorage storage;
 
     @BeforeEach
     void setUp() throws Exception {
         sftpServer = EmbeddedSftpTestServer.start(tempDir, "sftp", SFTP_USER, 4, false, true);
         sftpHome = sftpServer.home();
-        testClock = new MutableClock(Instant.now());
+        testClock = new MutableTestClock(Instant.now());
         storage = new SftpRuntimeInterfaceStorage(
                 sftpServer.template(), "/", MAX_FILE_BYTES, 500, false, testClock);
     }
@@ -579,7 +580,7 @@ class SftpRuntimeInterfaceStorageIT {
     void realSftpDeliverConvertedDeduplicatesAcrossUtcMidnightInDatePartitionedMode() throws Exception {
         Instant beforeMidnight = Instant.parse("2026-12-10T23:59:55Z");
         Instant afterMidnight = Instant.parse("2026-12-11T00:05:00Z");
-        MutableClock midnightClock = new MutableClock(beforeMidnight);
+        MutableTestClock midnightClock = new MutableTestClock(beforeMidnight);
 
         SftpRuntimeInterfaceStorage partitionedStorage = new SftpRuntimeInterfaceStorage(
                 sftpServer.template(), "/", MAX_FILE_BYTES, 50,
@@ -608,33 +609,5 @@ class SftpRuntimeInterfaceStorageIT {
         assertEquals(firstDelivered, secondDelivered);
         assertFalse(Files.exists(sftpHome.resolve("processed/nouryon/outbound/2026-12-11")),
                 "Re-delivery across UTC midnight must hit the upload date partition and skip creating a duplicate");
-    }
-
-    private static final class MutableClock extends Clock {
-
-        private Instant current;
-
-        MutableClock(Instant initial) {
-            this.current = initial;
-        }
-
-        void advance(Duration delta) {
-            this.current = this.current.plus(delta);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return current;
-        }
     }
 }
